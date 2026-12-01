@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.9.2.6
-// @description  4.9.2.6: 작은 모델 선택창 복구. 모델 버튼 터치 범위와 원본 팝업·입력창 포커스 정리 개선.
+// @version      4.9.2.7
+// @description  4.9.2.7: 모델 빠른 선택에서 크랙의 더 보기 목록도 표시하고 선택할 수 있도록 수정.
 // @author       chu
 // @homepageURL https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
@@ -45,8 +45,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.9.2.6' || page.__CMU_4926_BOOT_PENDING__) return;
-    page.__CMU_4926_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.9.2.7' || page.__CMU_4927_BOOT_PENDING__) return;
+    page.__CMU_4927_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1070,7 +1070,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.9.2.6';
+    const VERSION = '4.9.2.7';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -15119,7 +15119,7 @@ function cmuMain() {
             if (!reopened && delay >= 90 && nativeButton && !compactModelButtonToken(nativeButton) &&
                 !compactModelNativeIsOpen(nativeButton, snapshot?.shell)) {
                 reopened = true;
-                snapshot = await compactModelHiddenSnapshotForSelection(nativeButton);
+                snapshot = await compactModelHiddenSnapshotForSelection(nativeButton, entry);
                 if (room !== getChatId()) return false;
             }
             const selected = snapshot?.entries?.find(candidate => candidate.selected);
@@ -16045,7 +16045,7 @@ function cmuMain() {
             return snapshot;
         const visibility = nmfLoadVis();
         const entries = snapshot.entries.filter(entry => visibility[entry.token] !== false);
-        return { ...snapshot, entries };
+        return { ...snapshot, entries, allEntries: snapshot.entries };
     }
     function compactModelExpectedTokens() {
         const visibility = settings.nativeModelFilter ? nmfLoadVis() : {};
@@ -16053,7 +16053,7 @@ function cmuMain() {
             .filter(model => visibility[model.token] !== false)
             .map(model => model.token);
     }
-    function compactModelExpandList(root, expanded) {
+    function compactModelExpandList(root, expanded, hasModelRows = false) {
         if (!(root instanceof HTMLElement)) return false;
         const names = /^(?:(?:전체|모든|다른|이전|기존|더\s*많은)\s*(?:모델|대화\s*모드)(?:\s*(?:보기|펼치기))?|(?:모델|대화\s*모드)\s*(?:전체\s*보기|더\s*보기)|(?:show|view)\s+(?:all|more)\s+models)$/i;
         for (const button of root.querySelectorAll('button, [role="button"], summary, [role="tab"][aria-selected="false"]')) {
@@ -16067,7 +16067,9 @@ function cmuMain() {
             const tablist = button.closest('[role="tablist"]');
             const isAllModelsTab = tablist && root.contains(tablist) &&
                 button.matches('[role="tab"][aria-selected="false"]') && /^(전체|all)$/i.test(label);
-            if (!names.test(label) && !isAllModelsTab && !(isLocalDisclosure && /^더\s*보기$/.test(label)))
+            // The native model panel can mount the additional list only after this press.
+            const isMoreModels = (hasModelRows || isLocalDisclosure) && /^더\s*보기$/.test(label);
+            if (!names.test(label) && !isAllModelsTab && !isMoreModels)
                 continue;
             const key = controls || label;
             if (expanded.has(key)) continue;
@@ -16081,9 +16083,18 @@ function cmuMain() {
         const startedAt = performance.now();
         const expected = settle ? compactModelExpectedTokens() : [];
         const expanded = new Set();
+        const earlierEntries = new Map();
+        const withEarlierEntries = snapshot => {
+            if (!snapshot || !earlierEntries.size) return snapshot;
+            const entries = new Map(earlierEntries);
+            for (const entry of snapshot.entries) entries.set(entry.token, entry);
+            return { ...snapshot, entries: [...entries.values()] };
+        };
         return new Promise((resolve, reject) => {
             let lastSnapshot = null;
             let stableSince = startedAt;
+            let beforeExpansion = null;
+            let pendingExpansionTokens = null;
             const poll = () => {
                 try { check(); } catch (error) { reject(error); }
             };
@@ -16106,7 +16117,13 @@ function cmuMain() {
                     return;
                 }
                 const now = performance.now();
-                if (now - startedAt < 1200 && compactModelExpandList(root, expanded)) {
+                if (now - startedAt < 1200 && compactModelExpandList(root, expanded, current?.root === root)) {
+                    if (settle && current) {
+                        // Some layouts replace or hide the pinned rows while showing more models.
+                        for (const entry of current.entries) earlierEntries.set(entry.token, entry);
+                        beforeExpansion = current;
+                        pendingExpansionTokens = new Set((current.allEntries || current.entries).map(entry => entry.token));
+                    }
                     lastSnapshot = null;
                     stableSince = now;
                 } else if (current) {
@@ -16116,16 +16133,21 @@ function cmuMain() {
                             entry.item !== lastSnapshot.entries[index].item || entry.disabled !== lastSnapshot.entries[index].disabled))
                         stableSince = now;
                     lastSnapshot = current;
-                    const hasPendingModels = expected.some(token => !entries.some(entry => entry.token === token));
-                    // Give a partial first list extra time, but allow legitimate room-specific subsets.
-                    if (!wanted && entries.length && now - stableSince >= 130 &&
-                        (!hasPendingModels || now - startedAt >= 620)) {
-                        resolve(current);
+                    if (pendingExpansionTokens && (current.allEntries || entries).some(entry => !pendingExpansionTokens.has(entry.token)))
+                        pendingExpansionTokens = null;
+                    const hasPendingModels = expected.some(token => !earlierEntries.has(token) &&
+                        !entries.some(entry => entry.token === token));
+                    // Give an opened disclosure the full existing deadline to mount its rows.
+                    if (!wanted && !pendingExpansionTokens && (entries.length || earlierEntries.size) && now - stableSince >= 130 &&
+                        (!hasPendingModels || (!expanded.size && now - startedAt >= 620))) {
+                        resolve(withEarlierEntries(current));
                         return;
                     }
                 }
                 if (now - startedAt >= 1250) {
-                    resolve(wanted ? null : current);
+                    const fallback = open && beforeExpansion && (!root || root === beforeExpansion.root) &&
+                        compactModelNativeNodeActive(beforeExpansion.root, beforeExpansion.shell) ? beforeExpansion : null;
+                    resolve(wanted ? null : withEarlierEntries(current || fallback));
                     return;
                 }
                 setTimeout(poll, 45);
@@ -32735,7 +32757,7 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4926_BOOT_PENDING__;
+        delete page.__CMU_4927_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.9.2.6
-// @description  4.9.2.6: 작은 모델 선택창 복구. 모델 버튼 터치 범위와 원본 팝업·입력창 포커스 정리 개선.
+// @version      4.9.2.7
+// @description  4.9.2.7: 모델 빠른 선택에서 크랙의 더 보기 목록도 표시하고 선택할 수 있도록 수정.
 // @author       chu
 // @homepageURL https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
