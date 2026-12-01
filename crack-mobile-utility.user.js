@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.9.2.2
-// @description  4.9.2.2: 라존데 Gemini 4 Argon 누락 수정. 공식 모델 목록 보존·오래된 미지원 판정 복구·Argon 기본 목록 추가. 기존 모델 이름·아이콘·숨김 설정 및 합본 기능 유지.
+// @version      4.9.2.3
+// @description  4.9.2.3: 빠른 모델 선택 누락 수정. 모델 이름·버전 인식, 늦게 나타나는 목록 수집, 모델별 숨김 처리 개선.
 // @author       chu
 // @homepageURL https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
@@ -45,8 +45,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.9.2.2' || page.__CMU_4922_BOOT_PENDING__) return;
-    page.__CMU_4922_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.9.2.3' || page.__CMU_4923_BOOT_PENDING__) return;
+    page.__CMU_4923_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1070,7 +1070,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.9.2.2';
+    const VERSION = '4.9.2.3';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -11551,7 +11551,7 @@ function cmuMain() {
         <div class="subrow"><div class="lbl">직접 지정 초기화<div class="note">자동 감지는 유지해요. 단독판은 끄고 사용해 주세요.</div></div><button type="button" class="cmu-action-btn" data-action="model-hider-reset">초기화</button></div>
       `)}
       <div class="sec">순정 모델 메뉴</div>
-      ${qCard(qSwitch('nativeModelFilter', '안 쓰는 모델 숨기기', '체크 해제한 모델은 순정 메뉴에서 숨김', { group: 'g-nmf' }))}
+      ${qCard(qSwitch('nativeModelFilter', '안 쓰는 모델 숨기기', '현재 채팅방의 모델 중 체크한 항목을 표시해요.', { group: 'g-nmf' }))}
 
       <div class="sec">사용할 모델</div>
       ${qCard(qChipWrap('g-nmf', renderNativeModelRows(), !!settings.nativeModelFilter))}
@@ -14353,7 +14353,7 @@ function cmuMain() {
     '[id^="wish-"]', '[id^="crack-himb-"]'
   ].join(',');
   const ICON = 'img[src*="model-icon"],img[srcset*="model-icon"],svg use[href*="model-icon"]';
-  const MODEL_LABEL = /(?:모델\s*(?:선택|변경|전환)|^(?:AI\s*)?모델$|\bmodel[-_\s]*(?:select|switch|picker)|\b(?:select|switch|change)[-_\s]*(?:ai[-_\s]*)?model\b)/i;
+  const MODEL_LABEL = /(?:대화\s*모드|모델\s*(?:선택|변경|전환)|^(?:AI\s*)?모델$|\bmodel[-_\s]*(?:select|switch|picker)|\b(?:select|switch|change)[-_\s]*(?:ai[-_\s]*)?model\b)/i;
   const FREE_CHAT_LABEL = /(?:무료\s*(?:채팅|대화)(?:\s*권)?|(?:채팅|대화)\s*권|\bfree[-_\s]*(?:chat|conversation)(?:[-_\s]*(?:ticket|pass))?\b|\bchat[-_\s]*(?:ticket|pass)\b)/i;
   const GIFT_ICON_LABEL = /(?:선물|(?:^|[^a-z0-9])(?:gift|present)(?=$|[^a-z0-9]))/i;
   const NON_MODEL = /(?:전송|보내기|답변\s*길이|생각\s*조절|이미지\s*생성|선물함|보관함|출석|보상|충전|구매|\b(?:send|submit|reward|attendance|inventory|purchase)\b)/i;
@@ -14740,7 +14740,7 @@ function cmuMain() {
             return -1;
         const hasIcon = Array.from(button.querySelectorAll('img[src*="model-icon"], img[srcset*="model-icon"], [style*="model-icon"], svg use[href*="model-icon"]'))
             .some(icon => icon.closest('button, [role="button"]') === button);
-        const hasModelLabel = /모델\s*(?:선택|변경|전환)|(?:model[-_\s]*(?:select|switch|picker)|(?:select|switch|change)[-_\s]*(?:ai[-_\s]*)?model)/i.test(label);
+        const hasModelLabel = /대화\s*모드|모델\s*(?:선택|변경|전환)|(?:model[-_\s]*(?:select|switch|picker)|(?:select|switch|change)[-_\s]*(?:ai[-_\s]*)?model)/i.test(label);
         // A companion hider clips the native button but intentionally retains its DOM/click handler.
         const relocated = button.getAttribute('data-cmu-model-relocated') === '1';
         const hiddenModel = button.getAttribute('data-crack-himb-target') === '1' || button.getAttribute('data-cmu-himb-target') === '1' || relocated;
@@ -14759,7 +14759,7 @@ function cmuMain() {
         const rect = button.getBoundingClientRect();
         if (style.display === 'none' || style.visibility === 'hidden' || (!hiddenModel && (rect.width <= 0 || rect.height <= 0)))
             return -1;
-        let score = hasIcon || knownModel ? 100 : (freeChat || manual ? 90 : 60);
+        let score = hasIcon || knownModel || hasModelLabel ? 100 : (freeChat || manual ? 90 : 60);
         if (hiddenModel) score += 20;
         if (inComposer) score += 200;
         if (button.hasAttribute('aria-haspopup')) score += 10;
@@ -14773,9 +14773,16 @@ function cmuMain() {
         // Prefer the exact 10/13 composer row, preserving the custom safe fallback.
         const known = compactModelKnownEntries();
         const editorCandidates = CMU_ADDONS.modelHider?.nativeCandidates() || [];
+        let editorTrigger = null;
+        let editorScore = -1;
         for (const button of editorCandidates) {
-            if (compactModelTriggerScore(button, composer, known, true) >= 0) return button;
+            const score = compactModelTriggerScore(button, composer, known, true);
+            if (score > editorScore) {
+                editorTrigger = button;
+                editorScore = score;
+            }
         }
+        if (editorTrigger) return editorTrigger;
         const rowButtons = document.querySelectorAll('main .flex.items-center.justify-between > div > button[aria-haspopup="dialog"], main .group\\/header button[aria-haspopup="dialog"]');
         for (const button of rowButtons) {
             if (compactModelTriggerScore(button, composer, known) >= 0) return button;
@@ -14792,6 +14799,8 @@ function cmuMain() {
         return best;
     }
     function compactModelLiveButton(previous = null) {
+        if (previous?.isConnected && previous.getAttribute('aria-expanded') === 'true' && compactModelPopupRoot(previous))
+            return previous;
         const current = getNativeModelMenuButton();
         return current || (previous?.isConnected && compactModelTriggerScore(previous) >= 0 ? previous : null);
     }
@@ -14811,8 +14820,15 @@ function cmuMain() {
     function compactModelNativeNodeActive(node, shell = node?.closest?.('[data-radix-popper-content-wrapper]')) {
         if (!(node instanceof HTMLElement) || !node.isConnected) return false;
         for (let current = node; current instanceof HTMLElement; current = current.parentElement) {
-            if (current.hidden || current.hasAttribute('inert') || current.getAttribute('data-state') === 'closed' ||
-                getComputedStyle(current).display === 'none') return false;
+            const style = getComputedStyle(current);
+            if (current.hidden || current.hasAttribute('inert') || style.display === 'none' ||
+                style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+            // Tooltip triggers also use data-state="closed", even when the model row is visible.
+            if (current.getAttribute('data-state') === 'closed' &&
+                (current === shell || current.matches('[data-radix-menu-content], [role="dialog"], [role="menu"], [role="listbox"]')))
+                return false;
+            if (current.matches('details:not([open])') && !current.querySelector(':scope > summary')?.contains(node))
+                return false;
             if (current === shell) break;
         }
         // CMU hides the menu with opacity while reading it, never display:none.
@@ -14829,11 +14845,14 @@ function cmuMain() {
         const raw = image.currentSrc || image.getAttribute('src') || image.getAttribute('srcset') || '';
         return String(raw).split(',')[0].trim().split(/\s+/)[0] || '';
     }
-    function compactModelNativeActionTarget(item, token) {
+    function compactModelNativeActionTarget(item, token, known) {
         if (!(item instanceof HTMLElement))
             return null;
-        const selector = 'button, [role^="menuitem"], [role="option"], [data-radix-collection-item], a, li';
+        const primary = 'button, [role="button"], [role^="menuitem"], [role="option"], [role="radio"]';
+        if (item.matches(primary)) return item;
+        const selector = nmfNativeModelActionSelector();
         const expectedToken = String(token || '');
+        const matchingRow = compactModelKnownMatch(item, known)?.token === expectedToken;
         const expectedFlat = nmfIconFlatToken(expectedToken);
         const icon = nmfNativeModelIconElements(item)
             .find(el => nmfFlatTokensFromElement(el).includes(expectedFlat)) || null;
@@ -14847,21 +14866,14 @@ function cmuMain() {
             const tokens = nmfFlatTokensFromElement(el)
                 .map(flat => nmfTokenFromFlatIconToken(flat))
                 .filter(Boolean);
-            if (tokens.length && !tokens.includes(expectedToken))
+            const identity = el !== item && compactModelKnownMatch(el, known);
+            if (identity ? identity.token !== expectedToken : !matchingRow && tokens.length && !tokens.includes(expectedToken))
                 return;
             seen.add(el);
             candidates.push(el);
         };
         push(item);
         item.querySelectorAll(selector).forEach(push);
-        let current = icon;
-        while (current instanceof HTMLElement && item.contains(current)) {
-            if (current.matches(selector))
-                push(current);
-            if (current === item)
-                break;
-            current = current.parentElement;
-        }
         const depth = el => {
             let value = 0;
             let node = el;
@@ -14877,7 +14889,7 @@ function cmuMain() {
                 value += 700;
             if (el.matches('[role^="menuitem"]'))
                 value += 620;
-            if (el.matches('[role="option"]'))
+            if (el.matches('[role="option"], [role="button"], [role="radio"]'))
                 value += 580;
             if (el.matches('[data-radix-collection-item]'))
                 value += 520;
@@ -14942,67 +14954,50 @@ function cmuMain() {
         }
         return false;
     }
-    function compactModelSnapshot(known = compactModelKnownEntries(), scope = null) {
-        const roots = (scope ? [scope] : nmfNativeModelRoots()).filter(root => {
-            if (!compactModelNativeNodeActive(compactModelNativeContent(root)))
-                return false;
-            const shell = root.closest?.('[data-radix-popper-content-wrapper]') || root;
-            if (shell?.getAttribute?.('data-state') === 'closed')
-                return false;
-            try {
-                return getComputedStyle(shell).display !== 'none';
-            }
-            catch (_) {
-                return true;
-            }
-        });
-        const root = roots.find(el => el.matches?.('[data-radix-menu-content]')) || roots[0];
-        if (!(root instanceof HTMLElement))
-            return null;
-        const shell = root.closest('[data-radix-popper-content-wrapper]') || root;
-        const entries = [];
-        const used = new Set();
-        for (const item of nmfNativeModelItemCandidates()) {
-            if (!(item instanceof HTMLElement) || !shell.contains(item) || !compactModelNativeNodeActive(item, shell))
-                continue;
-            const tokenPairs = new Map();
-            for (const flat of nmfFlatTokensFromElement(item)) {
-                const token = nmfTokenFromFlatIconToken(flat);
-                if (token && !tokenPairs.has(token))
-                    tokenPairs.set(token, flat);
-            }
-            const match = compactModelKnownMatch(item, known);
-            if (match) {
-                tokenPairs.clear();
-                tokenPairs.set(match.token, nmfIconFlatToken(match.token));
-            }
-            if (tokenPairs.size !== 1)
-                continue;
-            const [[token, flat]] = tokenPairs.entries();
-            if (used.has(token) || (settings.nativeModelFilter && !nmfIsVisible(token)))
-                continue;
-            try {
-                if (getComputedStyle(item).display === 'none')
-                    continue;
-            }
-            catch (_) { }
-            used.add(token);
-            const actionItem = compactModelNativeActionTarget(item, token) || item;
-            const label = match?.label || nmfNativeModelLabelFromItem(item, flat, token) || cmiAutoLabel(token) || token;
-            const selected = compactModelItemSelected(item);
-            const disabled = item.matches('[aria-disabled="true"], :disabled') || actionItem.matches('[aria-disabled="true"], :disabled') ||
-                !!item.querySelector('[aria-disabled="true"], :disabled');
-            entries.push({
-                token,
-                label,
-                item: actionItem,
-                iconSrc: match?.icon || compactModelImageSource(item, flat),
-                selected,
-                disabled,
-                recommended: compactModelRecommendedFromItem(item),
-            });
+    function compactModelSnapshot(known, scope = null) {
+        const iconCounts = new Map();
+        for (const entry of known) {
+            const flat = nmfIconFlatTokensFromText(entry.icon)[0];
+            if (flat) iconCounts.set(flat, (iconCounts.get(flat) || 0) + 1);
         }
-        return entries.length ? { root, shell, entries } : null;
+        let best = null;
+        for (const root of scope ? [scope] : nmfNativeModelRoots()) {
+            const shell = root.closest('[data-radix-popper-content-wrapper]') || root;
+            if (!compactModelNativeNodeActive(root, shell))
+                continue;
+            const entries = [];
+            const used = new Set();
+            for (const row of nmfNativeModelItemCandidates(root)) {
+                if (isOwnElement(row) || !compactModelNativeNodeActive(row, shell))
+                    continue;
+                const match = compactModelKnownMatch(row, known);
+                const flats = match ? [] : nmfFlatTokensFromElement(row);
+                const flat = match ? nmfIconFlatToken(match.token) : flats[0];
+                const token = match?.token || (flats.length === 1 && (iconCounts.get(flat) || 0) < 2 ? nmfTokenFromFlatIconToken(flat) : null);
+                if (!token || used.has(token))
+                    continue;
+                const item = compactModelNativeActionTarget(row, token, known) || row;
+                if (!compactModelNativeNodeActive(item, shell))
+                    continue;
+                const label = match?.label || nmfNativeModelLabelFromItem(row, flat, token) || cmiAutoLabel(token);
+                entries.push({
+                    token,
+                    label,
+                    row,
+                    item,
+                    iconSrc: match?.icon || compactModelImageSource(row, flat),
+                    selected: compactModelItemSelected(row),
+                    disabled: row.matches('[data-disabled], [aria-disabled="true"], :disabled') ||
+                        item.matches('[data-disabled], [aria-disabled="true"], :disabled') ||
+                        !!item.querySelector('[data-disabled], [aria-disabled="true"], :disabled'),
+                    recommended: compactModelRecommendedFromItem(row),
+                });
+                used.add(token);
+            }
+            if (entries.length && (!best || entries.length > best.entries.length))
+                best = { root, shell, entries };
+        }
+        return best;
     }
     function compactModelCurrentToken(nativeButton, entries) {
         const marked = entries.find(entry => entry.selected);
@@ -15034,65 +15029,6 @@ function cmuMain() {
                     cancelable: true,
                     composed: true,
                     view: window,
-                }));
-                return true;
-            }
-            catch (_) {
-                return false;
-            }
-        }
-    }
-    function compactModelExactIcon(item, token) {
-        if (!(item instanceof Element))
-            return null;
-        const expectedFlat = nmfIconFlatToken(token);
-        return nmfNativeModelIconElements(item)
-            .find(el => nmfFlatTokensFromElement(el).includes(expectedFlat)) || null;
-    }
-    async function compactModelActivateNativeItem(item, token) {
-        /*
-         * 중요: 원본 Radix 메뉴에 pointermove/mousemove를 인위적으로 보내면
-         * hover 서브메뉴/강조행이 바뀌면서 다른 모델 행으로 대상이 이동할 수 있다.
-         * 따라서 좌표/hover를 만들지 않고 요청한 모델의 실제 버튼/행을 한 번 누른다.
-         * 장식용 이미지에 걸린 이벤트 차단 때문에 선택이 누락되지 않게 한다.
-         */
-        let sourceItem = item;
-        if (!(sourceItem instanceof HTMLElement) || !sourceItem.isConnected) {
-            sourceItem = compactModelFastSnapshot(compactModelLiveButton())?.entries?.find(entry => entry.token === token)?.item || null;
-        }
-        if (!compactModelNativeNodeActive(sourceItem) || sourceItem.matches(':disabled, [aria-disabled="true"]'))
-            return false;
-
-        const expectedToken = String(token || '');
-        const knownSource = compactModelKnownMatch(sourceItem);
-        const sourceTokens = Array.from(new Set(
-            nmfFlatTokensFromElement(sourceItem)
-                .map(flat => nmfTokenFromFlatIconToken(flat))
-                .filter(Boolean)
-        ));
-        if (knownSource ? knownSource.token !== expectedToken : sourceTokens.length && !sourceTokens.includes(expectedToken))
-            return false;
-
-        const exactIcon = compactModelExactIcon(sourceItem, expectedToken);
-        const target = (sourceItem.matches('button, [role="button"], [role^="menuitem"], [role="option"]')
-            ? sourceItem : compactModelNativeActionTarget(sourceItem, expectedToken)) || exactIcon || sourceItem;
-        if (!(target instanceof HTMLElement) || !target.isConnected)
-            return false;
-
-        try {
-            target.click();
-            return true;
-        }
-        catch (_) {
-            try {
-                target.dispatchEvent(new MouseEvent('click', {
-                    bubbles: true,
-                    cancelable: true,
-                    composed: true,
-                    view: window,
-                    button: 0,
-                    buttons: 0,
-                    detail: 1,
                 }));
                 return true;
             }
@@ -15183,7 +15119,8 @@ function cmuMain() {
         const room = getChatId();
         const refresh = () => {
             nativeButton = compactModelLiveButton(nativeButton);
-            const current = compactModelFastSnapshot(nativeButton)?.shell;
+            const root = compactModelPopupRoot(nativeButton);
+            const current = root?.closest('[data-radix-popper-content-wrapper]') || root || compactModelFastSnapshot(nativeButton)?.shell;
             if (current) shell = current;
             if (shell instanceof HTMLElement) {
                 shell.setAttribute('data-cmu-compact-model-native', '1');
@@ -15596,7 +15533,7 @@ function cmuMain() {
             const current = compactModelFastSnapshot(nativeButton);
             const entry = compactModelEntryForSelection(current, wanted);
             if (entry && compactModelNativeIsOpen(nativeButton, current.shell) &&
-                await compactModelActivateNativeItem(entry.item, entry.token)) {
+                compactModelClickOnce(entry.item)) {
                 return { snapshot: current, entry };
             }
             if (attempt === 0) {
@@ -16018,7 +15955,14 @@ function cmuMain() {
             const labels = [meta[token]?.label, nmfSeenLabelOf(seen, token), registry?.[token]?.label].filter(Boolean);
             const label = labels[0] || cmiAutoLabel(token) || token;
             const names = Array.from(new Set([label, ...labels].map(compactModelNormalizeLabel))).filter(name => name.length >= 2);
-            entries.push({ token, label, names, icon: cmuCleanModelIconUrl(meta[token]?.icon), catalogued: !!meta[token]?.id });
+            const patterns = names.map(name => {
+                const literal = Array.from(name, char => char.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')).join('\\s*');
+                const end = /\d$/.test(name) ? '(?!\\d|\\s*\\.\\s*\\d)' : '(?!\\s*\\d+\\s*\\.\\s*\\d)';
+                return new RegExp(literal + end, 'i');
+            });
+            const icon = cmuCleanModelIconUrl(meta[token]?.icon);
+            const id = meta[token]?.id || '';
+            entries.push({ token, label, patterns, icon, id });
         }
         return entries;
     }
@@ -16030,21 +15974,26 @@ function cmuMain() {
             // Older scans may have saved the same model under its icon filename.
             // Prefer the API identity only when every match names that exact
             // model/version; a parent containing several models stays ambiguous.
-            const catalogued = matches.filter(entry => entry.catalogued);
+            const catalogued = matches.filter(entry => entry.id);
             return catalogued.length === 1 && matches.every(entry =>
                 compactModelNormalizeLabel(entry.label) === compactModelNormalizeLabel(catalogued[0].label))
                 ? catalogued[0] : null;
         };
-        const texts = [el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'),
+        const token = cmuNormalizeModelToken(el.getAttribute('data-cracker-model') || el.getAttribute('data-model-token'));
+        const id = el.getAttribute('data-model-id');
+        const byData = known.filter(entry => entry.token === token || (id && entry.id === id));
+        if (byData.length)
+            return unique(byData);
+
+        // Separate sibling text so a model version followed by a price stays
+        // "3.0 102개" even when the native DOM puts no whitespace between spans.
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const chunks = [];
+        while (walker.nextNode()) chunks.push(walker.currentNode.nodeValue);
+        const texts = [chunks.join(' '), el.getAttribute('aria-label'), el.getAttribute('title'),
             ...Array.from(el.querySelectorAll('img[alt]'), image => image.getAttribute('alt'))]
-            .filter(Boolean).map(compactModelNormalizeLabel);
-        const matches = known.filter(entry => entry.names.some(name => texts.some(text => {
-            const index = text.indexOf(name);
-            if (index < 0)
-                return false;
-            // 1.0을 1.05/1.0.1로 오인하지 않는다. 여러 모델을 품은 부모도 선택하지 않는다.
-            return !/\d$/.test(name) || !/[\d.]/.test(text.charAt(index + name.length));
-        })));
+            .filter(Boolean).map(value => String(value).replace(/[·|()[\]{}:]/g, ' '));
+        const matches = known.filter(entry => entry.patterns.some(pattern => texts.some(text => pattern.test(text))));
         if (matches.length)
             return unique(matches);
         const images = Array.from(el.querySelectorAll('img, source, [style*="url("]'));
@@ -16054,154 +16003,95 @@ function cmuMain() {
         const iconMatches = known.filter(entry => entry.icon && imageText.includes(nmfDecodeLoose(entry.icon).split(/[?#]/)[0]));
         return unique(iconMatches);
     }
-    function compactModelSnapshotFromKnownLabels(scope = null, known = compactModelKnownEntries()) {
-        if (!known.length)
-            return null;
-
-        // 새 Popover는 menu-content 대신 wrapper > dialog 구조다.
-        // 합본이 원본 메뉴를 가린 동안에도 DOM의 모델 행을 읽는다.
-        const roots = (scope ? [scope.root] : Array.from(document.querySelectorAll(nmfNativeModelRootSelector()))).filter(root => {
-            if (!(root instanceof HTMLElement) || isOwnElement(root) || !compactModelNativeNodeActive(compactModelNativeContent(root)))
-                return false;
-            const shell = root.closest('[data-radix-popper-content-wrapper]') || root;
-            if (shell?.getAttribute?.('data-state') === 'closed')
-                return false;
-            try {
-                return getComputedStyle(shell).display !== 'none';
-            }
-            catch (_) {
-                return true;
-            }
-        });
-        let best = null;
-        const visibility = settings.nativeModelFilter ? nmfLoadVis() : {};
-        for (const root of roots) {
-            const shell = root.closest('[data-radix-popper-content-wrapper]') || root;
-            const entries = [];
-            const used = new Set();
-            const rows = Array.from(root.querySelectorAll('[role^="menuitem"], [data-radix-collection-item], [role="option"], [role="button"], button, li, a'));
-            for (const row of rows) {
-                if (!(row instanceof HTMLElement) || isOwnElement(row) || !compactModelNativeNodeActive(row, shell))
-                    continue;
-                const match = compactModelKnownMatch(row, known);
-                if (!match || used.has(match.token) || visibility[match.token] === false)
-                    continue;
-                let hidden = false;
-                for (let node = row; node instanceof HTMLElement; node = node.parentElement) {
-                    if (node.hidden || node.getAttribute('data-state') === 'closed' || getComputedStyle(node).display === 'none') {
-                        hidden = true;
-                        break;
-                    }
-                    if (node === shell) break;
-                }
-                if (hidden)
-                    continue;
-                const actionItem = row.matches('button, [role="button"], [role^="menuitem"], [role="option"]')
-                    ? row : compactModelNativeActionTarget(row, match.token) || row;
-                const selected = compactModelItemSelected(row);
-                const disabled = row.matches('[aria-disabled="true"], :disabled') || actionItem.matches('[aria-disabled="true"], :disabled') ||
-                    !!row.querySelector('[aria-disabled="true"], :disabled');
-                entries.push({
-                    token: match.token,
-                    label: match.label,
-                    item: actionItem,
-                    iconSrc: match.icon || compactModelImageSource(row, nmfIconFlatToken(match.token)) || cmiIconUrl(match.token),
-                    selected,
-                    disabled,
-                    recommended: compactModelRecommendedFromItem(row),
-                });
-                used.add(match.token);
-            }
-            if (entries.length && (!best || entries.length > best.entries.length))
-                best = { root, shell, entries };
-        }
-        return best;
-    }
-    function compactModelFastSnapshot(nativeButton = null) {
-        const known = compactModelKnownEntries();
+    function compactModelPopupRoot(nativeButton) {
         const controls = nativeButton?.getAttribute('aria-controls')?.trim();
-        const content = controls ? controls.split(/\s+/).map(id => document.getElementById(id)).find(Boolean) : null;
-        if (controls && !content) return null;
-        const scope = content ? content.closest('[data-radix-popper-content-wrapper]') || content : null;
-        const icons = compactModelSnapshot(known, scope);
-        // 일부 아이콘만 인식했어도 같은 메뉴의 알려진 이름으로 누락 항목을 보충한다.
-        const labels = compactModelSnapshotFromKnownLabels(icons || (scope ? { root: scope } : null), known);
-        if (!icons) return labels;
-        if (!labels) return icons;
-        const entries = icons.entries.filter(entry => !labels.entries.some(match =>
-            match.token === entry.token || match.item === entry.item ||
-            match.item.contains(entry.item) || entry.item.contains(match.item)));
-        entries.push(...labels.entries);
-        entries.sort((a, b) => a.item === b.item ? 0 :
-            a.item.compareDocumentPosition(b.item) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1);
-        return { root: icons.root, shell: icons.shell, entries };
+        if (!controls) return undefined;
+        const content = controls.split(/\s+/).map(id => document.getElementById(id)).find(Boolean);
+        return content ? compactModelNativeContent(content) : null;
     }
-    async function waitForCompactModelSnapshot(seq, nativeButton = null, wanted = null) {
-        /*
-         * 4.3.0.17: 고정 sleep 누적 대신 DOM Mutation + 짧은 rAF 폴링으로
-         * 모델 행이 생기는 바로 그 프레임에 잡는다. 보통 수십 ms 안에 완료된다.
-         * 원본 메뉴를 사용자에게 폴백으로 노출하지 않기 때문에 오래 기다리지 않는다.
-         */
+    function compactModelFastSnapshot(nativeButton = null, includeFiltered = false) {
+        const root = compactModelPopupRoot(nativeButton);
+        if (root === null) return null;
+        const snapshot = compactModelSnapshot(compactModelKnownEntries(), root);
+        if (!snapshot || includeFiltered || !settings.nativeModelFilter)
+            return snapshot;
+        const visibility = nmfLoadVis();
+        const entries = snapshot.entries.filter(entry => visibility[entry.token] !== false);
+        return { ...snapshot, entries };
+    }
+    function compactModelExpandList(root, expanded) {
+        if (!(root instanceof HTMLElement)) return false;
+        const names = /^(?:(?:전체|모든|다른|이전|기존|더\s*많은)\s*(?:모델|대화\s*모드)(?:\s*(?:보기|펼치기))?|(?:모델|대화\s*모드)\s*(?:전체\s*보기|더\s*보기)|(?:show|view)\s+(?:all|more)\s+models)$/i;
+        for (const button of root.querySelectorAll('button, [role="button"], summary')) {
+            if (!compactModelNativeNodeActive(button, root) || button.matches(':disabled, [aria-disabled="true"], [aria-expanded="true"], [aria-haspopup]') ||
+                button.closest('a[href]') || (button.matches('summary') && button.parentElement?.open))
+                continue;
+            const label = omfNormalizeText(button.getAttribute('aria-label') || button.textContent || button.title);
+            const controls = button.getAttribute('aria-controls');
+            const region = controls && document.getElementById(controls);
+            const isLocalDisclosure = region && root.contains(region) && button.getAttribute('aria-expanded') === 'false';
+            if (!names.test(label) && !(isLocalDisclosure && /^더\s*보기$/.test(label)))
+                continue;
+            const key = controls || label;
+            if (expanded.has(key)) continue;
+            expanded.add(key);
+            return compactModelClickOnce(button);
+        }
+        return false;
+    }
+    function waitForCompactModelSnapshot(seq, nativeButton = null, wanted = null, settle = false) {
         const room = getChatId();
-        const ready = snapshot => wanted ? !!compactModelEntryForSelection(snapshot, wanted) : !!snapshot?.entries?.length;
-        const readSnapshot = () => {
-            if (seq !== COMPACT_MODEL.seq || room !== getChatId()) return null;
-            const live = nativeButton ? compactModelLiveButton(nativeButton) : null;
-            const snapshot = compactModelFastSnapshot(live);
-            return !nativeButton || compactModelNativeIsOpen(live, snapshot?.shell) ? snapshot : null;
-        };
-        const immediate = readSnapshot();
-        if (ready(immediate))
-            return immediate;
-        return await new Promise(resolve => {
-            let finished = false;
-            let observer = null;
-            let raf = 0;
-            let timeout = 0;
-            const startedAt = performance.now();
-            const finish = value => {
-                if (finished)
-                    return;
-                finished = true;
-                try { observer?.disconnect?.(); } catch (_) { }
-                if (raf)
-                    cancelAnimationFrame(raf);
-                if (timeout)
-                    clearTimeout(timeout);
-                resolve(value || null);
-            };
+        const startedAt = performance.now();
+        const visibility = settings.nativeModelFilter ? nmfLoadVis() : {};
+        const expected = settle ? nmfModelEntries().filter(model => visibility[model.token] !== false) : [];
+        const expanded = new Set();
+        return new Promise(resolve => {
+            let lastSnapshot = null;
+            let stableSince = startedAt;
             const check = () => {
-                if (finished)
-                    return;
                 if (seq !== COMPACT_MODEL.seq || room !== getChatId()) {
-                    finish(null);
+                    resolve(null);
                     return;
                 }
-                const snapshot = readSnapshot();
-                if (ready(snapshot)) {
-                    finish(snapshot);
+                const live = nativeButton ? compactModelLiveButton(nativeButton) : null;
+                const snapshot = compactModelFastSnapshot(live);
+                const open = !nativeButton || compactModelNativeIsOpen(live, snapshot?.shell);
+                const current = open ? snapshot : null;
+                const root = open && (compactModelPopupRoot(live) || current?.root);
+                const shell = root?.closest?.('[data-radix-popper-content-wrapper]') || root;
+                if (shell && (COMPACT_MODEL.opening || COMPACT_MODEL.selecting) &&
+                    shell.getAttribute('data-cmu-compact-model-native') !== '1')
+                    shell.setAttribute('data-cmu-compact-model-native', '1');
+                if (current && (wanted ? compactModelEntryForSelection(current, wanted) : !settle && current.entries.length)) {
+                    resolve(current);
                     return;
                 }
-                if (performance.now() - startedAt >= 1250) {
-                    finish(null);
+                const now = performance.now();
+                if (now - startedAt < 1200 && compactModelExpandList(root, expanded)) {
+                    lastSnapshot = null;
+                    stableSince = now;
+                } else if (current) {
+                    const entries = current.entries;
+                    if (current.root !== lastSnapshot?.root || entries.length !== lastSnapshot.entries.length ||
+                        entries.some((entry, index) => entry.token !== lastSnapshot.entries[index].token ||
+                            entry.item !== lastSnapshot.entries[index].item || entry.disabled !== lastSnapshot.entries[index].disabled))
+                        stableSince = now;
+                    lastSnapshot = current;
+                    const hasPendingModels = expected.some(model => !entries.some(entry => entry.token === model.token));
+                    // Give a partial first list extra time, but allow legitimate room-specific subsets.
+                    if (!wanted && entries.length && now - stableSince >= 130 &&
+                        (!hasPendingModels || now - startedAt >= 620)) {
+                        resolve(current);
+                        return;
+                    }
+                }
+                if (now - startedAt >= 1250) {
+                    resolve(wanted ? null : current);
                     return;
                 }
-                if (!raf) raf = requestAnimationFrame(() => { raf = 0; check(); });
+                setTimeout(check, 45);
             };
-            try {
-                observer = new MutationObserver(check);
-                observer.observe(document.body || document.documentElement, {
-                    childList: true,
-                    subtree: true,
-                    characterData: true,
-                    attributes: true,
-                    attributeFilter: ['src', 'srcset', 'style', 'class', 'hidden', 'disabled', 'aria-disabled',
-                        'aria-label', 'title', 'aria-controls', 'data-state', 'aria-expanded', 'aria-selected', 'aria-checked']
-                });
-            }
-            catch (_) { }
-            raf = requestAnimationFrame(() => { raf = 0; check(); });
-            timeout = setTimeout(() => finish(null), 1300);
+            check();
         });
     }
     async function openCompactModelPicker() {
@@ -16253,9 +16143,9 @@ function cmuMain() {
             COMPACT_MODEL.anchor = anchor;
             COMPACT_MODEL.anchorGeometry = openingGeometry;
             COMPACT_MODEL.nativeButton = nativeButton;
-            let snapshot = compactModelFastSnapshot(nativeButton);
-            if (!snapshot || !compactModelNativeIsOpen(nativeButton, snapshot.shell)) {
-                document.documentElement.classList.add('cmu-compact-model-probing');
+            const initialSnapshot = compactModelFastSnapshot(nativeButton);
+            document.documentElement.classList.add('cmu-compact-model-probing');
+            if (!initialSnapshot || !compactModelNativeIsOpen(nativeButton, initialSnapshot.shell)) {
                 releaseOpenButtonFreeze = compactModelFreezeNativeButton(nativeButton);
                 if (nativeButton.getAttribute('aria-expanded') !== 'true' && !compactModelClickOnce(nativeButton)) {
                     document.documentElement.classList.remove('cmu-compact-model-probing');
@@ -16263,22 +16153,21 @@ function cmuMain() {
                     showToast('모델 메뉴를 열지 못함');
                     return false;
                 }
-                scheduleNmfScan([40, 100, 220, 450, 900]);
-                snapshot = await waitForCompactModelSnapshot(seq, nativeButton);
             }
+            const snapshot = await waitForCompactModelSnapshot(seq, nativeButton, null, true);
             if (seq !== COMPACT_MODEL.seq || openingRoom !== getChatId())
                 return true;
             if (!snapshot?.entries?.length) {
                 /* 4.3.0.17: 원본 모델 메뉴는 폴백으로 노출하지 않는다.
                  * probing 상태를 유지한 채 원본 Radix 메뉴를 닫고 빠른 선택기만 유지한다. */
                 try {
-                    await compactModelDismissNativeMenu(nativeButton, null);
+                    await compactModelDismissNativeMenu(nativeButton, snapshot?.shell);
                 }
                 catch (_) { }
                 document.documentElement.classList.remove('cmu-compact-model-probing');
                 COMPACT_MODEL.nativeButton = COMPACT_MODEL.anchor = null;
                 COMPACT_MODEL.toggleLockUntil = Date.now() + 220;
-                showToast('모델 목록 로딩이 늦어짐 · 다시 눌러 주세요');
+                showToast(snapshot ? '설정에서 이 채팅방에 표시할 모델을 켜 주세요' : '모델 목록 로딩이 늦어짐 · 다시 눌러 주세요');
                 return true;
             }
             nmfScanNativeModelMenu();
@@ -20075,11 +19964,6 @@ function cmuMain() {
         }
         return cmuIconFlatMap.get(String(flat || '').toLowerCase().replace(/[^a-z0-9]/g, '')) || null;
     }
-    function cmuModelIconFile(token) {
-        const icon = cmuModelMetaByToken(token)?.icon || '';
-        const m = /model-icon\/([^/?#]+)\.(?:webp|png|svg|avif)/i.exec(icon);
-        return m ? m[1] : '';
-    }
     const CMU_MODEL_FETCH = { story: '', promise: null };
     function cmuEnsureModelCatalog() {
         if (!shouldRun() || !isChatRoomPath() || CMU_MODEL_FETCH.promise)
@@ -20491,18 +20375,8 @@ function cmuMain() {
     function nmfSyncModelStoresToSeen(nextSeen, opts = {}) {
         const prune = opts.prune !== false;
         const allow = new Set(Object.keys(nextSeen || {}));
-        const vis = nmfLoadVis();
-        let visChanged = false;
-        if (prune) {
-            for (const token of Object.keys(vis)) {
-                if (!allow.has(token)) {
-                    delete vis[token];
-                    visChanged = true;
-                }
-            }
-        }
-        if (visChanged)
-            nmfSaveVis(vis);
+        // A model can be absent from one story and available again in another.
+        // Keep visibility preferences independent of the active catalogue.
         const reg = cmiLoadRegistry();
         let regChanged = false;
         if (prune) {
@@ -20527,7 +20401,7 @@ function cmuMain() {
             cmiSaveRegistry();
         if (regChanged)
             CMI.registry = reg;
-        return visChanged || regChanged;
+        return regChanged;
     }
     function nmfSeenLabelOf(seen, token) {
         const v = seen?.[token];
@@ -20600,15 +20474,8 @@ function cmuMain() {
     function nmfNativeModelRootSelector() {
         return '[data-radix-menu-content], [data-radix-popper-content-wrapper]';
     }
-    function nmfNativeModelIconSelector() {
-        return [
-            `:is(${nmfNativeModelRootSelector()}) img[src*="model-icon"]`,
-            `:is(${nmfNativeModelRootSelector()}) img[srcset*="model-icon"]`,
-            `:is(${nmfNativeModelRootSelector()}) source[srcset*="model-icon"]`,
-            `:is(${nmfNativeModelRootSelector()}) [style*="model-icon"]`,
-            `:is(${nmfNativeModelRootSelector()}) [src*="model-icon"]`,
-            `:is(${nmfNativeModelRootSelector()}) [srcset*="model-icon"]`
-        ].join(',');
+    function nmfNativeModelActionSelector() {
+        return 'button, [role^="menuitem"], [role="option"], [role="button"], [role="radio"], [data-radix-collection-item], a, li';
     }
     function nmfElementSearchText(el) {
         if (!(el instanceof Element))
@@ -20642,44 +20509,23 @@ function cmuMain() {
         return out;
     }
     function nmfNativeModelRoots() {
-        return Array.from(document.querySelectorAll(nmfNativeModelRootSelector()))
-            .filter(root => nmfFlatTokensFromElement(root).length);
+        return [...new Set(Array.from(document.querySelectorAll(nmfNativeModelRootSelector()), compactModelNativeContent))]
+            .filter(root => root instanceof HTMLElement && !isOwnElement(root));
     }
-    function nmfFindNativeModelItem(el) {
-        if (!(el instanceof Element))
-            return null;
-        const direct = el.closest('[role^="menuitem"], [data-radix-collection-item], [role="option"], button, li, a');
-        if (direct instanceof HTMLElement)
-            return direct;
-        let cur = el;
-        while (cur?.parentElement) {
-            const parent = cur.parentElement;
-            if (parent.matches?.(nmfNativeModelRootSelector())) {
-                return cur instanceof HTMLElement ? cur : null;
+    function nmfNativeModelItemCandidates(root) {
+        const actions = nmfNativeModelActionSelector();
+        const selector = actions + ', [data-cracker-model], [data-model-token], [data-model-id], [tabindex], .cursor-pointer';
+        const items = new Set(root.querySelectorAll(selector));
+        for (const icon of nmfNativeModelIconElements(root)) {
+            const action = icon.closest(selector);
+            if (action && action !== root && root.contains(action)) {
+                items.add(action);
+            } else if (icon.parentElement !== root && !icon.parentElement?.matches('picture')) {
+                items.add(icon.parentElement);
             }
-            cur = parent;
         }
-        return el.parentElement instanceof HTMLElement ? el.parentElement : null;
-    }
-    function nmfNativeModelItemCandidates() {
-        const roots = nmfNativeModelRoots();
-        const seen = new Set();
-        const out = [];
-        const push = (el) => {
-            if (!(el instanceof HTMLElement))
-                return;
-            if (seen.has(el))
-                return;
-            if (!nmfFlatTokensFromElement(el).length)
-                return;
-            seen.add(el);
-            out.push(el);
-        };
-        roots.forEach(root => {
-            root.querySelectorAll('[role^="menuitem"], [data-radix-collection-item], [role="option"], button, li, a').forEach(push);
-        });
-        document.querySelectorAll(nmfNativeModelIconSelector()).forEach(el => push(nmfFindNativeModelItem(el)));
-        return out;
+        return Array.from(items).filter(item => item instanceof HTMLElement)
+            .sort((a, b) => a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1);
     }
     function nmfCleanNativeModelLabel(value) {
         const label = String(value || '')
@@ -20717,41 +20563,26 @@ function cmuMain() {
         return cmiAutoLabel(token) || token;
     }
     function nmfResetMenuVisibilityRuntime() {
-        document.documentElement.removeAttribute('data-cmu-nmf-soft');
-        document.documentElement.removeAttribute('data-cmu-nmf-ready');
+        document.querySelectorAll('[data-cmu-native-model-hidden]').forEach(row =>
+            row.removeAttribute('data-cmu-native-model-hidden'));
     }
     function nmfScanNativeModelMenu() {
-        const items = nmfNativeModelItemCandidates();
-        if (!items.length)
+        // Read rows again when a preference changes, including rows hidden by this filter.
+        nmfResetMenuVisibilityRuntime();
+        const nativeButton = compactModelLiveButton(COMPACT_MODEL.nativeButton);
+        if (nativeButton?.getAttribute('aria-expanded') === 'false')
             return;
+        const snapshot = compactModelFastSnapshot(nativeButton, true);
+        if (!snapshot?.entries.length)
+            return;
+        const visibility = settings.nativeModelFilter ? nmfLoadVis() : {};
         const prevSeen = nmfLoadSeen();
         const nextSeen = {};
-        const known = compactModelKnownEntries();
-        items.forEach(item => {
-            const match = compactModelKnownMatch(item, known);
-            if (match) {
-                // Use the same catalogue identity as the compact picker. Treating
-                // a new icon filename as a second token invalidated Ultra's row
-                // between displaying the picker and the user's first selection.
-                nextSeen[match.token] = match.label;
-                const iconUrl = match.icon || compactModelImageSource(item, nmfIconFlatToken(match.token));
-                if (iconUrl) cmuRememberModelMetaFromUi(match.label, iconUrl, match.token);
-                return;
-            }
-            nmfFlatTokensFromElement(item).forEach(flat => {
-                const iconEl = nmfNativeModelIconElements(item).find(el => nmfFlatTokensFromElement(el).includes(flat));
-                const iconMatch = compactModelKnownMatch(iconEl, known);
-                const token = iconMatch?.token || nmfTokenFromFlatIconToken(flat);
-                if (!token)
-                    return;
-                const label = iconMatch?.label || nmfNativeModelLabelFromItem(item, flat, token);
-                const finalLabel = label || cmiAutoLabel(token) || token;
-                nextSeen[token] = finalLabel;
-                const iconUrl = iconMatch?.icon || iconEl?.currentSrc || iconEl?.getAttribute?.('src') || iconEl?.getAttribute?.('srcset')?.split?.(',')?.[0]?.trim?.()?.split?.(/\s+/)?.[0] || '';
-                if (iconUrl)
-                    cmuRememberModelMetaFromUi(finalLabel, iconUrl, token);
-            });
-        });
+        for (const { row, token, label, iconSrc } of snapshot.entries) {
+            row.toggleAttribute('data-cmu-native-model-hidden', visibility[token] === false);
+            nextSeen[token] = label;
+            if (iconSrc) cmuRememberModelMetaFromUi(label, iconSrc, token);
+        }
         const mergedSeen = { ...prevSeen, ...nextSeen };
         const seenChanged = JSON.stringify(prevSeen) !== JSON.stringify(mergedSeen);
         if (seenChanged)
@@ -20786,9 +20617,6 @@ function cmuMain() {
             scheduleNmfScan(pendingSteps);
         }, ms));
     }
-    function nmfIsVisible(token) {
-        return nmfLoadVis()[token] !== false;
-    }
     function applyNativeModelFilterCss() {
         let el = document.getElementById('cmu-native-model-filter-style');
         if (!el) {
@@ -20798,50 +20626,28 @@ function cmuMain() {
         }
         CMU_RESOURCES.styles.add(el);
         if (!shouldRun() || !settings.nativeModelFilter) {
-            if (el.textContent)
-                el.textContent = '';
+            if (el.textContent) el.textContent = '';
             nmfResetMenuVisibilityRuntime();
             return;
         }
-        const vis = nmfLoadVis();
-        const hiddenEntries = nmfModelEntries().filter(m => vis[m.token] === false);
-        const buildSelectors = (urlToken) => [
-            `[data-radix-menu-content] [role^="menuitem"]:has(img[src*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-menu-content] [role^="menuitem"]:has(img[srcset*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-menu-content] [data-radix-collection-item]:has(img[src*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-menu-content] [data-radix-collection-item]:has(img[srcset*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-menu-content] button:has(img[src*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-popper-content-wrapper] [role^="menuitem"]:has(img[src*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-popper-content-wrapper] [role^="menuitem"]:has(img[srcset*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-popper-content-wrapper] [data-radix-collection-item]:has(img[src*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-popper-content-wrapper] [data-radix-collection-item]:has(img[srcset*="model-icon/${urlToken}.webp"])`,
-            `[data-radix-popper-content-wrapper] button:has(img[src*="model-icon/${urlToken}.webp"])`
-        ].join(',\n');
-        // 순정 Popover의 고정 높이를 숨김 항목이 있는 모델창에만 해제한다.
-        // 기존 모델 숨김 선택자/설정 저장 방식은 그대로 유지한다.
-        // 아이콘 파일 이름: 크랙이 알려 준 진짜 이름(예: ultrachat) + 코드로 짐작한 이름 둘 다
-        const iconTokens = m => Array.from(new Set([cmuModelIconFile(m.token), nmfIconUrlToken(m.token), nmfIconFlatToken(m.token)].filter(Boolean)));
-        const compactSelectors = hiddenEntries.flatMap(m => {
-            const tokens = iconTokens(m);
-            return tokens.flatMap(token => ['src', 'srcset'].map(attr =>
-                `[data-radix-popper-content-wrapper] [role="dialog"]:has(button img[${attr}*="model-icon/${token}.webp"])`));
-        });
-        const compactCss = compactSelectors.length ? `${compactSelectors.join(',\n')} {
-            height: auto !important;
-            min-height: 0 !important;
-            max-height: min(569px, var(--radix-popover-content-available-height, calc(100dvh - 24px))) !important;
-            overflow-y: auto;
-        }` : '';
-        const css = compactCss + '\n' + hiddenEntries.map(m => {
-            return iconTokens(m).map(urlToken => `${buildSelectors(urlToken)} { display: none !important; }`).join('\n');
-        }).join('\n');
+        // Filter the identified row. Different versions can share an icon file.
+        const css = `
+            html:not(.cmu-compact-model-probing, .cmu-compact-model-selecting) [data-cmu-native-model-hidden] {
+                display: none !important;
+            }
+            [data-radix-popper-content-wrapper] [role="dialog"]:has([data-cmu-native-model-hidden]) {
+                height: auto !important;
+                min-height: 0 !important;
+                max-height: min(569px, var(--radix-popover-content-available-height, calc(100dvh - 24px))) !important;
+                overflow-y: auto;
+            }`;
         if (el.textContent !== css)
             el.textContent = css;
-        nmfResetMenuVisibilityRuntime();
     }
     function renderNativeModelRows() {
+        const visibility = nmfLoadVis();
         return nmfModelEntries().map(m =>
-            qChip('q-nmf-chip', m.token, m.label, nmfIsVisible(m.token), false, cmuModelIconHtml(m.token, m.label))
+            qChip('q-nmf-chip', m.token, m.label, visibility[m.token] !== false, false, cmuModelIconHtml(m.token, m.label))
         ).join('');
     }
     const CMI = {
@@ -22818,6 +22624,9 @@ function cmuMain() {
         if (!settings.nativeModelFilter || !node?.querySelectorAll)
             return false;
         const rootSelector = nmfNativeModelRootSelector();
+        const liveRoot = compactModelPopupRoot(COMPACT_MODEL.nativeButton || cmuSideModelNative);
+        if (liveRoot && (liveRoot === node || liveRoot.contains(node) || node.contains?.(liveRoot)))
+            return true;
         const roots = new Set();
         if (node instanceof Element) {
             const closest = node.closest(rootSelector);
@@ -22826,7 +22635,7 @@ function cmuMain() {
         }
         node.querySelectorAll(rootSelector).forEach(root => roots.add(root));
         for (const root of roots) {
-            if (root.isConnected && root.getAttribute('data-state') !== 'closed' && root.querySelector('img[src*="model-icon"], img[srcset*="model-icon"], source[srcset*="model-icon"], [style*="model-icon"]'))
+            if (root.isConnected && root.getAttribute('data-state') !== 'closed' && root.querySelector('img[src*="model-icon"], img[srcset*="model-icon"], source[srcset*="model-icon"], [style*="model-icon"], [data-cracker-model], [data-model-token]'))
                 return true;
         }
         return false;
@@ -32931,7 +32740,7 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4922_BOOT_PENDING__;
+        delete page.__CMU_4923_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

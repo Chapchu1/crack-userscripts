@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.9.2.2
-// @description  4.9.2.2: 라존데 Gemini 4 Argon 누락 수정. 공식 모델 목록 보존·오래된 미지원 판정 복구·Argon 기본 목록 추가. 기존 모델 이름·아이콘·숨김 설정 및 합본 기능 유지.
+// @version      4.9.2.3
+// @description  4.9.2.3: 빠른 모델 선택 누락 수정. 모델 이름·버전 인식, 늦게 나타나는 목록 수집, 모델별 숨김 처리 개선.
 // @author       chu
 // @homepageURL https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
