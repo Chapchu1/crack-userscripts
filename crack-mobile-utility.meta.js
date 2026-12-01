@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.9.2.5
-// @description  4.9.2.5: 순정 모델 버튼을 누를 때 팝업이 바로 닫히는 문제 수정. 모델 설정에 크랙 원본 메뉴 열기 추가.
+// @version      4.9.2.6
+// @description  4.9.2.6: 작은 모델 선택창 복구. 모델 버튼 터치 범위와 원본 팝업·입력창 포커스 정리 개선.
 // @author       chu
 // @homepageURL https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
