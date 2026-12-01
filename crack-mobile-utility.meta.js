@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.9.2.3
-// @description  4.9.2.3: 빠른 모델 선택 누락 수정. 모델 이름·버전 인식, 늦게 나타나는 목록 수집, 모델별 숨김 처리 개선.
+// @version      4.9.2.5
+// @description  4.9.2.5: 순정 모델 버튼을 누를 때 팝업이 바로 닫히는 문제 수정. 모델 설정에 크랙 원본 메뉴 열기 추가.
 // @author       chu
 // @homepageURL https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js

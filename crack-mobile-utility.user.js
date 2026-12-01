@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.9.2.3
-// @description  4.9.2.3: 빠른 모델 선택 누락 수정. 모델 이름·버전 인식, 늦게 나타나는 목록 수집, 모델별 숨김 처리 개선.
+// @version      4.9.2.5
+// @description  4.9.2.5: 순정 모델 버튼을 누를 때 팝업이 바로 닫히는 문제 수정. 모델 설정에 크랙 원본 메뉴 열기 추가.
 // @author       chu
 // @homepageURL https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
@@ -45,8 +45,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.9.2.3' || page.__CMU_4923_BOOT_PENDING__) return;
-    page.__CMU_4923_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.9.2.5' || page.__CMU_4925_BOOT_PENDING__) return;
+    page.__CMU_4925_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1070,7 +1070,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.9.2.3';
+    const VERSION = '4.9.2.5';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -4053,7 +4053,7 @@ function cmuMain() {
     .chud-btn-icon { flex: 0 0 auto; display: block; width: 16.5px; height: 16.5px; pointer-events: none; }
     .chud-lore-icon { width: 17px; height: 17px; transform: scale(1.04); transform-origin: center; }
 
-    /* 큐브 버튼용 소형 모델 선택기: 원본 메뉴는 실제 선택 동작만 담당한다. */
+    /* 큐브 버튼용 소형 모델 선택기: 원본 목록을 읽는 동안 팝업을 가린다. */
     html.cmu-compact-model-probing :is([data-radix-popper-content-wrapper], [data-radix-menu-content]),
     html.cmu-compact-model-selecting :is([data-radix-popper-content-wrapper], [data-radix-menu-content]),
     [data-cmu-compact-model-native="1"],
@@ -11551,7 +11551,10 @@ function cmuMain() {
         <div class="subrow"><div class="lbl">직접 지정 초기화<div class="note">자동 감지는 유지해요. 단독판은 끄고 사용해 주세요.</div></div><button type="button" class="cmu-action-btn" data-action="model-hider-reset">초기화</button></div>
       `)}
       <div class="sec">순정 모델 메뉴</div>
-      ${qCard(qSwitch('nativeModelFilter', '안 쓰는 모델 숨기기', '현재 채팅방의 모델 중 체크한 항목을 표시해요.', { group: 'g-nmf' }))}
+      ${qCard(`
+        ${qSwitch('nativeModelFilter', '안 쓰는 모델 숨기기', '현재 채팅방의 모델 중 체크한 항목을 표시해요.', { group: 'g-nmf' })}
+        <div class="subrow"><div class="lbl">크랙 모델 목록</div><button type="button" class="cmu-action-btn" data-action="native-model-open">원본 열기</button></div>
+      `)}
 
       <div class="sec">사용할 모델</div>
       ${qCard(qChipWrap('g-nmf', renderNativeModelRows(), !!settings.nativeModelFilter))}
@@ -11716,6 +11719,10 @@ function cmuMain() {
             if (action === 'model-hider-reset') {
                 CMU_ADDONS.modelHider?.resetManual();
                 showToast('직접 지정 초기화됨 · 자동 감지 유지');
+                return true;
+            }
+            if (action === 'native-model-open') {
+                openNativeModelMenu();
                 return true;
             }
             if (action === 'wrapper-settings') {
@@ -14808,14 +14815,20 @@ function cmuMain() {
         const selector = '[data-radix-menu-content], [role="dialog"], [role="menu"], [role="listbox"]';
         return shell?.matches?.(selector) ? shell : shell?.querySelector?.(selector) || shell;
     }
-    function compactModelReleaseOnNativeClick(event) {
-        if (!event.isTrusted || COMPACT_MODEL.opening || COMPACT_MODEL.selecting || COMPACT_MODEL.closing ||
+    function compactModelReleaseOnNativePress(event) {
+        if (!event.isTrusted || (event.type === 'pointerdown' && event.button !== 0) ||
+            COMPACT_MODEL.opening || COMPACT_MODEL.selecting || COMPACT_MODEL.closing ||
             CMU_ADDONS.modelHider?.isPicking()) return;
-        const button = event.target?.closest?.('button, [role="button"], [aria-haspopup]');
-        if (!button || isOwnElement(button) || button !== getNativeModelMenuButton()) return;
-        // Direct use of the visible original control (hiding OFF) stays native.
-        // Programmatic compact-picker clicks retain the hidden exit shells.
-        document.querySelectorAll('[data-cmu-compact-model-native="closing"]').forEach(el => el.removeAttribute('data-cmu-compact-model-native'));
+        const closingShells = document.querySelectorAll('[data-cmu-compact-model-native="closing"]');
+        if (!COMPACT_MODEL.menu?.isConnected && !closingShells.length) return;
+        const button = event.target?.closest?.('button, [role="button"], [aria-haspopup="dialog"], [aria-haspopup="menu"], [aria-haspopup="listbox"]');
+        if (!button || isOwnElement(button) ||
+            (button !== COMPACT_MODEL.nativeButton && button !== getNativeModelMenuButton())) return;
+        // End the compact picker before this press starts the site's own popup.
+        if (COMPACT_MODEL.menu?.isConnected)
+            closeCompactModelPicker({ closeNative: false });
+        closingShells.forEach(el => el.removeAttribute('data-cmu-compact-model-native'));
+        compactModelReleaseFocusGuard();
     }
     function compactModelNativeNodeActive(node, shell = node?.closest?.('[data-radix-popper-content-wrapper]')) {
         if (!(node instanceof HTMLElement) || !node.isConnected) return false;
@@ -15400,7 +15413,8 @@ function cmuMain() {
             COMPACT_MODEL.closing = COMPACT_MODEL.selecting = false;
             return;
         }
-        if (closeNative && (nativeShell?.isConnected || nativeButton?.getAttribute?.('aria-expanded') === 'true')) {
+        if (closeNative && (nativeShell?.isConnected || nativeButton?.isConnected) &&
+            compactModelNativeIsOpen(nativeButton, nativeShell)) {
             COMPACT_MODEL.closing = true;
             document.documentElement.classList.add('cmu-compact-model-selecting');
             compactModelDismissNativeMenu(nativeButton, nativeShell).finally(() => {
@@ -15411,7 +15425,8 @@ function cmuMain() {
         else if (!preserveNativeHidden) {
             document.documentElement.classList.remove('cmu-compact-model-selecting', 'cmu-compact-model-probing');
             compactModelClearNativeLiveMarks(nativeShell);
-            nativeShell?.removeAttribute?.('data-cmu-compact-model-native');
+            if (!closeNative || nativeShell?.getAttribute('data-cmu-compact-model-native') !== 'closing')
+                nativeShell?.removeAttribute('data-cmu-compact-model-native');
             guard?.deferRelease?.();
         }
     }
@@ -16019,6 +16034,12 @@ function cmuMain() {
         const entries = snapshot.entries.filter(entry => visibility[entry.token] !== false);
         return { ...snapshot, entries };
     }
+    function compactModelExpectedTokens() {
+        const visibility = settings.nativeModelFilter ? nmfLoadVis() : {};
+        return nmfModelEntries()
+            .filter(model => visibility[model.token] !== false)
+            .map(model => model.token);
+    }
     function compactModelExpandList(root, expanded) {
         if (!(root instanceof HTMLElement)) return false;
         const names = /^(?:(?:전체|모든|다른|이전|기존|더\s*많은)\s*(?:모델|대화\s*모드)(?:\s*(?:보기|펼치기))?|(?:모델|대화\s*모드)\s*(?:전체\s*보기|더\s*보기)|(?:show|view)\s+(?:all|more)\s+models)$/i;
@@ -16042,8 +16063,7 @@ function cmuMain() {
     function waitForCompactModelSnapshot(seq, nativeButton = null, wanted = null, settle = false) {
         const room = getChatId();
         const startedAt = performance.now();
-        const visibility = settings.nativeModelFilter ? nmfLoadVis() : {};
-        const expected = settle ? nmfModelEntries().filter(model => visibility[model.token] !== false) : [];
+        const expected = settle ? compactModelExpectedTokens() : [];
         const expanded = new Set();
         return new Promise(resolve => {
             let lastSnapshot = null;
@@ -16077,7 +16097,7 @@ function cmuMain() {
                             entry.item !== lastSnapshot.entries[index].item || entry.disabled !== lastSnapshot.entries[index].disabled))
                         stableSince = now;
                     lastSnapshot = current;
-                    const hasPendingModels = expected.some(model => !entries.some(entry => entry.token === model.token));
+                    const hasPendingModels = expected.some(token => !entries.some(entry => entry.token === token));
                     // Give a partial first list extra time, but allow legitimate room-specific subsets.
                     if (!wanted && entries.length && now - stableSince >= 130 &&
                         (!hasPendingModels || now - startedAt >= 620)) {
@@ -16094,9 +16114,31 @@ function cmuMain() {
             check();
         });
     }
-    async function openCompactModelPicker() {
-        const anchor = document.getElementById('chud-model-btn');
+    function compactModelRevealNativePopup(snapshot, nativeButton, anchor, nativeOnly = false) {
+        if (snapshot && !nativeOnly) {
+            const captured = new Set(snapshot.entries.map(entry => entry.token));
+            if (compactModelExpectedTokens().every(token => captured.has(token)))
+                return false;
+        }
+        const root = compactModelPopupRoot(nativeButton) || snapshot?.root;
+        const shell = root?.closest('[data-radix-popper-content-wrapper]') || root;
+        if (!(shell instanceof HTMLElement) || !compactModelNativeIsOpen(nativeButton, shell))
+            return false;
+        // Leave the live popup, including its tabs and scrolling, under Crack's control.
+        compactModelClearNativeLiveMarks(shell);
+        nmfResetMenuVisibilityRuntime();
+        shell.removeAttribute('data-cmu-compact-model-native');
+        document.documentElement.classList.remove('cmu-compact-model-probing', 'cmu-compact-model-selecting');
+        COMPACT_MODEL.nativeShell = shell;
+        COMPACT_MODEL.nativeButton = nativeButton;
+        COMPACT_MODEL.anchor = anchor;
+        compactModelReleaseFocusGuard();
+        scheduleNmfScan([40, 200, 500]);
+        return true;
+    }
+    async function openCompactModelPicker({ nativeOnly = false } = {}) {
         let nativeButton = getNativeModelMenuButton();
+        const anchor = document.getElementById('chud-model-btn') || (nativeOnly ? nativeButton : null);
         if (!(anchor instanceof HTMLElement) || !(nativeButton instanceof HTMLElement)) {
             showToast('모델 버튼을 찾지 못함');
             return false;
@@ -16106,20 +16148,19 @@ function cmuMain() {
            원본 Radix 버튼이 open→close→open으로 다시 토글되며 큰 원본 메뉴가
            새어 나올 수 있다. 열기 진행 중/직후의 중복 탭은 무시한다. */
         const now = Date.now();
-        if (COMPACT_MODEL.opening || COMPACT_MODEL.closing || COMPACT_MODEL.selecting || now < Number(COMPACT_MODEL.toggleLockUntil || 0))
+        if (COMPACT_MODEL.opening || COMPACT_MODEL.closing || COMPACT_MODEL.selecting ||
+            (!nativeOnly && now < Number(COMPACT_MODEL.toggleLockUntil || 0)))
             return true;
 
-        // 4.5.0.4.8: Crack 모델 메뉴 DOM/UI 변경 대응.
-        // 사이트 원본 팝업을 직접 축소해서 쓰면 원본 min-height/viewport 스타일이 섞여
-        // 긴 빈 박스가 생길 수 있으므로, 화면에는 독립 소형 선택기만 사용한다.
         if (COMPACT_MODEL.menu?.isConnected) {
             COMPACT_MODEL.toggleLockUntil = now + 220;
-            closeCompactModelPicker({ closeNative: true });
-            return true;
+            closeCompactModelPicker({ closeNative: !nativeOnly });
+            if (!nativeOnly) return true;
         }
         const liveShell = COMPACT_MODEL.nativeShell;
-        if (liveShell?.isConnected && liveShell.hasAttribute('data-cmu-compact-native-live') &&
-            compactModelNativeIsOpen(nativeButton, liveShell)) {
+        if (liveShell?.isConnected && !liveShell.hasAttribute('data-cmu-compact-model-native') &&
+            compactModelNativeIsOpen(COMPACT_MODEL.nativeButton || nativeButton, liveShell)) {
+            if (nativeOnly) return true;
             COMPACT_MODEL.toggleLockUntil = now + 220;
             closeCompactModelPicker({ closeNative: true });
             return true;
@@ -16154,12 +16195,13 @@ function cmuMain() {
                     return false;
                 }
             }
-            const snapshot = await waitForCompactModelSnapshot(seq, nativeButton, null, true);
+            const snapshot = await waitForCompactModelSnapshot(seq, nativeButton, null, !nativeOnly);
             if (seq !== COMPACT_MODEL.seq || openingRoom !== getChatId())
                 return true;
-            if (!snapshot?.entries?.length) {
-                /* 4.3.0.17: 원본 모델 메뉴는 폴백으로 노출하지 않는다.
-                 * probing 상태를 유지한 채 원본 Radix 메뉴를 닫고 빠른 선택기만 유지한다. */
+            nativeButton = compactModelLiveButton(nativeButton);
+            if (compactModelRevealNativePopup(snapshot, nativeButton, anchor, nativeOnly))
+                return true;
+            if (nativeOnly || !snapshot?.entries?.length) {
                 try {
                     await compactModelDismissNativeMenu(nativeButton, snapshot?.shell);
                 }
@@ -16167,17 +16209,13 @@ function cmuMain() {
                 document.documentElement.classList.remove('cmu-compact-model-probing');
                 COMPACT_MODEL.nativeButton = COMPACT_MODEL.anchor = null;
                 COMPACT_MODEL.toggleLockUntil = Date.now() + 220;
-                showToast(snapshot ? '설정에서 이 채팅방에 표시할 모델을 켜 주세요' : '모델 목록 로딩이 늦어짐 · 다시 눌러 주세요');
+                showToast(nativeOnly ? '크랙 모델 메뉴를 열지 못했어요' :
+                    snapshot ? '설정에서 이 채팅방에 표시할 모델을 켜 주세요' : '모델 목록 로딩이 늦어짐 · 다시 눌러 주세요');
                 return true;
             }
             nmfScanNativeModelMenu();
 
-            /* 4.5.0.4.8
-             * Crack 사이트의 원본 모델 메뉴 레이아웃이 바뀌면서 native shell/root에
-             * 큰 고정 높이·viewport 영역이 붙는 경우가 생겼다.
-             * 원본 행을 화면에 직접 재사용하지 않고, 원본 메뉴는 투명하게 숨긴 채
-             * 독립 소형 선택기(#cmu-compact-model-menu)만 표시한다.
-             * 실제 모델 변경은 기존처럼 snapshot의 원본 행을 클릭하므로 기능은 유지된다. */
+            // 목록을 다 읽었을 때는 작은 메뉴를 표시하고, 선택은 크랙 행으로 전달한다.
             try {
                 compactModelClearNativeLiveMarks(snapshot.shell);
                 snapshot.shell?.setAttribute?.('data-cmu-compact-model-native', '1');
@@ -16212,7 +16250,8 @@ function cmuMain() {
         }
         finally {
             COMPACT_MODEL.opening = false;
-            if (!COMPACT_MODEL.menu?.isConnected) focusGuard?.deferRelease?.();
+            if (!COMPACT_MODEL.menu?.isConnected && COMPACT_MODEL.focusGuard === focusGuard)
+                focusGuard?.deferRelease?.();
             if (releaseOpenButtonFreeze) {
                 const release = releaseOpenButtonFreeze;
                 releaseOpenButtonFreeze = null;
@@ -16247,14 +16286,15 @@ function cmuMain() {
         return true;
     }
     function openNativeModelMenu() {
-        const btn = getNativeModelMenuButton();
-        if (btn) {
-            const ok = fireClickSequence(btn);
-            scheduleNmfScan([120, 300, 700, 1100]);
-            return ok;
+        if (!isChatRoomPath()) {
+            showToast('채팅방에서 모델 메뉴를 열 수 있어요');
+            return;
         }
-        showToast('모델 버튼 못 찾음');
-        return false;
+        const room = getChatId();
+        toggleSettingsPanel(false);
+        requestAnimationFrame(() => {
+            if (room === getChatId()) openCompactModelPicker({ nativeOnly: true });
+        });
     }
     function openLoreToolsDirectly() {
         try {
@@ -20575,7 +20615,9 @@ function cmuMain() {
         const snapshot = compactModelFastSnapshot(nativeButton, true);
         if (!snapshot?.entries.length)
             return;
-        const visibility = settings.nativeModelFilter ? nmfLoadVis() : {};
+        const showingNativeFallback = COMPACT_MODEL.nativeShell === snapshot.shell &&
+            !COMPACT_MODEL.menu && !snapshot.shell.hasAttribute('data-cmu-compact-model-native');
+        const visibility = settings.nativeModelFilter && !showingNativeFallback ? nmfLoadVis() : {};
         const prevSeen = nmfLoadSeen();
         const nextSeen = {};
         for (const { row, token, label, iconSrc } of snapshot.entries) {
@@ -32631,7 +32673,8 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
 }
 
     CMU_ADDONS.modelHider = createCmuInputModelHider();
-    cmuListen(document, 'click', compactModelReleaseOnNativeClick, true);
+    cmuListen(document, 'pointerdown', compactModelReleaseOnNativePress, true);
+    cmuListen(document, 'click', compactModelReleaseOnNativePress, true);
     CMU_RESOURCES.cleanups.push(() => CMU_ADDONS.modelHider?.destroy());
     CMU_ADDONS.sorter = CMU_EARLY_SORTER;
     CMU_EARLY_BRIDGE.isEnabled = () => shouldRun() && !!settings.shortcutSorterEnabled;
@@ -32740,7 +32783,7 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4923_BOOT_PENDING__;
+        delete page.__CMU_4925_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
