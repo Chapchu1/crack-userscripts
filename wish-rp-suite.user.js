@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.114
+// @version      0.5.115
 // @description  위시 기반 기억·로어·요약 통합, 호칭·말투·복장·인지·관계·감정선 관리 및 상황별 주입. Firebase 공통 연결·인물별 변화 기록·모바일 통합 UI. 개인용 통합판.
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -26,6 +26,8 @@
 // @updateURL    https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.meta.js
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js
 // ==/UserScript==
+
+/* 0.5.115 · 새 답변 완료 신호로 자동 응답 검수를 시작하고 서사 고리의 인용을 실제 원문에 연결. */
 
 /* 0.5.114 · 실패한 브리지 작업의 수동 재개, 요청 크기별 분할 및 오류 사유 표시. */
 
@@ -840,7 +842,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.114'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.115'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50113,7 +50115,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.114-suite';
+  const SCRIPT_VERSION = '0.5.115-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -56248,6 +56250,7 @@ return {historyText,historyLength,historyWindow,historyView,reviewRows,storeHist
         '- manual=true 항목은 upsert로 고치지 않는다. 결말 장면이 있으면 다른 항목처럼 close에 쓴다.',
         '- close에는 이번에 닫는 기존 항목을 쓴다. title은 그 항목의 제목, date는 결말 장면의 날짜다. USER의 정정으로 처음부터 없던 일이 된 항목도 cancelled로 닫고, how에 정정된 내용을 쓴다.',
         EVIDENCE[exactEvidence?'delta':job],
+        '- 새 고리의 evidence는 최초 성립·지시 문장에서 한 메시지에만 나오는 연속 인용을 쓴다. 뒤의 재확인·수량 변경은 detail에 구분해 적는다.',
         '- 이 하위 작업의 결과는 memory.threads에 넣는다.',''])].join('\n'));
     }
     // Request input: every open item (switched-off ones too, or the AI would open them again) under position refs thread_0…,
@@ -56263,8 +56266,24 @@ return {historyText,historyLength,historyWindow,historyView,reviewRows,storeHist
     // out with a notice (and counted as skipped). Refs are the request's own position refs (only case and separator may differ);
     // a stored value is kept wherever the answer leaves a text empty, so a left-out key never wipes it. Manual items are never
     // rewritten or closed by the AI: a close on one becomes a close suggestion.
+    // Quote positions belong to individual messages. A merged turn can contain
+    // more than one USER/ASSISTANT message in full-history rebuilds.
+    function evidenceMessages(rows,lastTurn=0){
+      const groups=rows.map(row=>row.relationshipSourceMessages?.length?row.relationshipSourceMessages:[
+        {id:row.key,role:'user',text:row.userText},{id:row.assistantId,role:'assistant',text:row.assistantText}]);
+      let clock=lastTurn-groups.reduce((sum,group)=>sum+userCount(group),0);
+      return groups.flatMap((group,i)=>group.map(msg=>{
+        if(msg.role==='user')clock++;
+        return {key:rows[i].key,id:String(msg.id||''),role:msg.role,text:String(msg.text??''),turn:rows[i].sourceTurn??(lastTurn?Math.max(0,clock):0)};
+      }));
+    }
+    function quoteAnchor(messages,quote,role){
+      if(typeof quote!=='string'||quote.trim().length<2)return null;
+      const matches=messages.filter(msg=>msg.id&&(!role||role===msg.role)&&msg.text.includes(quote));
+      return matches.length===1?{messageId:matches[0].id,turn:matches[0].turn}:null;
+    }
     function applyDelta(stored,db,delta,ctx={}){
-      const list=[...normalizeLoose(stored)],notices=[],left=[],ids=Array.isArray(db?.threadIds)?db.threadIds:[],turn=turnOf(ctx.turn),messageId=text(ctx.messageId);
+      const list=[...normalizeLoose(stored)],notices=[],left=[],ids=Array.isArray(db?.threadIds)?db.threadIds:[],turn=turnOf(ctx.turn);
       const upserts=Array.isArray(delta?.upsert)?delta.upsert:[],closes=Array.isArray(delta?.close)?delta.close:[];
       const skip=message=>{notices.push(message);left.push(message);},refOf=row=>text(row?.ref),nref=row=>String(canonicalNewRef(refOf(row))),isNew=row=>nref(row).startsWith('NEW_THREAD_');
       const at=row=>{const m=refOf(row).match(/^thread[\s_-]*(\d+)$/i),id=m?ids[Number(m[1])]:undefined;return id===undefined?-1:list.findIndex(t=>t.id===id);};
@@ -56283,7 +56302,7 @@ return {historyText,historyLength,historyWindow,historyView,reviewRows,storeHist
           if(open.some(t=>key(t)===key({kind:row.kind,title})))continue; // already open: nothing is lost
           if(open.length>=OPEN_MAX){skip('열린 서사 고리가 '+OPEN_MAX+'개라 새 서사 고리를 열지 않았습니다: '+title);continue;}
           list.push({id:'th_'+crypto.randomUUID(),kind:row.kind,title,detail:text(row.detail),who:namesOf(row.who),due:text(row.due),status:'open',origin:'auto',enabled:true,
-            opened:{date:dateOf(row.date),evidence:text(row.evidence),messageId,turn},closed:null,updatedTurn:turn});
+            opened:{date:dateOf(row.date),evidence:text(row.evidence),...ctx.anchors.get(row)},closed:null,updatedTurn:ctx.anchors.get(row).turn});
           opened++;continue;
         }
         const i=at(row);
@@ -56308,7 +56327,8 @@ return {historyText,historyLength,historyWindow,historyView,reviewRows,storeHist
         const end={type:row.type,how:text(row.how),date:dateOf(row.date),evidence:text(row.evidence)};
         if(t.origin==='manual'){list[i]={...t,suggestClose:{...end,turn}};suggested++;notices.push('직접 관리하는 서사 고리라 닫지 않고 닫기 제안으로 남겼습니다: '+t.title);continue;}
         if(changedIds.has(t.id))notices.push('서사 고리를 같은 답에서 고친 뒤 닫았습니다: '+t.title);
-        const done={...t,status:'closed',closed:{...end,messageId,turn},updatedTurn:turn};delete done.suggestClose;
+        const anchor=ctx.anchors.get(row);
+        const done={...t,status:'closed',closed:{...end,...anchor},updatedTurn:anchor.turn};delete done.suggestClose;
         list[i]=done;words.push(closeWord(t.kind,end.type));
       }
       const changed=opened+updated+words.length+suggested>0;
@@ -56533,7 +56553,7 @@ return {historyText,historyLength,historyWindow,historyView,reviewRows,storeHist
     }
     return {KINDS,KIND_LABEL,FULL_KINDS,CLOSE_TYPES,DATE_KINDS,UNKNOWN_DATE,KIND_ALIAS,CLOSE_ALIAS,STATUS_ALIAS,INJECT_CHARS,SHRINK_CAPS,STALE_TURNS,STATUS_CHARS,TITLE_CHARS,CLOSED_INDEX_MAX,OPEN_MAX,CLOSED_KEEP,MEMO,RULES,DELTA_SCHEMA,TXT_ROW_SCHEMA,
       MISSING,list,kindLabel,closeWord,closeTypes,canon,key,userCount,clock,normalizeLoose,validateStored,prune,assign,carry,guide,requestInput,applyDelta,
-      keepForRebuild,keepStored,manualReference,prepareSnapshotRows,isolateSnapshot,fromSnapshot,settleRebuild,injection,
+      evidenceMessages,quoteAnchor,keepForRebuild,keepStored,manualReference,prepareSnapshotRows,isolateSnapshot,fromSnapshot,settleRebuild,injection,
       view,mutate,open,openClose,save,reopen,toggle,dismiss,remove,releasable,release};
   })();
 
@@ -58016,12 +58036,14 @@ function wishApplyReferencesDelta(db,data,skip=null){if(!data||!Array.isArray(da
 
 function turnPairs(frame){
     const list=[...frame.stable].reverse(),id=m=>String(messageIdOf(m)),pairs=[];let out=null; // read only when a turn has two AI messages
+    let sourceTurn=0;
     for(let i=0;i<list.length;i++)if(messageRoleOf(list[i])==='user'){
+      sourceTurn++;
       const replies=[];for(let j=i+1;j<list.length&&messageRoleOf(list[j])==='assistant';j++)replies.push(list[j]);
       if(!replies.length)continue;
       if(replies.length>1&&!out)out=rerollLeftOutIds(frame.messages?[...frame.messages].reverse():list);
       const a=replies.length>1&&out.size&&replies.find(m=>!out.has(id(m)))||replies[0];
-      pairs.push({user:list[i],reply:a,others:replies.length>1?replies.filter(m=>m!==a).map(id):null});
+      pairs.push({user:list[i],reply:a,sourceTurn,others:replies.length>1?replies.filter(m=>m!==a).map(id):null});
     }
     return pairs;
   }
@@ -58033,6 +58055,8 @@ function turns(frame) {
       out.push(withOthers({key:String(messageIdOf(t.user)),assistantId:String(messageIdOf(t.reply)),
         userText:u.text,
         assistantText:x.text,get timeHints(){const hints=c=>c.hints||(c.hints=rpSceneTimeHints(c.raw)),v=[...hints(u).map(value=>({role:'user',value})),...hints(x).map(value=>({role:'assistant',value}))];Object.defineProperty(this,'timeHints',{value:v,enumerable:true,writable:true,configurable:true});return v;}},t.others));
+      // Keep legacy plan keys and saved draft signatures stable.
+      Object.defineProperty(out.at(-1),'sourceTurn',{value:t.sourceTurn});
     }
     return out;
   }
@@ -58627,6 +58651,27 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     return Object.assign(Error(cause+' 미완료 '+width+'턴만 최대 '+smaller.maxTurns+'턴씩 다시 정리합니다. 완료한 묶음과 기존 기억을 유지했습니다.'),
       {code:'WISH_BATCH_SPLIT',retryAfterMs:30000,cause:error,diagnostic:{...error.diagnostic,stage:'교정 한도 · 미완료 구간 축소',outcome:'not-applied',batchTurns:width,nextBatchTurns:smaller.maxTurns}});
   }
+  function realignDraftThreadOrigins(d){
+    if(!d.memoryChanged||d.stateRepair||d.stateRepairAudits?.length||!d.room.threads?.length)return null;
+    const existing=new Set((d.baseRoom.threads||[]).map(thread=>thread.id)),ends=new Map();
+    const numbers=new Map();let turn=0;
+    for(const row of d.sourceManifest){if(row.role==='user')turn++;numbers.set(row.id,turn);}
+    for(const packet of d.packets)if(packet.memory&&packet.areas?.memory?.threads!==false&&packet.mem?.length){
+      const tail=packet.mem.at(-1).assistantId;ends.set(tail,WishThreads.evidenceMessages(packet.mem,numbers.get(tail)||0));
+    }
+    let changed=false;
+    const threads=d.room.threads.map(thread=>{
+      if(existing.has(thread.id)||thread.origin!=='auto'||!thread.opened?.evidence)return thread;
+      const messages=ends.get(thread.opened.messageId);if(!messages)return thread;
+      const player=(d.cog?.actors||[]).some(a=>a.isPlayer&&thread.who?.[0]&&(a.name===thread.who[0]||a.aliases?.includes(thread.who[0])));
+      const anchor=WishThreads.quoteAnchor(messages,thread.opened.evidence,player&&['promise','goal'].includes(thread.kind)?'user':null);
+      if(!anchor||!numbers.has(anchor.messageId))return thread;
+      anchor.turn=numbers.get(anchor.messageId);
+      if(thread.opened.messageId===anchor.messageId&&thread.opened.turn===anchor.turn)return thread;
+      changed=true;return {...thread,opened:{...thread.opened,...anchor}};
+    });
+    return changed?{...d,room:{...d.room,threads},reviewIndex:0,reviewSignature:'',relationshipRejectionReviews:[],phase:'review'}:null;
+  }
   async function runDraftCycle(room,cog,frame,list,d,force=''){
     const epoch=localRestoreEpoch,replay=ExternalReplay.revision(apiChatIdOf(room)),settingStamp=draftSettingsStamp();
     const livePacks=()=>visibleLorePacksForRoom(room).filter(p=>(room.activeLorePackIds||[]).includes(p.scopeId));
@@ -58811,6 +58856,8 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       assertBasis(cog,frame);
       d=advanceDraft(d,staged,p,frame);await persistDraft(room,d);return true;
     }
+    const aligned=realignDraftThreadOrigins(d);
+    if(aligned){assertBasis(cog,frame);await persistDraft(room,aligned);d=aligned;}
     const reviewSignature=rawSignature(d.room,d.cog,d.packs);
     if(d.reviewIndex>0&&d.reviewSignature!==reviewSignature)throw draftChangedError(['검증한 임시 기억']);
     let stateRepair=checkDraftStateRepair(d),stateRepairSpent=false;
@@ -60601,6 +60648,7 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
   }
   function assertSentRepairEvidence(value,keys){
     if(!value||typeof value!=='object')return;
+    if(Array.isArray(value.opening_evidence)&&value.opening_evidence.some(proof=>!keys.has(proof?.source_turn_key)))throw Object.assign(Error('전달한 원문 밖의 인용입니다.'),{code:'WISH_STATE_REPAIR'});
     if(value.evidence&&typeof value.evidence==='object'&&!keys.has(value.evidence.source_turn_key))throw Object.assign(Error('실제 전달한 원문 밖의 교정 근거는 적용하지 않습니다.'),{code:'WISH_STATE_REPAIR'});
     for(const child of Object.values(value))if(child&&typeof child==='object')assertSentRepairEvidence(child,keys);
   }
@@ -60678,9 +60726,21 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
       // still supply exact lane-owned proof, then pass independent final review.
       if(issue.source_quote){const row=source.get(issue.source_turn_key);if(issue.source_quote.trim().length<2||!allowed.has(issue.source_turn_key)||!row||!row.userText.includes(issue.source_quote)&&!row.assistantText.includes(issue.source_quote))return null;}
     }
+    const preciseOrigins=options.preciseOrigins!==false&&(hasThreads||missingPromises.length>0);
+    let originContext;
+    if(preciseOrigins){
+      const ids=new Set(memoryRows.flatMap(row=>[row.key,row.assistantId]));
+      let turn=0;const originTurns=[];
+      for(const message of d.sourceManifest||[]){
+        if(message.role==='user')turn++;
+        if(ids.has(message.id))originTurns.push([message.id,turn]);
+      }
+      const playerNames=(db.people||[]).filter(person=>person.isPlayer).flatMap(person=>[person.name,...(person.aliases||[])]);
+      originContext={preciseOrigins:true,originTurns:Object.fromEntries(originTurns),playerNames};
+    }
     const sourceKeyBase=hasKnowledge||hasRelationship||extended?JSON.stringify({memoryRows,observeRows,stateSourceKeys:[...stateSourceKeys],threadSourceKeys:[...threadSourceKeys],knowledgeSourceKeys:[...knowledgeSourceKeys],...(hasRelationship?{relationshipSourceKeys:[...relationshipSourceKeys]}:{}),...(extended?{eventSourceKeys:[...eventSourceKeys]}:{}),...(factContentRepair?{factContentRepair:true}:{}),observeCursor}):JSON.stringify(rows);
     const sourceKey=extendedRepair?JSON.stringify({extendedRepair:true,sourceKey:sourceKeyBase}):sourceKeyBase;
-    return {extendedRepair,version:extended?4:hasKnowledge?3:hasThreads?2:1,candidateSignature:rawSignature(d.room,d.cog,d.packs),memoryCursor,sourceKey,sourceRows:copy(rows),issues:copy(issues),targetRefs:[...new Set(issues.filter(issue=>issue.kind==='current_state').map(issue=>issue.ref))],stateSections:copy(sections),
+    return {...originContext,extendedRepair,version:extended?4:hasKnowledge?3:hasThreads?2:1,candidateSignature:rawSignature(d.room,d.cog,d.packs),memoryCursor,sourceKey,sourceRows:copy(rows),issues:copy(issues),targetRefs:[...new Set(issues.filter(issue=>issue.kind==='current_state').map(issue=>issue.ref))],stateSections:copy(sections),
       ...(hasRelationship?{relationshipRefs,relationshipSourceKeys:[...relationshipSourceKeys],relationshipPlayers,relationshipTargets,observeCursor,...(needsMemory?{memorySourceKeys:[...stateSourceKeys]}:{})}:{}),
       ...(hasKnowledge?{...(factContentRepair?{factContentRepair:true}:{}),observeCursor,memorySourceKeys:[...stateSourceKeys],knowledgeSourceKeys:[...knowledgeSourceKeys],knowledgeRefs:[...new Set(issues.filter(issue=>issue.kind==='knowledge').map(issue=>issue.ref))],facts:copy(facts.filter(row=>issues.some(issue=>issue.kind==='knowledge'&&issue.ref===row.id))),people:copy(db.people),cognitionState:copy(d.cog.state)}:{}),
       ...(hasThreads||extended?{threads:copy(threads),threadRefs:[...new Set(issues.filter(isThread).map(issue=>issue.ref))],threadSourceKeys:[...threadSourceKeys],memoryTurn:WishThreads.clock(d.room)}:{}),
@@ -60802,7 +60862,7 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     slot.content=audit.beforeText;
     if(audit.version===4){const log=beforeRoom.slots.find(row=>row.id==='logSummary');if(!log||typeof audit.beforeLogText!=='string'||typeof audit.afterLogText!=='string'||!Array.isArray(audit.eventChanges)||!Array.isArray(audit.promiseChanges))fail();log.content=audit.beforeLogText;}
     if(audit.version===2||audit.version>=3&&audit.beforeThreads!==undefined){if(!Array.isArray(audit.beforeThreads)||!Array.isArray(audit.afterThreads)||!Array.isArray(audit.threadChanges))fail();beforeRoom.threads=copy(audit.beforeThreads);}
-    const plan=planStateReviewRepair({...d,repairHistory:audit.repairHistory,room:beforeRoom,cog:beforeCog},audit.issues,{factContentRepair:audit.factContentRepair===true,extendedRepair:audit.extendedRepair===true});
+    const plan=planStateReviewRepair({...d,repairHistory:audit.repairHistory,room:beforeRoom,cog:beforeCog},audit.issues,{factContentRepair:audit.factContentRepair===true,extendedRepair:audit.extendedRepair===true,preciseOrigins:audit.preciseOrigins===true});
     if(!plan||plan.version!==audit.version||plan.candidateSignature!==audit.candidateSignature||plan.memoryCursor!==audit.memoryCursor||plan.sourceKey!==audit.sourceKey||JSON.stringify(plan.sourceRows)!==JSON.stringify(audit.sourceRows))fail();
     if(audit.sentSourceKeys){if(!Array.isArray(audit.sentSourceKeys)||audit.sentSourceKeys.some(key=>!plan.sourceRows.some(row=>row.key===key)))fail();assertSentRepairEvidence({changes:audit.changes,threadChanges:audit.threadChanges?.map(change=>change.update),knowledgeChanges:audit.knowledgeChanges?.map(change=>change.update),eventChanges:audit.eventChanges,promiseChanges:audit.promiseChanges?.map(change=>change.update),factChanges:audit.factChanges,relationshipChanges:audit.relationshipChanges},new Set(audit.sentSourceKeys));}
     // Reuse the same exact-span and quotation checks used before the initial
@@ -60849,11 +60909,20 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     if(afterText!==audit.afterText||afterText.length>APP.absoluteUiMax||JSON.stringify(inventory(afterRoom,afterCog,d.packs).stateSections)!==JSON.stringify(applied.sections)||rawSignature(afterRoom,afterCog,d.packs)!==audit.afterCandidateSignature)fail();
     return audit;
   }
+  function verifiedThreadAnchor(plan,proof,thread){
+    const fail=()=>Object.assign(Error('서사 고리의 인용·화자·메시지 위치가 기억 원문과 일치하지 않습니다.'),{code:'WISH_STATE_REPAIR'});
+    if(!proof||typeof proof.quote!=='string'||!['USER','ASSISTANT'].includes(proof.role)||!plan.threadSourceKeys.includes(proof.source_turn_key))throw fail();
+    if(['promise','goal'].includes(thread.kind)&&plan.playerNames.includes(thread.who?.[0])&&proof.role!=='USER')throw fail();
+    const rows=plan.sourceRows.filter(row=>row.key===proof.source_turn_key);
+    const anchor=WishThreads.quoteAnchor(WishThreads.evidenceMessages(rows),proof.quote,proof.role.toLowerCase());
+    if(!anchor||!Object.hasOwn(plan.originTurns,anchor.messageId))throw fail();
+    return {...anchor,turn:plan.originTurns[anchor.messageId]};
+  }
   function applyThreadReviewEdits(plan,updates){
     const fail=message=>Object.assign(Error(message),{code:'WISH_STATE_REPAIR'}),targets=new Set(plan.threadRefs),source=new Map(plan.sourceRows.map(row=>[row.key,row])),allowed=new Set(plan.threadSourceKeys),seen=new Set(),threads=copy(plan.threads),changes=[];
     if(!Array.isArray(updates)||updates.length!==targets.size)throw fail('서사 고리 교정 대상이 누락되거나 추가되었습니다.');
     for(const update of updates){
-      if(!update||Object.keys(update).filter(key=>key!=='edits'&&!(plan.extendedRepair&&key==='due_edits')).sort().join(',')!=='date,evidence,how,ref,type'||Object.hasOwn(update,'edits')&&(!Array.isArray(update.edits)||update.type!=='keep_open'&&update.edits.length)||!targets.has(update.ref)||seen.has(update.ref))throw fail('서사 고리 교정 대상·필드가 일치하지 않습니다.');
+      if(!update||Object.keys(update).filter(key=>key!=='edits'&&!(plan.extendedRepair&&key==='due_edits')&&!(plan.preciseOrigins&&key==='opening_evidence')).sort().join(',')!=='date,evidence,how,ref,type'||Object.hasOwn(update,'edits')&&(!Array.isArray(update.edits)||update.type!=='keep_open'&&update.edits.length)||!targets.has(update.ref)||seen.has(update.ref))throw fail('서사 고리 교정 대상·필드가 일치하지 않습니다.');
       seen.add(update.ref);const at=threads.findIndex(row=>row.id===update.ref),before=threads[at],e=update.evidence,row=source.get(e?.source_turn_key);
       if(!before||before.origin==='manual'||before.status!=='open'||update.type!=='keep_open'&&!WishThreads.closeTypes(before.kind).includes(update.type))throw fail('직접 관리하거나 이미 닫힌 서사 고리는 자동으로 교체하지 않습니다.');
       if(!e||Object.keys(e).sort().join(',')!=='quote,role,source_turn_key'||!['USER','ASSISTANT'].includes(e.role)||typeof e.quote!=='string'||e.quote.trim().length<2||!allowed.has(e.source_turn_key)||!row||!(e.role==='USER'?row.userText:row.assistantText).includes(e.quote))throw fail('서사 고리 교정 근거의 역할·원문이 기억 작업 범위와 일치하지 않습니다.');
@@ -60877,6 +60946,15 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
         const edit=update.due_edits[0],e=edit?.evidence,row=source.get(e?.source_turn_key);
         if(!plan.extendedRepair||update.type!=='keep_open'||!edit||Object.keys(edit).sort().join(',')!=='after,before,evidence'||edit.before!==before.due||typeof edit.after!=='string'||!edit.after.trim()||edit.after!==edit.after.trim()||edit.after===edit.before||!e||Object.keys(e).sort().join(',')!=='quote,role,source_turn_key'||!['USER','ASSISTANT'].includes(e.role)||typeof e.quote!=='string'||!allowed.has(e.source_turn_key)||!row||!(e.role==='USER'?row.userText:row.assistantText).includes(e.quote)||!e.quote.includes(edit.after))throw fail('기한 교정의 기존 값·새 기한·원문 근거가 일치하지 않습니다.');
         after.due=edit.after;after.updatedTurn=plan.memoryTurn;
+      }
+      if(update.opening_evidence!==undefined){
+        if(!Array.isArray(update.opening_evidence)||update.opening_evidence.length>1)throw fail('최초 성립 근거는 한 건만 지정할 수 있습니다.');
+        const proof=update.opening_evidence[0];
+        if(proof){
+          const anchor=verifiedThreadAnchor(plan,proof,before);
+          if(after.closed?.turn&&anchor.turn>after.closed.turn)throw fail('종료 이후의 인용을 최초 성립 근거로 지정할 수 없습니다.');
+          after.opened={...after.opened,evidence:proof.quote,...anchor};
+        }
       }
       threads[at]=after;changes.push({ref:before.id,title:before.title,before:copy(before),after:copy(after),update:copy(update)});
     }
@@ -60953,7 +61031,7 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
       if(threads.some(thread=>norm(thread.title)===norm(update.title))||threads.filter(thread=>thread.status==='open').length>=WishThreads.OPEN_MAX)throw fail('이미 있는 약속을 중복 복원하거나 서사 고리 한도를 넘길 수 없습니다.');
       const id='th_repair_'+aiHashTiny(plan.candidateSignature+'|'+update.issue_index);
       if(threads.some(thread=>thread.id===id))throw fail('누락 약속 복원 ID가 기존 항목과 충돌합니다.');
-      const after={id,kind:'promise',title:update.title,detail:update.detail,who:copy(update.who),due:update.due,status:'open',origin:'auto',enabled:true,opened:{date:copy(update.date),evidence:e.quote,messageId:row.assistantId,turn:plan.memoryTurn},closed:null,updatedTurn:plan.memoryTurn};
+      const after={id,kind:'promise',title:update.title,detail:update.detail,who:copy(update.who),due:update.due,status:'open',origin:'auto',enabled:true,opened:{date:copy(update.date),evidence:e.quote,...(plan.preciseOrigins?verifiedThreadAnchor(plan,e,{kind:'promise',who:update.who}):{messageId:row.assistantId,turn:plan.memoryTurn})},closed:null,updatedTurn:plan.memoryTurn};
       threads.push(after);changes.push({after:copy(after),update:copy(update)});
     }
     if(JSON.stringify(WishThreads.normalizeLoose(threads))!==JSON.stringify(threads))throw fail('약속 복원이 서사 고리 저장 구조를 바꾸려 해서 보류했습니다.');
@@ -60997,6 +61075,10 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
       schema.properties.relationship_updates={type:'array',items:{type:'object',additionalProperties:false,required:['ref','field','edits'],properties:{...updateSchema.properties,field:{type:'string',enum:['current','trajectory']}}}};
     }
     if(Array.isArray(plan.threadRefs)){schema.required.push('thread_updates');schema.properties.thread_updates={type:'array',items:{type:'object',additionalProperties:false,required:['ref','type','how','date','evidence','edits'],properties:{ref:textField,type:{type:'string',enum:[...WishThreads.CLOSE_TYPES,'keep_open']},how:textField,date:WishThreads.DELTA_SCHEMA.properties.close.items.properties.date,evidence:evidenceSchema,edits:{type:'array',items:editSchema}}}};}
+    if(plan.preciseOrigins&&schema.properties.thread_updates){
+      const entry=schema.properties.thread_updates.items;
+      entry.required.push('opening_evidence');entry.properties.opening_evidence={type:'array',items:evidenceSchema};
+    }
     if(plan.extendedRepair&&schema.properties.thread_updates){schema.properties.thread_updates.items.required.push('due_edits');schema.properties.thread_updates.items.properties.due_edits={type:'array',items:editSchema};}
     if(plan.knowledgeRefs?.length){schema.required.push('knowledge_updates');schema.properties.knowledge_updates={type:'array',items:{type:'object',additionalProperties:false,required:['ref','actor_ref','kind','note','evidence'],properties:{ref:textField,actor_ref:textField,kind:{type:'string',enum:WishKnow.STATES},note:textField,evidence:evidenceSchema}}};}
     if(plan.factContentRepair===true){schema.required.push('fact_updates');schema.properties.fact_updates={type:'array',items:updateSchema};}
@@ -61047,6 +61129,7 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
 - 인지 상태만 틀리면 fact_updates=[]다. 본문만 틀리고 기존 인지 상태는 정확하면 knowledge_updates=[]도 허용한다. 각 knowledge_refs의 지적은 적어도 한 배열에서 해결해야 한다. 근거가 부족하면 blocked다. 최종 검토가 모든 원문·인지·수정 본문을 다시 대조한 뒤에만 반영한다.
 `;
     if(plan.relationshipRefs)guide+='\n[관계 부분 교정] relationship_targets의 ref와 방향을 그대로 사용한다. current(현재 관계)와 trajectory(보관 부분을 제외한 최근 이력) 중 실제 오류가 있는 필드마다 relationship_updates 한 건을 쓴다. 두 곳이 틀리면 둘 다 고친다. 원문에서 행동자·상대·조건·승패를 구별한다. 줄 안에서 유일한 before 문구와 그 문구만 대체하는 after를 쓰고 다른 사건을 재작성하지 않는다. relationship_source_keys의 한 메시지에서 인용하고 PC 주체는 USER만 인용한다. 수동 관계·보관 부분·확인되지 않은 인물 내면은 바꾸지 않는다. 근거가 모자라면 blocked와 빈 배열을 반환한다. partial_observe_context=true이면 인물 원문의 일부가 생략되었다. 빠진 내용은 추측하지 말고 근거 부족 시 blocked를 반환한다. 다른 교정 대상이 없으면 updates=[]이다. 모든 수정은 후속 최종 검토를 다시 거친다.\n';
+    if(plan.preciseOrigins)guide+='\n최초 지시·약속의 근거와 이후 조건 변경을 구별한다. 기존 고리의 opened 인용 또는 메시지 위치가 잘못됐으면 opening_evidence에 최초 성립의 source_turn_key·role·quote 한 건을 쓴다. 올바르면 빈 배열이다. 이후 수량 변경 등은 detail 교정의 별도 근거로 쓴다. 새로 복원할 약속의 evidence도 첫 성립 원문을 인용한다.\n';
     const input={final_memory_cursor:plan.memoryCursor,source_turns:plan.sourceRows,issues:plan.issues,target_refs:plan.targetRefs,current_state:plan.stateSections,
       ...(plan.relationshipRefs?{relationship_targets:plan.relationshipTargets,relationship_source_keys:plan.relationshipSourceKeys,player_relationship_refs:plan.relationshipPlayers,final_observe_cursor:plan.observeCursor}:{}),
       ...(Array.isArray(plan.threadRefs)?{threads:plan.threads.filter(thread=>plan.threadRefs.includes(thread.id)),thread_refs:plan.threadRefs,thread_source_keys:plan.threadSourceKeys}:{}),
@@ -61109,7 +61192,7 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
       if(events.changes.length)room.aiAppliedContent={...room.aiAppliedContent,logSummary:aiHashTiny(events.text)};
       extendedAudit={beforeLogText:plan.logText,afterLogText:events.text,eventChanges:events.changes,promiseChanges:promises.changes,beforeThreads:copy(plan.threads),afterThreads:copy(room.threads),threadChanges:threadAudit.threadChanges||[],beforeCogState:copy(d.cog.state),afterCogState:copy(cog.state),knowledgeChanges:knowledgeAudit.knowledgeChanges||[]};
     }
-    return {room,cog,audit:{sentSourceKeys,extendedRepair:plan.extendedRepair===true,...(d.repairHistory?{repairHistory:copy(d.repairHistory)}:{}),version:plan.version,candidateSignature:plan.candidateSignature,afterCandidateSignature:rawSignature(room,cog,d.packs),sourceKey:plan.sourceKey,sourceRows:copy(plan.sourceRows),memoryCursor:plan.memoryCursor,issues:copy(plan.issues),changes,beforeText,afterText:slot.content,...threadAudit,...knowledgeAudit,...extendedAudit,...factAudit,...relationshipAudit,reviewRequired:true}};
+    return {room,cog,audit:{sentSourceKeys,...(plan.preciseOrigins?{preciseOrigins:true}:{}),extendedRepair:plan.extendedRepair===true,...(d.repairHistory?{repairHistory:copy(d.repairHistory)}:{}),version:plan.version,candidateSignature:plan.candidateSignature,afterCandidateSignature:rawSignature(room,cog,d.packs),sourceKey:plan.sourceKey,sourceRows:copy(plan.sourceRows),memoryCursor:plan.memoryCursor,issues:copy(plan.issues),changes,beforeText,afterText:slot.content,...threadAudit,...knowledgeAudit,...extendedAudit,...factAudit,...relationshipAudit,reviewRequired:true}};
   }
 
   function threadReviewContext(d){
@@ -61305,12 +61388,20 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
       const logBlocks=parseDatedLogBlocks(next.slots.find(s=>s.id==='logSummary')?.content||'');
       wishApplyEventDelta(db,m.events,wishTurnText(p.mem),{headingOf:id=>/^event_\d+$/.test(id)?logBlocks[Number(id.slice(6))]?.heading||'':'',skip:text=>{notices.push(text);fx.left.push(text);},fail:strict.events?text=>{throw Error(text);}:text=>slip(Error(text))});wishApplyStateSnapshot(db,m.state,wishTurnText(p.mem),strict.state?null:slip);
       wishApplyReferencesDelta(db,m.references,slip);
-      const threadReject=[];if(m.threads){
-        const valid=row=>{const quote=String(row.evidence||'').trim(),who=Array.isArray(row.who)?row.who:[],pc=(cog.actors||[]).find(a=>a.isPlayer&&(a.name===who[0]||(a.aliases||[]).includes(who[0])));
-          const userOnly=!!pc&&['promise','goal'].includes(row.kind);return quote.length>=2&&p.mem.some(t=>String(t.userText||'').includes(quote)||!userOnly&&String(t.assistantText||'').includes(quote));};
-        for(const key of ['upsert','close'])if(Array.isArray(m.threads[key]))m.threads[key]=m.threads[key].filter(row=>{if(valid(row))return true;threadReject.push('서사 고리 「'+String(row.title||row.ref||'제목 없음')+'」: 현재 기억 범위의 원문 근거를 확인하지 못해 기존 값을 유지했습니다.');return false;});
-      }notices.push(...threadReject);fx.left.push(...threadReject);
-      const th=WishThreads.applyDelta(next.threads,req.db,m.threads,{turn:Number(req.threadTurn)||0,messageId:String(p.mem.at(-1).assistantId||'')});
+      const threadReject=[],anchors=new Map(),threadTurn=Number(req.threadTurn)||p.mem.at(-1)?.sourceTurn||0;
+      if(m.threads){
+        const messages=WishThreads.evidenceMessages(p.mem,threadTurn);
+        for(const key of ['upsert','close'])if(Array.isArray(m.threads[key]))m.threads[key]=m.threads[key].filter(row=>{
+          const owner=row.who?.[0],pc=(cog.actors||[]).some(a=>a.isPlayer&&owner&&(a.name===owner||a.aliases?.includes(owner)));
+          const role=pc&&['promise','goal'].includes(row.kind)?'user':null;
+          const quote=String(row.evidence||'').trim();
+          const anchor=WishThreads.quoteAnchor(messages,quote,role);
+          if(anchor){anchors.set(row,anchor);return true;}
+          threadReject.push('서사 고리 「'+String(row.title||row.ref||'제목 없음')+'」: 인용을 원문 메시지 하나로 확인하지 못해 보류했습니다.');return false;
+        });
+      }
+      notices.push(...threadReject);fx.left.push(...threadReject);
+      const th=WishThreads.applyDelta(next.threads,req.db,m.threads,{turn:threadTurn,anchors});
       if(th.changed)WishThreads.assign(next,th.threads);notices.push(...th.notices);fx.left.push(...th.left);threadLine=th.line;
       const tl=WishTimeline.applyDelta(next.timeline,req.db,m.timeline,{turn:Number(req.threadTurn)||0});if(tl.changed)WishTimeline.assign(next,tl.timeline);timelineLine=tl.line;
       if(JSON.stringify(db.stateSections)!==JSON.stringify(req.db.stateSections))next.slots.find(s=>s.id==='currentState').content=buildCurrentStateText(db.stateSections);
@@ -76758,7 +76849,7 @@ const ta = (k, v, ph = '', h = '', x = '') => `<textarea data-bind="${esc(k)}" p
     const recovery=!isSuite&&u.draft&&!restartRequired?`<p class="m3-muted">임시 결과를 버리고 원문부터 다시 처리해야 할 때만 사용하세요. 현재 적용된 기억은 유지됩니다.</p>${btn('임시 결과를 버리고 다시 시작','draftRestart',{cls:'quiet mini',dis:busy||!ready,icon:'refresh'})}`:'';
     const details=fold('home-memory-details','설정·작업 상세',controls+(!u.serverWaiting?cadenceHelp:'')+error+`<div class="m3-card-actions">${btn('실패·주의 기록','errorLogs',{cls:'quiet mini',icon:'doc'})}${btn('교체 기록','repairRecords',{cls:'quiet mini',icon:'edit'})}</div>`+recovery);
     const refinerRetry=btn('응답 교정','suiteRefinerRetry',{cls:'mini',icon:'edit',dis:busy||!!WSUITE.coreRefiner?.getState?.().busy||typeof window.__WISH_RP_MANAGER_REFINER__?.reviewLatest!=='function'});
-    return `<section class="m3-panel m3-home-auto m3-memory-work${!isSuite&&(u.error||u.draft)?' m3-alert':''}" data-key="home-automation"><div class="m3-row m3-sp"><b>기억 정리</b>${tag(cleanupBusy?'정리 중':!isSuite&&u.error?'정리 보류':autoOn?'자동 켜짐':'자동 꺼짐',!isSuite&&u.error&&!cleanupBusy?'warn':autoOn?'ok':'')}</div>${cadence}${u.serverWaiting?cadenceHelp:''}<p class="m3-compact-status"${isSuite?'':' data-unified-retry-status'}>${esc(status)}</p>${draftNote}${requestStatusCard(true)}<h3 class="m3-section-label">자주 쓰는 작업</h3><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업"><div class="m3-memory-primary-row">${btn(label,action,{arg,cls:'mini m3-memory-primary',dis:busy,icon})}<small>기억·인물 업데이트</small></div><div class="m3-action-tile">${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}<small>저장된 기억에 질문</small></div><div class="m3-action-tile">${refinerRetry}<small>최근 답변 다시 확인</small></div></div>${details}<small class="m3-muted">${isSuite?'최신 턴 처리 범위는 자동 정리 설정을 따릅니다.':'최신 1턴은 다음 답변 뒤 확정됩니다.'}</small></section>`;
+    return `<section class="m3-panel m3-home-auto m3-memory-work${!isSuite&&(u.error||u.draft)?' m3-alert':''}" data-key="home-automation"><div class="m3-row m3-sp"><b>기억 정리</b>${tag(cleanupBusy?'정리 중':!isSuite&&u.error?'정리 보류':autoOn?'자동 켜짐':'자동 꺼짐',!isSuite&&u.error&&!cleanupBusy?'warn':autoOn?'ok':'')}</div>${cadence}${u.serverWaiting?cadenceHelp:''}<p class="m3-compact-status"${isSuite?'':' data-unified-retry-status'}>${esc(status)}</p>${draftNote}${requestStatusCard(true)}<h3 class="m3-section-label">자주 쓰는 작업</h3><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업"><div class="m3-memory-primary-row">${btn(label,action,{arg,cls:'mini m3-memory-primary',dis:busy,icon})}<small>기억·인물 업데이트</small></div><div class="m3-action-tile">${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}<small>저장된 기억에 질문</small></div><div class="m3-action-tile">${refinerRetry}<small>${WSUITE.coreRefiner?.getState?.().enabled?'자동 검수 켜짐':'자동 검수 꺼짐'}</small></div></div>${details}<small class="m3-muted">${isSuite?'최신 턴 처리 범위는 자동 정리 설정을 따릅니다.':'최신 1턴은 다음 답변 뒤 확정됩니다.'}</small></section>`;
   }
   const manualJobPanel=()=>{
     const j=V.ai.job;
@@ -77394,7 +77485,7 @@ vExternalRebuild(run||ExternalBundles.busy())+
     let body='';
     if(S.aiPage==='connection')body=`<section class="m3-panel" data-key="ai-connection"><b>공통 API 연결</b><p>${esc([info.label||V.ai.providerLabel,info.model||V.ai.model].filter(Boolean).join(' · ')||'연결 정보 없음')}</p><p class="m3-muted">${info.ready?'연결 정보가 저장되어 있어요. 실제 연결은 설정 창의 테스트로 확인할 수 있습니다.':'API와 모델을 먼저 연결하세요. 기존 자동화 선택은 그대로 유지됩니다.'}</p><div class="m3-card-actions">${btn('연결·모델 설정','api',{cls:'mini',icon:'key'})}${btn('사용량·비용','usageLedger',{cls:'mini',icon:'wallet'})}</div></section>`+requestStatusCard()+`<section class="m3-panel" data-key="ai-work-status"><b>이 방의 자동 정리</b><p data-unified-retry-status>${esc(retryStatusText(u)||((WSUITE.host.automation(state.currentRoom)==='suite'?'카드별':'통합')+' 정리 설정을 사용합니다.'))}</p>${u.error?fold('ai-last-error','최근 실패 상세',`<p class="m3-error-detail">${esc(u.error)}</p>${errorHelpButton(u.error)}`):''}<div class="m3-card-actions">${btn('자동 정리 설정','unifiedRoute',{arg:'ai:automation',cls:'mini'})}${btn('실패·주의 기록','errorLogs',{cls:'mini',icon:'doc'})}</div></section>`;
     else if(['automation','search'].includes(S.aiPage))body=vAiSettingsContent(S.aiPage);
-    else if(S.aiPage==='refiner')body=`<section class="m3-panel" data-key="unified-response-review"><div class="m3-row m3-sp"><b>응답 교정</b>${tag(refiner.busy?'검수 중':refiner.enabled?'자동 검수 켜짐':'자동 검수 꺼짐',refiner.enabled?'ok':'')}</div><p>최근 답변을 기억·인지·관계·호칭과 대조하고, 근거가 확인된 수정안을 검토합니다.</p>${refiner.status?`<p class="m3-muted">${esc(refiner.status)}</p>`:''}<div class="m3-card-actions">${btn('검사 항목·자동 적용 설정','suiteRefiner',{cls:'mini',icon:'set'})}</div></section>`+fold('lore-advanced-refiner','고급 · 로어 세부 설정',`<p class="m3-muted">자료 추출·검색과 기존 로어 설정을 확인합니다. 공통 API 연결은 연결·상태에서 관리하세요.</p>${btn('로어 상세 설정 열기','suiteLore',{cls:'mini'})}`);
+    else if(S.aiPage==='refiner')body=`<section class="m3-panel" data-key="unified-response-review"><div class="m3-row m3-sp"><b>응답 교정</b>${tag(refiner.busy?'검수 중':refiner.enabled?'자동 검수 켜짐':'자동 검수 꺼짐',refiner.enabled?'ok':'')}</div><p>최근 답변을 기억·인지·관계·호칭과 대조하고, 근거가 확인된 수정안을 검토합니다.</p>${refiner.status?`<p class="m3-muted">${esc(refiner.status)}</p>`:''}<div class="m3-card-actions">${btn(refiner.enabled?'자동 응답교정 끄기':'자동 응답교정 켜기','suiteRefinerToggle',{cls:'mini',dis:!WSUITE.coreRefiner?.setEnabled})}${btn('검사 항목·자동 적용 설정','suiteRefiner',{cls:'mini',icon:'set'})}</div></section>`+fold('lore-advanced-refiner','고급 · 로어 세부 설정',`<p class="m3-muted">자료 추출·검색과 기존 로어 설정을 확인합니다. 공통 API 연결은 연결·상태에서 관리하세요.</p>${btn('로어 상세 설정 열기','suiteLore',{cls:'mini'})}`);
     else if(S.aiPage==='manual')body=suiteBody('summary')+fold('manual-special-tools','목적별 수동 도구',`<div class="m3-card-actions">${btn('통합·항목별 업데이트','managerUpdate',{cls:'mini',icon:'edit'})}${btn('자료 압축','managerCompression',{cls:'mini'})}${btn('장기기억 정리','managerLongTerm',{cls:'mini'})}${btn('AI 어시스턴트','managerAi',{cls:'mini'})}</div>`);
     else body=`<section class="m3-panel"><b>사용량과 작업 기록</b><p class="m3-muted">API 사용량, 실패 원인과 보류된 변경을 확인합니다.</p><div class="m3-card-actions">${btn('사용량·비용','usageLedger',{cls:'mini',icon:'wallet'})}${btn('실패·주의 기록','errorLogs',{cls:'mini',icon:'doc'})}${btn('보류된 변경','unifiedRoute',{arg:'cognition:review',cls:'mini'})}</div></section>`+vAiSettingsContent('rules')+`<section class="m3-panel"><b>저장된 자료 변경 기록</b><p class="m3-muted">최근 적용 내역과 직전 변경 복구는 설정에서 확인합니다.</p>${btn('변경 기록·복구','unifiedRoute',{arg:'settings:rebuild',cls:'mini',icon:'history'})}</section>`;
     return pageHead('AI·자동화')+unifiedTabs(pages,S.aiPage,'aiSub')+`<div class="m3-sub" data-key="ai-${S.aiPage}">${body}</div>`;
@@ -80531,6 +80622,7 @@ const SuiteIntegration=(()=>{
     suiteLore:leave(()=>WSUITE.openLore?.()),
     suiteRefiner:leave(()=>WSUITE.coreRefiner?.open()),
     repairRecords:async()=>{const data=await U3.repairHistory(state.currentRoom);return WUI.openSheet('repairRecords',{...data,draft:{side:'after'}});},
+    suiteRefinerToggle:async()=>{const r=WSUITE.coreRefiner;if(!r)return;await r.setEnabled(!r.getState().enabled);WUI.paint();},
     suiteRefinerRetry:async()=>{const refiner=window.__WISH_RP_MANAGER_REFINER__;if(typeof refiner?.reviewLatest!=='function')throw Error('응답교정이 아직 준비되지 않았어요. 잠시 뒤 다시 눌러 주세요.');return refiner.reviewLatest();},
     suiteLegacy:leave(()=>WSUITE.suite.details()),
     managerUpdate:leave(()=>WSUITE.suite.openWork('update')),
@@ -80717,7 +80809,7 @@ Object.assign(WSUITE.host, {
     if(gemini||cfg.provider==='anthropic')request.geminiThinkingLevel=options.test?'low':(request.model==='gemini-4-neon'?['low','medium','high','xhigh']:['low','medium','high']).includes(options.thinkingLevel)?options.thinkingLevel:cfg.geminiThinkingLevel||'medium';
     // Firebase review inherits the common provider budget (also used by cleanup).
     // Keep connection tests short and preserve other providers' review limits.
-    const result=await callAiProvider(request,'',String(prompt),{signal:options.signal,shouldRun:options.shouldRun,onRetry:options.onRetry,onStatus:options.onStatus,waitForCooldown:!options.test,operationLabel:options.test?'응답교정 연결 테스트':'응답 교정',timeoutMs:options.test?60000:cfg.provider==='firebase'?undefined:Math.max(35000,Math.min(180000,Number(options.reviewTimeoutMs)||180000)),refinerTransport:true,responseRefiner:true,thinkingLevel:request.geminiThinkingLevel,reviewTimeoutMs:options.reviewTimeoutMs,...(options.responseJsonSchema?{responseMimeType:'application/json',responseJsonSchema:options.responseJsonSchema}:{})});
+    const result=await callAiProvider(request,'',String(prompt),{signal:options.signal,shouldRun:options.shouldRun,onRetry:options.onRetry,onStatus:options.onStatus,waitForCooldown:!options.test,operationLabel:options.test?'응답교정 연결 테스트':'응답 교정',timeoutMs:options.test?60000:cfg.provider==='gpt-bridge'?960000:cfg.provider==='firebase'?undefined:Math.max(35000,Math.min(180000,Number(options.reviewTimeoutMs)||180000)),refinerTransport:true,responseRefiner:true,thinkingLevel:request.geminiThinkingLevel,reviewTimeoutMs:options.reviewTimeoutMs,...(options.responseJsonSchema?{responseMimeType:'application/json',responseJsonSchema:options.responseJsonSchema}:{})});
     return {...result,provider:cfg.provider,model:getAiSelectedModel(request),finishReason:result.diagnostic?.finishReason||''};
   },
   refinerSemanticCacheKey(){return semanticKeyFingerprint(loadAiSettings());},
@@ -81856,7 +81948,7 @@ A correction requires a supported contradiction, a materially relevant persisten
           lastModel:currentModelId(),
         }));
       } else {
-        GM_setValue(CONNECTION_STATE_KEY, '');
+        GM_setValue(CONNECTION_STATE_KEY, JSON.stringify({ok:false}));
       }
     } catch (_) {}
     updateConnectionBadge();
@@ -84782,6 +84874,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       if(targetOverride&&String(candidate?.id)!==String(targetOverride.id))return;
     }
     if(!enabledReviewTopics().length){setStatus('검사 항목 OFF');showReviewNotice('응답을 유지했어요','검사 항목이 모두 꺼져 있습니다. 검사할 항목을 선택해 주세요.','info',5000);return;}
+    if(!connectionOk)restoreConnectionState();
     if (!connectionOk) {
       if(!force){const target=targetOverride||await findLastAssistant();if(target){const key=messageAutoKey(target);if(key&&key===lastAutoAssistantKey)return;lastAutoAssistantKey=key;setReviewGate(target,'error');showReviewFailure(target,new Error('공용 AI 연결 확인이 필요합니다.'));}}
       if (force) openSettings();
@@ -85166,12 +85259,22 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
   }
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
+  let completedReviewHint=null;
+  function onAssistantCompleted(event){
+    const detail=event.detail;
+    if(!settings.enabled||!detail?.messageId||String(detail.apiChatId)!==getChatId())return;
+    completedReviewHint={id:String(detail.messageId),scope:captureScope(),at:Date.now()};
+    if(!autoBaselineReady||document.hidden)return;
+    clearTimeout(debounceTimer);debounceTimer=null;scheduleAutoCheck(200);
+  }
   function automaticReviewDelay(target){
     if(!target||isPendingResponse(target)){autoQuietCandidate=null;return 15000;}
     const key=chatStateKey()+':'+messageAutoKey(target),now=Date.now();
     if(!autoQuietCandidate||autoQuietCandidate.key!==key)autoQuietCandidate={key,since:now};
     if(window.__WISH_RP_MANAGER_AI_BRIDGE__?.automaticReviewBusy?.())return 3000;
-    return Math.max(0,15000-(now-autoQuietCandidate.since));
+    const signalled=completedReviewHint?.id===String(target.id)&&scopeIsCurrent(completedReviewHint.scope)&&now-completedReviewHint.at<60000;
+    const complete=/^(?:completed|complete|done|success)$/i.test(String(target.raw?.status||target.raw?.state||''));
+    return signalled||complete?0:Math.max(0,15000-(now-autoQuietCandidate.since));
   }
   function scheduleAutoCheck(delay=1200) {
     if (!settings.enabled || !autoBaselineReady) return;
@@ -85186,6 +85289,9 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       try {
         const latest=await findLastAssistant();
         if(epoch!==autoPrimeEpoch||roomKey!==chatStateKey())return;
+        if(completedReviewHint&&scopeIsCurrent(completedReviewHint.scope)&&Date.now()-completedReviewHint.at<6000&&String(latest?.id)!==completedReviewHint.id){
+          scheduleAutoCheck(600);return;
+        }
         const latestKey=messageAutoKey(latest);
         if(!latestKey||latestKey===lastAutoAssistantKey)return;
         if(latest.openingGreeting){lastAutoAssistantKey=latestKey;return;}
@@ -85244,7 +85350,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
   }
 
   function handleRouteBaselineChange() {
-    runEpoch++;cancelNativeEditWait?.();cancelNativeEditWait=null;cancelConfirmation?.();cancelConfirmation=null;closeSettings();
+    completedReviewHint=null;runEpoch++;cancelNativeEditWait?.();cancelNativeEditWait=null;cancelConfirmation?.();cancelConfirmation=null;closeSettings();
     reviewGenerationObservations.clear();reviewQueryVectors.clear();
     lastKnownPath = location.href;
     clearTimeout(debounceTimer);debounceTimer=null;autoCheckQueued=false;autoCheckWaits=0;lastAutoHeartbeatAt=0;
@@ -85254,6 +85360,8 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
   function startObserver() {
     mutationObserver?.disconnect();
+    suiteWindow.removeEventListener('wish:assistant-completed',onAssistantCompleted);
+    suiteWindow.addEventListener('wish:assistant-completed',onAssistantCompleted);
     let observedSuiteScope=WSUITE.host?.refinerScope?.();
     mutationObserver = new MutationObserver(mutations => {
       if(document.hidden)return;
@@ -85283,6 +85391,11 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&settings.enabled&&autoBaselineReady){lastAutoHeartbeatAt=Date.now();scheduleAutoCheck(0);}});
   }
 
+  async function setAutoReviewEnabled(enabled){
+    settings.enabled=enabled===true;saveSettings();
+    await primeBaseline();
+    toast(settings.enabled?'자동 응답교정을 켰어.':'자동 응답교정을 껐어.',settings.enabled?'ok':'info');
+  }
   function makeToggle(label, desc, value, onChange) {
     const row = document.createElement('label');
     row.className='rr-settings-toggle';
@@ -85403,11 +85516,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     past.querySelector('[data-load-past]').onclick=loadPast;past.ontoggle=()=>{if(past.open&&!pastRows.length)loadPast();};pastRun.onclick=async()=>{const chosen=pastRows.find(row=>row.id===pastSelect.value);if(!chosen)return;pastRun.disabled=true;try{await runRefiner({force:true,targetOverride:chosen});}finally{choosePast();}};box.append(past);
 
 
-    box.appendChild(makeToggle('자동 응답교정', '내가 첫 메시지를 보낸 뒤의 AI 답변부터 자동 검사합니다. 작가의 도입부는 제외하며, 리롤·수정으로 본문이 바뀌면 다시 검사합니다.', settings.enabled, async v => {
-      settings.enabled = v; saveSettings();
-      if (v) { await primeBaseline(); toast('자동 응답 교정을 켰어.', 'ok'); }
-      else toast('자동 응답 교정을 껐어.');
-    }));
+    box.appendChild(makeToggle('자동 응답교정', '내가 첫 메시지를 보낸 뒤의 AI 답변부터 자동 검사합니다. 작가의 도입부는 제외하며, 리롤·수정으로 본문이 바뀌면 다시 검사합니다.', settings.enabled, setAutoReviewEnabled));
     box.appendChild(makeToggle('자동 반영 (팝업 없음)', '근거가 확정된 최소 오류만 바로 반영합니다. 연속성 이탈·불확실한 제안은 검토창에 남깁니다.', settings.autoApply, v => {
       settings.autoApply = v; saveSettings();
     }));
@@ -85802,7 +85911,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.71',open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.115',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});
