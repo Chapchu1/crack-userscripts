@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.113
+// @version      0.5.114
 // @description  위시 기반 기억·로어·요약 통합, 호칭·말투·복장·인지·관계·감정선 관리 및 상황별 주입. Firebase 공통 연결·인물별 변화 기록·모바일 통합 UI. 개인용 통합판.
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -26,6 +26,8 @@
 // @updateURL    https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.meta.js
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js
 // ==/UserScript==
+
+/* 0.5.114 · 실패한 브리지 작업의 수동 재개, 요청 크기별 분할 및 오류 사유 표시. */
 
 /* 0.5.113 · 교정 답변이 잘리면 미확정 구간만 나누고 완료 묶음과 기존 기억을 보존. */
 
@@ -838,7 +840,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.113'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.114'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50111,7 +50113,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.113-suite';
+  const SCRIPT_VERSION = '0.5.114-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -51637,8 +51639,41 @@ function normalizeAiKey(value) {
   const WishSubscriptionBridge = (() => {
     const prefix = 'wish-private-device-bridge-v1:';
     const staged = new WeakMap();
+    const manualRetries = new WeakMap();
     const effortNames = new Set(['none','low','medium','high','xhigh','max']);
     function fail(message) { return Object.assign(new Error(message), {code:'WISH_GPT_BRIDGE', noAutoRetry:true}); }
+    function sizeFailure(message) {
+      return Object.assign(fail(message), {code:'WISH_REQUEST_SIZE', bridgeResize:'input'});
+    }
+    function failedJob(job) {
+      return ['error','incomplete','partial_text','refusal','cancelled'].includes(job?.status);
+    }
+    function jobFailure(job) {
+      const code = String(job.error_code || job.status);
+      const label = /^[A-Za-z0-9_.-]{1,100}$/.test(code) ? code : 'UNKNOWN';
+      if (/^(?:context_length_exceeded|model_context_window_exceeded|input_too_(?:large|long)|request_too_large|HTTP_413)$/i.test(label))
+        return sizeFailure('정리할 내용이 모델의 입력 한도를 넘었습니다. ('+label+')');
+      if (/^(?:OUTPUT_SIZE|max_output_tokens|length)$/i.test(label))
+        return Object.assign(fail('브리지 응답이 출력 한도에서 끝났습니다. ('+label+')'), {bridgeResize:'output'});
+      let message;
+      if (job.status==='blocked_budget') message='브리지 로컬 호출 한도에 도달했습니다. 관리 화면의 최근 작업에서 한도를 확인한 뒤 같은 작업을 재개해 주세요.';
+      else if (/usage_limit|usage_unavailable|rate_limit|429/i.test(label)) message='구독 서비스가 사용량 또는 호출 빈도를 제한했습니다. 한도가 풀리면 브리지의 요청을 재개하고 이어서 정리해 주세요.';
+      else if (/LOGIN_REQUIRED|invalid_grant|PLAN_PERMISSION|HTTP_40[13]/i.test(label)) message='브리지 관리 화면에서 계정 연결과 구독 모델 사용 권한을 확인해 주세요.';
+      else if (/^MODEL_(?:UNAVAILABLE|EFFORT)$/.test(label)) message='공통 AI 연결에서 모델 확인을 누르고 사용 가능한 모델과 추론 강도를 저장해 주세요.';
+      else if (/^refusal$/i.test(label)) message='모델이 이 요청을 거절했습니다. 브리지의 최근 작업에서 해당 요청을 확인해 주세요.';
+      else if (label==='INTERRUPTED') message='이 작업을 처리하던 중 브리지가 종료되었습니다.';
+      else if (label==='NOT_COMPLETED'||label==='CONNECTION_UNCERTAIN') message='응답 완료를 확인하기 전에 연결이 끊겼습니다.';
+      else if (label==='CANCELLED'||job.status==='cancelled') message='브리지에서 이 작업이 취소되었습니다.';
+      else message='브리지가 이 작업의 완료된 응답을 받지 못했습니다.';
+      return fail(message+' ('+label+')');
+    }
+    function beginTidyRetry(room) {
+      const cfg=loadAiSettings();
+      if(cfg.provider!=='gpt-bridge')return;
+      const ticket={id:cfg.bridgeId};
+      manualRetries.set(room,ticket);
+      return ()=>{if(manualRetries.get(room)===ticket)manualRetries.delete(room);};
+    }
     function parse(value) {
       const raw = String(value || '').trim();
       if (!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/#pair=[A-Za-z0-9_%-]+$/.test(raw))
@@ -51689,7 +51724,8 @@ function normalizeAiKey(value) {
               const missing=r.status===404&&data?.code==='NOT_FOUND';
               const why=r.status===401||r.status===403?'연결 주소와 브리지 로그인을 다시 확인해 주세요.':missing?'해당 요청 기록을 찾지 못했습니다.':r.status===413?'요청이 브리지의 크기 한도를 넘었습니다.':'브리지 관리 화면에서 상태를 확인해 주세요.';
               const sizeRejected=r.status===413&&['LOCAL_SIZE','BODY_SIZE'].includes(data?.code);
-              finish(reject,Object.assign(fail(why),{bridgeMissing:missing,bridgeSizeRejected:sizeRejected}));
+              const error=sizeRejected?sizeFailure(why+' ('+data.code+')'):fail(why);
+              finish(reject,Object.assign(error,{bridgeMissing:missing,bridgeSizeRejected:sizeRejected}));
             }});
         } catch { stop(); }
       });
@@ -51702,6 +51738,9 @@ function normalizeAiKey(value) {
     function journal(id) { return GM_getValue(prefix+'job:'+id,{pending:null}); }
     function write(id,record) {
       const key=prefix+'job:'+id;
+      const previous=journal(id).pending;
+      if(previous?.received&&previous.jobId!=='ws_'+previous.fp&&previous.jobId!==record.pending?.jobId)
+        GM_setValue(prefix+'completed:'+previous.fp,previous.jobId);
       GM_setValue(key,record);
       if (JSON.stringify(GM_getValue(key,null))!==JSON.stringify(record)) throw fail('요청 번호를 기기에 저장하지 못했습니다.');
     }
@@ -51716,7 +51755,7 @@ function normalizeAiKey(value) {
     async function pendingStatus(id) {
       const p=journal(id).pending;
       if (!p) return {status:'none'};
-      try { const j=exactJob(await request(parse(stored(id)),'/api/jobs/'+p.jobId),p.jobId);return {jobId:p.jobId,status:j.status}; }
+      try { const j=exactJob(await request(parse(stored(id)),'/api/jobs/'+p.jobId),p.jobId);return {jobId:p.jobId,status:j.status,detail:failedJob(j)||j.status==='blocked_budget'?jobFailure(j).message:''}; }
       catch(e) { if(e.bridgeMissing)return {jobId:p.jobId,status:'missing'};throw e; }
     }
     async function release(id,jobId) {
@@ -51737,37 +51776,67 @@ function normalizeAiKey(value) {
         if (options.signal?.aborted||options.shouldRun&&!options.shouldRun()||state.currentRoom!==room||WSUITE.host?.refinerScope?.()!==route||live.provider!=='gpt-bridge'||live.bridgeId!==cfg.bridgeId||live.bridgeModel!==cfg.bridgeModel||live.connectionRevision!==liveStart.connectionRevision)
           throw fail('방·연결 설정 또는 원문이 바뀌어 브리지 응답 적용을 멈췄습니다.');
       };
-      let guide=String(system||'');
-      if(options.responseJsonSchema)guide+='\n\nJSON 출력 형식\n'+JSON.stringify(options.responseJsonSchema);
+      const systemText=String(system||'');
+      const schemaText=options.responseJsonSchema?JSON.stringify(options.responseJsonSchema):'';
+      let guide=systemText;
+      if(schemaText)guide+='\n\nJSON 출력 형식\n'+schemaText;
       else if(/json/i.test(options.responseMimeType||''))guide+='\n\n결과는 유효한 JSON으로만 반환하세요.';
       const effort=selected.efforts.includes(cfg.bridgeEffort)?cfg.bridgeEffort:selected.default_effort;
       const payload={model:selected.slug,instructions:guide,input:String(user||''),...(effort?{effort}:{})};
-      if(guide.length>100000||guide.length+payload.input.length>1000000)throw fail('브리지 입력 한도를 넘었습니다. 원문을 줄이지 않고 작업을 보류했습니다.');
       const context=[cfg.bridgeId,room?.chatId||'',room?.activeLogTimeline||'',options.sourceMessageId||'',options.taskKind||'',options.operationLabel||''];
+      // Preserve the old lookup key so upgrades recover existing jobs. Only a
+      // new submission omits a second verbatim copy of the same output schema.
       const fp=await hash(JSON.stringify([context,payload]));
+      if(schemaText&&systemText.endsWith('\n[응답 스키마]\n'+schemaText))payload.instructions=systemText;
+      const chars=payload.instructions.length+payload.input.length;
       const until=Math.min(Number(options.deadline)||Infinity,Date.now()+(Number(options.timeoutMs)||600000));
       const requestOptions=()=>({signal:options.signal,timeoutMs:Math.max(1,until-Date.now())});
       return locked(cfg.bridgeId,async()=>{
         current();
         let record=journal(cfg.bridgeId);
-        if(record.pending && record.pending.fp!==fp && !record.pending.received)
-          throw fail('확인이 끝나지 않은 다른 브리지 요청이 있습니다. 공통 AI 연결에서 대기 상태를 확인해 주세요.');
+        if(record.pending && record.pending.fp!==fp && !record.pending.received){
+          const prior=exactJob(await request(link,'/api/jobs/'+record.pending.jobId,undefined,requestOptions()),record.pending.jobId);
+          if(!failedJob(prior))throw fail('확인이 끝나지 않은 다른 브리지 요청이 있습니다. 공통 AI 연결에서 대기 상태를 확인해 주세요.');
+        }
         const prev=record.pending?.fp===fp?record.pending:null;
-        const jobId=prev?.jobId || (record.retry?.fp===fp?'ws_'+await hash(fp+record.retry.nonce):'ws_'+fp);
-        const routePath='/api/jobs/'+jobId;
-        let job;
-        try {job=await request(link,routePath,undefined,requestOptions());}
-        catch(e){
-          if(!e.bridgeMissing || prev)throw e;
+        // A later cleanup step can replace the one pending slot. Retain the ID of
+        // a successful replacement so revisiting its input finds the paid answer.
+        const receiptKey=prefix+'completed:'+fp;
+        const receipt=GM_getValue(receiptKey,'');
+        let jobId=prev?.jobId || (record.retry?.fp===fp?'ws_'+await hash(fp+record.retry.nonce):receipt||'ws_'+fp);
+        const readJob=()=>request(link,'/api/jobs/'+jobId,undefined,requestOptions());
+        const submit=async nextRecord=>{
           current();
-          write(cfg.bridgeId,{...record,pending:{fp,jobId,received:false}});
-          try {job=await request(link,'/api/jobs',{...payload,request_id:jobId},requestOptions());}
+          if(payload.instructions.length>100000||chars>1000000)throw sizeFailure('브리지 입력 한도를 넘었습니다. 지침 '+payload.instructions.length.toLocaleString()+'자 · 전체 '+chars.toLocaleString()+'자입니다.');
+          write(cfg.bridgeId,{...nextRecord,pending:{fp,jobId,received:false}});
+          try{return await request(link,'/api/jobs',{...payload,request_id:jobId},requestOptions());}
           catch(error){
-            // These two documented 413s occur before the bridge creates a job.
             if(error.bridgeSizeRejected)write(cfg.bridgeId,record);
             throw error;
           }
+        };
+        let job;
+        try {job=exactJob(await readJob(),jobId);}
+        catch(e){
+          if(!e.bridgeMissing || prev || receipt===jobId)throw e;
         }
+        // Only a user-initiated cleanup may replace an already finished failure.
+        // A failed POST, an uncertain lookup or a new failure during polling must
+        // never spend the same click on a second model call.
+        const ticket=manualRetries.get(room);
+        if(failedJob(job)&&options.bridgeTidy&&ticket?.id===cfg.bridgeId){
+          current();
+          manualRetries.delete(room);
+          const error=jobFailure(job);
+          if(error.bridgeResize||/^refusal$/i.test(job.error_code||job.status))throw error;
+          if(options.bridgeCanSplit&&['response.incomplete','incomplete'].includes(job.error_code||job.status))
+            throw Object.assign(error,{bridgeResize:'incomplete'});
+          const status=await request(link,'/api/status',undefined,requestOptions());
+          if(status.settings?.paused)throw fail(error.message+' 관리 화면에서 요청 재개를 눌러 주세요.');
+          const nonce=crypto.randomUUID();
+          jobId='ws_'+await hash(fp+nonce);
+          job=await submit({...record,retry:{fp,nonce}});
+        }else if(!job)job=await submit(record);
         let delay=1500;
         for(;;){
           current();exactJob(job,jobId);
@@ -51775,20 +51844,20 @@ function normalizeAiKey(value) {
             if(typeof job.text!=='string'||!job.text.trim())throw fail('브리지에서 완료된 답변 본문이 비어 있습니다.');
             // Keep the durable job number. Validation and the room transaction still own application.
             write(cfg.bridgeId,{...journal(cfg.bridgeId),pending:{fp,jobId,received:true}});
+            if(jobId!=='ws_'+fp&&receipt!==jobId)GM_setValue(receiptKey,jobId);
             return {text:job.text,raw:{usage:job.usage||{},status:'completed'},finishReason:'STOP'};
           }
           if(!['queued','running'].includes(job.status)){
-            if(job.status==='blocked_budget')throw fail('브리지 호출 한도에 도달했습니다. 브리지에서 같은 작업을 재개할 수 있습니다.');
-            throw fail('브리지 작업이 완료되지 않았습니다. 대기 상태를 확인해 주세요.');
+            throw jobFailure(job);
           }
           const remaining=until-Date.now();if(remaining<=0)throw fail('브리지 대기 시간이 끝났습니다. 다음 실행에서 같은 요청을 확인합니다.');
           await new Promise(resolve=>setTimeout(resolve,Math.min(delay,remaining)));
           current();if(Date.now()>=until)throw fail('브리지 응답 대기가 끝났습니다. 같은 요청 번호를 유지합니다.');
-          job=await request(link,routePath,undefined,requestOptions());delay=Math.min(5000,delay*2);
+          job=await readJob();delay=Math.min(5000,delay*2);
         }
       });
     }
-    return {models,probe,remember,stored,staged,generate,pendingStatus,release};
+    return {models,probe,remember,stored,staged,generate,pendingStatus,release,beginTidyRetry};
   })();
 
   function normalizeAiProvider(value) {
@@ -51992,6 +52061,7 @@ const WishRecoveryPolicy=(()=>{
   // Some adapters use the same code for an unknown incomplete response or a
   // provider budget stop. Neither is evidence that a smaller batch will help.
   function outputCutoff(error){
+    if(error?.bridgeResize==='output')return true;
     if(!error||error.noAutoRetry)return false;
     const code=error.code,reason=String(error.diagnostic?.finishReason||'').trim();
     if(code==='AI_OUTPUT_LIMIT'||code==='AI_MAX_TOKENS'){
@@ -52001,6 +52071,7 @@ const WishRecoveryPolicy=(()=>{
     return code==='AI_JSON_TRUNCATED'||code==='AI_JSON_PARSE'&&error.truncated===true;
   }
   function splitCause(error){
+    if(error?.bridgeResize)return error.bridgeResize;
     if(error?.noAutoRetry)return '';
     if(outputCutoff(error)||error?.code==='WISH_REQUEST_SIZE')return 'output';
     if(error?.code==='AI_TIMEOUT'&&Number(error?.diagnostic?.requestMs)>0)return 'timeout';
@@ -58529,6 +58600,8 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
   // A paid draft response is bound to its complete planKey. Keep it as a backup,
   // never slice its edits or use an old response with a smaller source range.
   async function checkpointCutoff(room,d,p,error){
+    const inputLimited=error?.bridgeResize==='input';
+    const cause=inputLimited?'교정 요청이 브리지 입력 한도를 넘었습니다.':'교정 답변이 잘렸습니다.';
     const width=new Set([...(p.memory?p.mem:[]),...(p.observe?p.obs:[])].map(row=>row.key)).size;
     // A recorded withdrawal must reach final review with its whole source range.
     const pending=d.pendingBatch;
@@ -58536,7 +58609,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     if(trajectory||pending?.relationshipRejections||pending?.relationshipRejectionCount){
       await persistDraft(room,d);
       const reason=trajectory?'진행 중인 관계 이력 검토':'관계 변경 철회 근거';
-      return Object.assign(Error('교정 답변이 잘렸습니다. '+reason+'에 쓰인 후보와 원문 묶음을 보관했습니다. [이어서 정리·검증]으로 같은 후보를 다시 확인할 수 있습니다.'),
+      return Object.assign(Error(cause+' '+reason+'에 쓰인 후보와 원문 묶음을 보관했습니다. [이어서 정리·검증]으로 같은 후보를 다시 확인할 수 있습니다.'),
         {code:trajectory?'WISH_TRAJECTORY_BUDGET':'WISH_REPAIR_BUDGET',noAutoRetry:true,cause:error,diagnostic:{...error.diagnostic,stage:reason+' 보존',outcome:'not-applied'}});
     }
     const key=tidyRecoveryKey();
@@ -58544,15 +58617,15 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const smaller=WishRecoveryPolicy.smaller(prior,width,error,key);
     if(!smaller){
       await persistDraft(room,d);
-      return Object.assign(Error('한 턴의 교정 답변도 출력 한도에서 잘려 자동 반복을 멈췄습니다. 완료한 임시 정리와 현재 후보를 보존했습니다.'),
-        {code:'WISH_BATCH_MINIMUM',noAutoRetry:true,cause:error,diagnostic:{...error.diagnostic,stage:'한 턴 교정 출력 한도',outcome:'not-applied'}});
+      return Object.assign(Error(cause+' 한 턴까지 줄여도 처리할 수 없어 현재 후보와 완료한 임시 정리를 보존했습니다.'),
+        {code:'WISH_BATCH_MINIMUM',noAutoRetry:true,cause:error,diagnostic:{...error.diagnostic,stage:inputLimited?'한 턴 교정 입력 한도':'한 턴 교정 출력 한도',outcome:'not-applied'}});
     }
     const {pendingBatch,...rest}=d;
     const outputRecovery={...smaller,originalPending:d.outputRecovery?.originalPending||pendingBatch};
     await persistDraft(room,{...rest,outputRecovery});
     room.unified.batchRecovery=smaller;
-    return Object.assign(Error('교정 답변이 잘려 미완료 '+width+'턴만 최대 '+smaller.maxTurns+'턴씩 다시 정리합니다. 완료한 묶음과 기존 기억을 유지했습니다.'),
-      {code:'WISH_BATCH_SPLIT',retryAfterMs:30000,cause:error,diagnostic:{...error.diagnostic,stage:'교정 출력 한도 · 미완료 구간 축소',outcome:'not-applied',batchTurns:width,nextBatchTurns:smaller.maxTurns}});
+    return Object.assign(Error(cause+' 미완료 '+width+'턴만 최대 '+smaller.maxTurns+'턴씩 다시 정리합니다. 완료한 묶음과 기존 기억을 유지했습니다.'),
+      {code:'WISH_BATCH_SPLIT',retryAfterMs:30000,cause:error,diagnostic:{...error.diagnostic,stage:'교정 한도 · 미완료 구간 축소',outcome:'not-applied',batchTurns:width,nextBatchTurns:smaller.maxTurns}});
   }
   async function runDraftCycle(room,cog,frame,list,d,force=''){
     const epoch=localRestoreEpoch,replay=ExternalReplay.revision(apiChatIdOf(room)),settingStamp=draftSettingsStamp();
@@ -58719,7 +58792,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
         if(pending.relationshipRejections)staged.relationshipRejections=copy(pending.relationshipRejections);
       }
       catch(error){
-        if(WishRecoveryPolicy.outputCutoff(error)){
+        if(WishRecoveryPolicy.outputCutoff(error)||error?.bridgeResize==='input'){
           assertBasis(cog,frame);
           throw await checkpointCutoff(room,d,p,error);
         }
@@ -58857,19 +58930,19 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
   function tidyRecoveryWidth(room){return WishRecoveryPolicy.width(room?.unified?.batchRecovery,tidyRecoveryKey());}
   async function callTidyBatch(room,p,cfg,system,req,options={}){
     const requestKey=tidyRecoveryKey(),restoreEpoch=localRestoreEpoch,replay=ExternalReplay.revision(apiChatIdOf(room));
+    const width=new Set([...(p.memory?p.mem:[]),...(p.observe?p.obs:[])].map(t=>String(t.key))).size;
     try{
-      const result=await callAiProvider(cfg,system,req.prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:req.schema,...options});
+      const result=await callAiProvider(cfg,system,req.prompt,{taskKind:'extract',bridgeTidy:true,bridgeCanSplit:width>1,responseMimeType:'application/json',responseJsonSchema:req.schema,...options});
       const reason=result.diagnostic?.finishReason||result.finishReason;
       if(WishRecoveryPolicy.outputReason(reason))throw WishRecoveryPolicy.outputError(reason);
       const data=WLOG.parseJson(result.text,'기억·인물 정리 응답 해석',result.diagnostic);
       return {result,data};
     }catch(error){
-      const width=new Set([...(p.memory?p.mem:[]),...(p.observe?p.obs:[])].map(t=>String(t.key))).size;
       const sourceKey=JSON.stringify([p.memory?String(p.mem[0]?.key||''):'',p.observe?String(p.obs[0]?.key||''):'']);
       const next=WishRecoveryPolicy.smaller(room.unified?.batchRecovery,width,error,requestKey,sourceKey);
       if(next&&state.currentRoom===room&&!localRestoreInProgress()&&restoreEpoch===localRestoreEpoch&&!ExternalReplay.changed(apiChatIdOf(room),replay)&&requestKey===tidyRecoveryKey()){
         room.unified.batchRecovery=next;
-        const reason=next.reason==='timeout'?'AI 응답 시간 초과':next.reason==='json'?'AI 응답 형식 오류':'AI 출력 잘림·요청 크기';
+        const reason=next.reason==='timeout'?'AI 응답 시간 초과':next.reason==='json'?'AI 응답 형식 오류':next.reason==='input'?'브리지 입력 한도':next.reason==='incomplete'?'브리지 응답 미완료':'AI 출력 잘림·요청 크기';
         const recovery=next.reason==='json'?'실패한 구간만 최대 '+next.maxTurns+'턴으로 1회 다시 요청합니다.':'이번 '+width+'턴 묶음을 최대 '+next.maxTurns+'턴씩 나눠 다시 정리합니다.';
         throw Object.assign(Error(reason+'로 '+recovery+' 완료한 묶음·원문·기억은 유지했습니다.'),{code:'WISH_BATCH_SPLIT',retryAfterMs:30000,cause:error,diagnostic:{...error.diagnostic,stage:next.reason==='json'?'정리 응답 형식 재요청':'정리 구간 자동 축소',outcome:'not-applied',batchTurns:width,nextBatchTurns:next.maxTurns}});
       }
@@ -58877,7 +58950,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
         error.noAutoRetry=true;error.message+=' 같은 구간의 형식 재요청 1회를 마쳐 자동 반복을 멈췄습니다. 완료한 임시 결과는 유지됩니다.';
       }
       if(WishRecoveryPolicy.splitCause(error)&&width===1){
-        error.code='WISH_BATCH_MINIMUM';error.noAutoRetry=true;error.message+=' 한 턴까지 줄여도 처리하지 못해 자동 반복을 멈췄습니다. AI 연결에서 추론 강도를 낮추거나 모델을 바꾼 뒤 다시 정리해 주세요.';
+        error.code='WISH_BATCH_MINIMUM';error.noAutoRetry=true;error.message+=error.bridgeResize==='input'?' 한 턴과 필수 지침만으로도 입력 한도를 넘었습니다. 브리지의 요청당 글자 수와 모델 입력 한도를 확인해 주세요.':' 한 턴까지 줄여도 처리하지 못해 자동 반복을 멈췄습니다. AI 연결에서 추론 강도나 모델을 확인해 주세요.';
       }
       throw error;
     }
@@ -59927,7 +60000,7 @@ function stage(room,cog,packs,p,req,data,options={}) {
     WishMemorySafety.wire(system,prompt);
     unifiedStage='AI 정리 응답 형식 자동 교정 1/1 · 기존 기억 유지';renderModalIfIdle();
     await beforeRepair?.('shape');
-    const result=await callAiProvider(loadAiSettings(),system,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,thinkingLevel:'low',operationLabel:unifiedStage});
+    const result=await callAiProvider(loadAiSettings(),system,prompt,{taskKind:'extract',bridgeTidy:true,responseMimeType:'application/json',responseJsonSchema:schema,thinkingLevel:'low',operationLabel:unifiedStage});
     const repair=normalizeReviewEnums(WLOG.parseJson(result.text,'AI 정리 응답 형식 교정',result.diagnostic),schema);
     validateShape(repair,schema);
     if(repair.status!=='fixed'||!Object.hasOwn(repair,'fixes'))throw shapeError('응답',' 원문을 보존하면서 형식을 교정할 수 없습니다.');
@@ -60210,7 +60283,7 @@ JSON만 출력한다.
     WishMemorySafety.wire(guide,prompt);
     unifiedStage='인물 참조 자동 교정 · '+targets.length+'건 · 1/1';renderModalIfIdle();
     await options.beforeRepair?.('person');
-    const result=await callAiProvider(loadAiSettings(),guide,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,operationLabel:unifiedStage});
+    const result=await callAiProvider(loadAiSettings(),guide,prompt,{taskKind:'extract',bridgeTidy:true,responseMimeType:'application/json',responseJsonSchema:schema,operationLabel:unifiedStage});
     let repair;
     try{repair=WLOG.parseJson(result.text,'인물 참조 교정',result.diagnostic);validateShape(repair,schema);}catch(error){if(WishRecoveryPolicy.outputCutoff(error))throw error;if(isResponseShapeError(error)||error?.code==='AI_JSON_PARSE'||error instanceof SyntaxError)throw originalError;throw error;}
     if(repair.status!=='fixed'||!Array.isArray(repair.fixes)||repair.fixes.length!==targets.length)throw originalError;
@@ -60372,7 +60445,7 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
       WishMemorySafety.wire(system,prompt);
       unifiedStage='관계 근거·내용 자동 복구 · '+issues.length+'건 · 1/1';renderModalIfIdle();
       try{await options.beforeRepair?.('relationship');}catch(error){repairCheckpointRejected=true;throw error;}
-      const result=await callAiProvider(loadAiSettings(),system,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,operationLabel:unifiedStage});
+      const result=await callAiProvider(loadAiSettings(),system,prompt,{taskKind:'extract',bridgeTidy:true,responseMimeType:'application/json',responseJsonSchema:schema,operationLabel:unifiedStage});
       const repair=WLOG.parseJson(result.text,'관계 응답 형식 교정',result.diagnostic);validateShape(repair,schema);
       if(repair.status==='blocked'){
         const reason=typeof repair.blocked_reason==='string'?WLOG.clean(repair.blocked_reason).replace(/\s+/g,' ').trim().slice(0,400):'';
@@ -60999,7 +61072,7 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
     WishMemorySafety.wire(system,prompt);
     const settings=loadAiSettings();if(!isAiProviderReady(settings))throw fail('현재상태 교정을 위한 보조 AI 연결 설정이 필요합니다. 임시 결과는 유지했습니다.');
     unifiedStage='기억 원문 대조 · 지적된 부분 자동 교정';renderModalIfIdle();
-    const result=await callAiProvider(settings,system,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,operationLabel:unifiedStage});
+    const result=await callAiProvider(settings,system,prompt,{taskKind:'extract',bridgeTidy:true,responseMimeType:'application/json',responseJsonSchema:schema,operationLabel:unifiedStage});
     if(JSON.stringify(planStateReviewRepair(d,plan.issues,{factContentRepair:plan.factContentRepair===true,extendedRepair:plan.extendedRepair===true}))!==JSON.stringify(plan))throw fail('현재상태 교정 중 원문 또는 임시 기억이 바뀌었습니다. 교정 결과를 적용하지 않았습니다.');
     let response;
     try{response=normalizeReviewEnums(WLOG.parseJson(result.text,'현재상태 부분 자동 교정',result.diagnostic),schema);validateShape(response,schema);}catch(error){if(WishRecoveryPolicy.outputCutoff(error))throw error;throw fail('현재상태 교정 응답 형식을 확인하지 못했습니다. '+String(error.message||error));}
@@ -61055,8 +61128,10 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
       unifiedStage='최종 기억 검증 · 원문 묶음 '+span+'/'+packets.length;renderModalIfIdle();
       try{return {group,receipt:await reviewDraftPacket(room,cog,packs,group.packet,index,packets.length,group.packets,threadContext,historyContext),recoveredPacketLimit:outputLimited?group.count:undefined};}
       catch(error){
-        if(error?.code==='WISH_REQUEST_SIZE'&&group.count>1){
-          group=groupDraftReviewPackets(packets,index,group.count-1);
+        if((error?.code==='WISH_REQUEST_SIZE'||error?.bridgeResize==='incomplete')&&group.count>1){
+          beforeRetry?.();
+          if(error.bridgeResize)outputLimited=true;
+          group=groupDraftReviewPackets(packets,index,error.bridgeResize?Math.floor(group.count/2):group.count-1);
           continue;
         }
         if(!WishRecoveryPolicy.outputCutoff(error))throw error;
@@ -61161,7 +61236,7 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     }
     const prompt=JSON.stringify(data);WishMemorySafety.wire(system,prompt);
     const aiSettings=loadAiSettings();if(!isAiProviderReady(aiSettings))throw fail('최종 검토를 위한 보조 AI 연결 설정이 필요합니다. 임시 결과를 유지했습니다.');
-    const result=await callAiProvider(aiSettings,system,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,operationLabel:'기억 일관성 최종 검토 · '+(index+1)+(sourcePackets.length>1?'–'+(index+sourcePackets.length):'')+'/'+total});
+    const result=await callAiProvider(aiSettings,system,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,bridgeTidy:true,bridgeCanSplit:sourcePackets.length>1,operationLabel:'기억 일관성 최종 검토 · '+(index+1)+(sourcePackets.length>1?'–'+(index+sourcePackets.length):'')+'/'+total});
     if(rawSignature(room,cog,packs)!==signature)throw fail('최종 검토 도중 임시 기억이 바뀌었습니다. 변경된 내용을 다시 검토해야 합니다.');
     let review;
     try{review=normalizeReviewEnums(WLOG.parseJson(result.text,'기억 일관성 최종 검토',result.diagnostic),schema);validateShape(review,schema);}catch(e){if(WishRecoveryPolicy.outputCutoff(e))throw e;throw fail('최종 검토 응답 형식을 확인하지 못했습니다. 임시 결과를 유지했습니다. '+String(e.message||e));}
@@ -61566,6 +61641,7 @@ async function run(room,force='') {
     const job=withRoomExclusive('ai:'+apiChatIdOf(room),async()=>{
       if(busy()||state.currentRoom!==room){if(state.currentRoom===room&&!force)schedule(room,3000);return false;}
       let jobKind=force==='retry'||retrying?room.unified?.failedKind||'':'',jobSourceKey='';const replayEpoch=ExternalReplay.revision(apiChatIdOf(room));
+      const endBridgeRetry=force==='retry'?WishSubscriptionBridge.beginTidyRetry(room):null;
       let paidLiveCandidate=null;
       quietCheck=true;unifiedStage='확정 대화 다시 확인 중';aiUpdateRunning=true;
       try {
@@ -61643,12 +61719,12 @@ async function run(room,force='') {
             // A repair failure must not force another full paid extraction.
             // Preserve the exact unverified response/request in the guarded
             // draft path; no live cursor or memory is advanced here.
-            if(WishRecoveryPolicy.outputCutoff(error)||['WISH_RESPONSE_SHAPE_UNSAFE','WISH_PERSON_REF'].includes(error?.code)||paidRepairByKind.person>0||paidRepairs>0&&(transientError(error)||isResponseShapeError(error)||['WISH_RESPONSE_SHAPE_REPAIR','WISH_RELATION_EVIDENCE','WISH_RELATION_ACTION','WISH_RELATION_FIELDS','WISH_RELATION_CONTEXT','WISH_RELATION_REPAIR'].includes(error?.code))){
+            if(WishRecoveryPolicy.outputCutoff(error)||error?.bridgeResize==='input'||['WISH_RESPONSE_SHAPE_UNSAFE','WISH_PERSON_REF'].includes(error?.code)||paidRepairByKind.person>0||paidRepairs>0&&(transientError(error)||isResponseShapeError(error)||['WISH_RESPONSE_SHAPE_REPAIR','WISH_RELATION_EVIDENCE','WISH_RELATION_ACTION','WISH_RELATION_FIELDS','WISH_RELATION_CONTEXT','WISH_RELATION_REPAIR'].includes(error?.code))){
               const currentPacks=visibleLorePacksForRoom(room).filter(item=>(room.activeLorePackIds||[]).includes(item.scopeId));
               const currentCog=await bridge().snapshotRaw(apiChatIdOf(room));
               if(epoch!==localRestoreEpoch||state.currentRoom!==room||ExternalReplay.changed(apiChatIdOf(room),replayEpoch)||settingsAtStart!==JSON.stringify(loadAiSettings())||guideStampAtStart!==draftSettingsStamp()||rawSignature({...room,slots:draftBasisSlots(room.slots)},currentCog,currentPacks)!==signature)throw draftChangedError(['저장된 정리 후보 기준']);
               const draft=seedTrajectoryDraft(room,currentCog,currentPacks,frame,batch,req,paidCandidate,paidRepairs,paidRejections);draft.pendingBatch.repairByKind=copy(paidRepairByKind);
-              if(WishRecoveryPolicy.outputCutoff(error)){
+              if(WishRecoveryPolicy.outputCutoff(error)||error?.bridgeResize==='input'){
                 jobKind='all';throw await checkpointCutoff(room,draft,p,error);
               }
               if(transientError(error)){draft.pendingBatch.repairTransportFailure=true;draft.pendingBatch.repairTransportRetries=['AI_COOLDOWN','AI_QUEUE_FULL','AI_QUEUE_TIMEOUT'].includes(error?.code)?0:1;}
@@ -61748,7 +61824,7 @@ async function run(room,force='') {
         else if(isCrackAuthError(e)){if(force||Number(room.unified?.retry?.count)<=1)notify('크랙 로그인 확인 대기 · 확인되면 자동 정리를 이어갑니다.','warn',3500,{logged:true});}
         else if(queueWaiting){if(force)notify((serverWait?'서버 확인 대기 · ':'AI 작업 대기 · ')+String(e.message||e),'warn',3500,{logged:true});}
         else if(force||!transientError(e)||Number(room.unified?.retry?.count)<=1)notify('통합 정리 보류: '+String(e.message||e)+(e.relationshipEvidencePreview?' · 실패한 인용: '+e.relationshipEvidencePreview:''),'error',8000,{logged:true});return false;
-      }finally{quietCheck=false;unifiedStage='';active.delete(room.chatId);aiUpdateRunning=false;}
+      }finally{endBridgeRetry?.();quietCheck=false;unifiedStage='';active.delete(room.chatId);aiUpdateRunning=false;}
     });running.set(room.chatId,job);
     try{return await job;}finally{running.delete(room.chatId);editRerunActive.delete(room);renderModalIfIdle();
       const rerun=editRerunRequests.get(room);editRerunRequests.delete(room);
@@ -81293,7 +81369,7 @@ Object.assign(WUI_ADAPTER.act,{
   bridgePending:async id=>{
     const d=WUI.ui.dlg(id),a=d.draft,connection=a.bridgeId;
     try{const j=await WishSubscriptionBridge.pendingStatus(connection);if(a.bridgeId!==connection)return;
-      a.bridgeJob=j.jobId||'';a.bridgeStatus=({none:'대기 요청이 없습니다.',completed:'답변이 브리지에 보관되어 있습니다. 같은 원문으로 정리하면 다시 읽습니다.',queued:'브리지 대기 중',running:'구독 모델이 처리 중',blocked_budget:'브리지 호출 한도에 도달했습니다.',missing:'브리지에 이 요청 기록이 없습니다.'})[j.status]||'완료되지 않은 브리지 요청이 있습니다.';
+      a.bridgeJob=j.jobId||'';a.bridgeStatus=j.detail||({none:'대기 요청이 없습니다.',completed:'답변이 브리지에 보관되어 있습니다. 같은 원문으로 정리하면 다시 읽습니다.',queued:'브리지 대기 중',running:'구독 모델이 처리 중',blocked_budget:'브리지 호출 한도에 도달했습니다.',missing:'브리지에 이 요청 기록이 없습니다.'})[j.status]||'완료되지 않은 브리지 요청이 있습니다.';
     }catch(e){a.bridgeStatus=e.message;}WUI.paint();
   },
   bridgeRelease:async id=>{
