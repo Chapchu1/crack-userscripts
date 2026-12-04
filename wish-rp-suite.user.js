@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.116
+// @version      0.5.117
 // @description  위시 기반 기억·로어·요약 통합, 호칭·말투·복장·인지·관계·감정선 관리 및 상황별 주입. Firebase 공통 연결·인물별 변화 기록·모바일 통합 UI. 개인용 통합판.
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -27,6 +27,7 @@
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js
 // ==/UserScript==
 
+/* 0.5.117 · 응답 교정이 이전 브리지 요청과 로컬 호출 한도를 확인하고 자동으로 이어집니다. */
 /* 0.5.116 · 원문으로 결론을 낼 수 없는 쟁점은 AI 판정을 기억에 남기고 정리를 이어갑니다. */
 /* 0.5.115 · 새 답변 완료 신호로 자동 응답 검수를 시작하고 서사 고리의 인용을 실제 원문에 연결. */
 
@@ -843,7 +844,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.116'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.117'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50116,7 +50117,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.116-suite';
+  const SCRIPT_VERSION = '0.5.117-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -51659,7 +51660,7 @@ function normalizeAiKey(value) {
       if (/^(?:OUTPUT_SIZE|max_output_tokens|length)$/i.test(label))
         return Object.assign(fail('브리지 응답이 출력 한도에서 끝났습니다. ('+label+')'), {bridgeResize:'output'});
       let message;
-      if (job.status==='blocked_budget') message='브리지 로컬 호출 한도에 도달했습니다. 관리 화면의 최근 작업에서 한도를 확인한 뒤 같은 작업을 재개해 주세요.';
+      if (job.status==='blocked_budget') message='브리지 로컬 호출 한도에 도달했습니다. 채팅 화면에서 대기 중인 응답 교정은 한도가 풀리면 자동으로 이어집니다.';
       else if (/usage_limit|usage_unavailable|rate_limit|429/i.test(label)) message='구독 서비스가 사용량 또는 호출 빈도를 제한했습니다. 한도가 풀리면 브리지의 요청을 재개하고 이어서 정리해 주세요.';
       else if (/LOGIN_REQUIRED|invalid_grant|PLAN_PERMISSION|HTTP_40[13]/i.test(label)) message='브리지 관리 화면에서 계정 연결과 구독 모델 사용 권한을 확인해 주세요.';
       else if (/^MODEL_(?:UNAVAILABLE|EFFORT)$/.test(label)) message='공통 AI 연결에서 모델 확인을 누르고 사용 가능한 모델과 추론 강도를 저장해 주세요.';
@@ -51712,7 +51713,7 @@ function normalizeAiKey(value) {
         const signal=opts.signal;
         let handle,settled=false;
         const finish=(fn,value)=>{if(!settled){settled=true;signal?.removeEventListener('abort',abort);fn(value);}};
-        const stop=()=>finish(reject,fail('브리지 응답을 확인하지 못했습니다. 같은 작업을 다시 열면 기존 요청 번호를 확인합니다.'));
+        const stop=()=>finish(reject,Object.assign(fail('브리지 응답을 확인하지 못했습니다. 같은 작업을 다시 열면 기존 요청 번호를 확인합니다.'),{bridgeOffline:true}));
         const abort=()=>{stop();handle?.abort?.();};
         if (signal?.aborted) return stop();
         signal?.addEventListener('abort',abort,{once:true});
@@ -51728,7 +51729,7 @@ function normalizeAiKey(value) {
               const why=r.status===401||r.status===403?'연결 주소와 브리지 로그인을 다시 확인해 주세요.':missing?'해당 요청 기록을 찾지 못했습니다.':r.status===413?'요청이 브리지의 크기 한도를 넘었습니다.':'브리지 관리 화면에서 상태를 확인해 주세요.';
               const sizeRejected=r.status===413&&['LOCAL_SIZE','BODY_SIZE'].includes(data?.code);
               const error=sizeRejected?sizeFailure(why+' ('+data.code+')'):fail(why);
-              finish(reject,Object.assign(error,{bridgeMissing:missing,bridgeSizeRejected:sizeRejected}));
+              finish(reject,Object.assign(error,{bridgeMissing:missing,bridgeSizeRejected:sizeRejected,bridgeResumeRace:r.status===409&&data?.code==='RESUME'}));
             }});
         } catch { stop(); }
       });
@@ -51755,6 +51756,40 @@ function normalizeAiKey(value) {
       if (!job || job.request_id!==id) throw fail('브리지 응답의 요청 번호가 일치하지 않습니다.');
       return job;
     };
+    function waiting(profile,job,reason,same){
+      const text={budget:'브리지 로컬 호출 한도 대기',active:'브리지 작업 완료 대기',connection:'브리지 연결 복구 대기',paused:'브리지 요청 일시정지'}[reason];
+      return Object.assign(fail(text),{code:'WISH_BRIDGE_WAIT',bridgeWait:{id:profile.bridgeId,model:profile.bridgeModel,revision:profile.connectionRevision,jobId:job?.request_id,reason,same}});
+    }
+    async function hasCapacity(link,options){
+      const status=await request(link,'/api/status',undefined,options);
+      const {calls,settings}=status;
+      if(!settings||!calls||![calls.five_hours,calls.seven_days].every(n=>Number.isSafeInteger(n)&&n>=0)||
+          ![settings.max_calls_5h,settings.max_calls_7d].every(n=>Number.isSafeInteger(n)&&n>0))throw fail('브리지 호출 한도 상태를 확인하지 못했습니다.');
+      if(!status.connected)throw fail('브리지 관리 화면에서 ChatGPT 계정 연결을 확인해 주세요.');
+      return settings.paused===false&&calls.five_hours<settings.max_calls_5h&&calls.seven_days<settings.max_calls_7d;
+    }
+    // Read-only wakeup. Submission and resume always recheck capacity, identity and scope under the device lock.
+    async function reviewReady(wait){
+      const cfg=loadAiSettings();
+      if(cfg.provider!=='gpt-bridge'||!wait||cfg.bridgeId!==wait.id||cfg.bridgeModel!==wait.model||cfg.connectionRevision!==wait.revision)return 'changed';
+      const link=parse(stored(cfg.bridgeId));
+      if(wait.reason==='connection'){
+        const status=await request(link,'/api/status');
+        if(!status.connected)throw fail('브리지 관리 화면에서 ChatGPT 계정 연결을 확인해 주세요.');
+        return status.settings?.paused===false?'ready':'waiting';
+      }
+      if(!/^[A-Za-z0-9_-]{16,100}$/.test(wait.jobId||''))throw fail('확인할 브리지 요청 번호가 올바르지 않습니다.');
+      let job;
+      try{job=exactJob(await request(link,'/api/jobs/'+wait.jobId),wait.jobId);}
+      catch(error){if(error.bridgeMissing&&!wait.same)return 'ready';throw error;}
+      if(job.status==='queued'&&job.wait_reason==='paused')return 'waiting';
+      if(job.status==='blocked_budget'){
+        if(job.attempts!==0)throw fail('브리지 작업이 실행 전인지 확인할 수 없습니다. 최근 작업에서 상태를 확인해 주세요.');
+        return await hasCapacity(link)?'ready':'waiting';
+      }
+      if(['queued','running'].includes(job.status))return wait.same?'ready':'waiting';
+      return 'ready';
+    }
     async function pendingStatus(id) {
       const p=journal(id).pending;
       if (!p) return {status:'none'};
@@ -51797,10 +51832,6 @@ function normalizeAiKey(value) {
       return locked(cfg.bridgeId,async()=>{
         current();
         let record=journal(cfg.bridgeId);
-        if(record.pending && record.pending.fp!==fp && !record.pending.received){
-          const prior=exactJob(await request(link,'/api/jobs/'+record.pending.jobId,undefined,requestOptions()),record.pending.jobId);
-          if(!failedJob(prior))throw fail('확인이 끝나지 않은 다른 브리지 요청이 있습니다. 공통 AI 연결에서 대기 상태를 확인해 주세요.');
-        }
         const prev=record.pending?.fp===fp?record.pending:null;
         // A later cleanup step can replace the one pending slot. Retain the ID of
         // a successful replacement so revisiting its input finds the paid answer.
@@ -51823,6 +51854,22 @@ function normalizeAiKey(value) {
         catch(e){
           if(!e.bridgeMissing || prev || receipt===jobId)throw e;
         }
+        if(record.pending&&record.pending.fp!==fp&&!record.pending.received){
+          const previous=record.pending;
+          let prior;
+          try{prior=exactJob(await request(link,'/api/jobs/'+previous.jobId,undefined,requestOptions()),previous.jobId);}
+          catch(error){if(!error.bridgeMissing)throw error;}
+          // Keep even a missing old ID: another input can proceed, while a replay of that exact input still requires proof.
+          current();
+          if(!job&&['queued','running'].includes(prior?.status))throw waiting(liveStart,prior,'active',false);
+          if(prior?.status==='blocked_budget'){
+            if(prior.attempts!==0)throw jobFailure(prior);
+            if(!job&&!await hasCapacity(link,requestOptions()))throw waiting(liveStart,prior,'budget',false);
+          }else if(prior&&!failedJob(prior)&&!['completed','running','queued'].includes(prior.status))throw jobFailure(prior);
+          // A replacement can have a non-default ID. Keep it addressable after switching to another input.
+          current();GM_setValue(prefix+'completed:'+previous.fp,previous.jobId);
+          if(GM_getValue(prefix+'completed:'+previous.fp,'')!==previous.jobId)throw fail('이전 브리지 요청 번호를 보관하지 못했습니다.');
+        }
         // Only a user-initiated cleanup may replace an already finished failure.
         // A failed POST, an uncertain lookup or a new failure during polling must
         // never spend the same click on a second model call.
@@ -51840,7 +51887,7 @@ function normalizeAiKey(value) {
           jobId='ws_'+await hash(fp+nonce);
           job=await submit({...record,retry:{fp,nonce}});
         }else if(!job)job=await submit(record);
-        let delay=1500;
+        let delay=1500,resumed=false;
         for(;;){
           current();exactJob(job,jobId);
           if(job.status==='completed'){
@@ -51850,6 +51897,15 @@ function normalizeAiKey(value) {
             if(jobId!=='ws_'+fp&&receipt!==jobId)GM_setValue(receiptKey,jobId);
             return {text:job.text,raw:{usage:job.usage||{},status:'completed'},finishReason:'STOP'};
           }
+          if(job.status==='queued'&&job.wait_reason==='paused'&&options.responseRefiner)throw waiting(liveStart,job,'paused',true);
+          if(job.status==='blocked_budget'&&job.attempts===0){
+            if(resumed||!await hasCapacity(link,requestOptions()))throw waiting(liveStart,job,'budget',true);
+            current();resumed=true;
+            write(cfg.bridgeId,{...journal(cfg.bridgeId),pending:{fp,jobId,received:false}});
+            try{job=exactJob(await request(link,'/api/jobs/'+jobId+'/resume',{},requestOptions()),jobId);}
+            catch(error){if(!error.bridgeResumeRace)throw error;job=exactJob(await readJob(),jobId);}
+            continue;
+          }
           if(!['queued','running'].includes(job.status)){
             throw jobFailure(job);
           }
@@ -51858,9 +51914,14 @@ function normalizeAiKey(value) {
           current();if(Date.now()>=until)throw fail('브리지 응답 대기가 끝났습니다. 같은 요청 번호를 유지합니다.');
           job=await readJob();delay=Math.min(5000,delay*2);
         }
+      }).catch(error=>{
+        if(error.bridgeOffline&&options.responseRefiner&&options.bridgeReviewRecovery!==false&&!options.signal?.aborted){
+          current();throw waiting(liveStart,null,'connection',false);
+        }
+        throw error;
       });
     }
-    return {models,probe,remember,stored,staged,generate,pendingStatus,release,beginTidyRetry};
+    return {models,probe,remember,stored,staged,generate,pendingStatus,release,beginTidyRetry,reviewReady};
   })();
 
   function normalizeAiProvider(value) {
@@ -54045,7 +54106,7 @@ async function callAiProvider(settings,systemPrompt,userPrompt,options={}){
         if(WishRecoveryPolicy.outputReason(outputReason))throw WishRecoveryPolicy.outputError(outputReason);
         return {...result,text:cleanAiGeneratedText(result.text),diagnostic:{provider:cfg.provider,model:getAiSelectedModel(cfg),finishReason:String(outputReason||'')}};
       }catch(error){
-        if(options.quietStale&&error?.code==='WISH_STALE')details.level='info';
+        if((options.quietStale&&error?.code==='WISH_STALE')||(options.responseRefiner&&error?.code==='WISH_BRIDGE_WAIT'))details.level='info';
         if(error?.code==='AI_TIMEOUT'||error?.diagnostic?.httpStatus)error.aiWaitMs=Date.now()-started;
         if((deepSeekThinking||cfg.provider==='firebase'||options.taskKind==='rescue'&&cfg.provider==='deepseek'&&cfg.deepSeekThinking)&&error?.code==='AI_TIMEOUT')error.noAutoRetry=true;
         if(cfg.provider==='anthropic'&&anthropicNoAutoRetry(error)||nativeOpenAi&&openAiNoAutoRetry(error))error.noAutoRetry=true;
@@ -80858,6 +80919,7 @@ Object.assign(WSUITE.host, {
       state.routeEpoch, localRestoreEpoch, this.refinerTimeline()]);
   },
   refinerGenerating:() => generationPending(getChatIdFromPath()),
+  refinerBridgeReady:wait=>WishSubscriptionBridge.reviewReady(wait),
   refinerAutoBusy:() => generationPending(getChatIdFromPath())||aiUpdateRunning||SuiteIntegration.busy||memoryImportRunning||localRestoreInProgress(),
   refinerCleanText(value) {
     return stripSessionSetupBlock(stripOurContextBlock(String(value || '')).text).text
@@ -80908,7 +80970,7 @@ Object.assign(WSUITE.host, {
     if(gemini||cfg.provider==='anthropic')request.geminiThinkingLevel=options.test?'low':(request.model==='gemini-4-neon'?['low','medium','high','xhigh']:['low','medium','high']).includes(options.thinkingLevel)?options.thinkingLevel:cfg.geminiThinkingLevel||'medium';
     // Firebase review inherits the common provider budget (also used by cleanup).
     // Keep connection tests short and preserve other providers' review limits.
-    const result=await callAiProvider(request,'',String(prompt),{signal:options.signal,shouldRun:options.shouldRun,onRetry:options.onRetry,onStatus:options.onStatus,waitForCooldown:!options.test,operationLabel:options.test?'응답교정 연결 테스트':'응답 교정',timeoutMs:options.test?60000:cfg.provider==='gpt-bridge'?960000:cfg.provider==='firebase'?undefined:Math.max(35000,Math.min(180000,Number(options.reviewTimeoutMs)||180000)),refinerTransport:true,responseRefiner:true,thinkingLevel:request.geminiThinkingLevel,reviewTimeoutMs:options.reviewTimeoutMs,...(options.responseJsonSchema?{responseMimeType:'application/json',responseJsonSchema:options.responseJsonSchema}:{})});
+    const result=await callAiProvider(request,'',String(prompt),{signal:options.signal,shouldRun:options.shouldRun,onRetry:options.onRetry,onStatus:options.onStatus,waitForCooldown:!options.test,operationLabel:options.test?'응답교정 연결 테스트':'응답 교정',timeoutMs:options.test?60000:cfg.provider==='gpt-bridge'?960000:cfg.provider==='firebase'?undefined:Math.max(35000,Math.min(180000,Number(options.reviewTimeoutMs)||180000)),refinerTransport:true,responseRefiner:true,bridgeReviewRecovery:!options.test,thinkingLevel:request.geminiThinkingLevel,reviewTimeoutMs:options.reviewTimeoutMs,...(options.responseJsonSchema?{responseMimeType:'application/json',responseJsonSchema:options.responseJsonSchema}:{})});
     return {...result,provider:cfg.provider,model:getAiSelectedModel(request),finishReason:result.diagnostic?.finishReason||''};
   },
   refinerSemanticCacheKey(){return semanticKeyFingerprint(loadAiSettings());},
@@ -84972,6 +85034,44 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     return status===429||status>=500&&status<=599||/Failed to fetch|NetworkError|network error|fetch-error|Resource exhausted|Too Many Requests|\b429\b|AI.{0,20}(?:시간 초과|응답 제한)|요청 시간 초과/i.test(message);
   }
 
+  let waitingReview=null;
+  function clearWaitingReview(){
+    if(waitingReview)clearTimeout(waitingReview.timer);
+    waitingReview=null;
+  }
+  function deferBridgeReview(wait,target,scope,epoch,options){
+    clearWaitingReview();
+    const entry={timer:null};
+    waitingReview=entry;
+    const valid=()=>waitingReview===entry&&scopeIsCurrent(scope)&&(options.force||settings.enabled&&epoch===autoPrimeEpoch);
+    const later=delay=>{entry.timer=setTimeout(check,delay);};
+    async function check(){
+      if(!valid())return;
+      if(document.hidden||workerBusy||confirmOverlay){later(10000);return;}
+      try{
+        const ready=await WSUITE.host.refinerBridgeReady(wait);
+        if(!valid())return;
+        if(ready==='waiting'){later(wait.reason==='active'?5000:30000);return;}
+        if(workerBusy||confirmOverlay||document.hidden){later(5000);return;}
+        if(!options.force){
+          clearWaitingReview();lastAutoAssistantKey='';scheduleAutoCheck(0);return;
+        }
+        if(ready==='changed'){clearWaitingReview();setStatus('연결 설정 변경 · 검수 대기 해제');return;}
+        await assertReviewSource(target,getChatId());
+        if(!valid())return;
+        if(workerBusy||confirmOverlay||document.hidden){later(5000);return;}
+        clearWaitingReview();
+        await runRefiner({...options,targetOverride:target});
+      }catch(error){
+        if(!valid())return;
+        if(error.bridgeOffline){later(30000);return;}
+        clearWaitingReview();setStatus('브리지 대기 상태 확인 필요','error');showReviewFailure(target,error);
+      }
+    }
+    const labels={budget:'호출 한도 대기',active:'앞선 브리지 작업 대기',connection:'브리지 연결 복구 대기',paused:'브리지 요청 일시정지'};
+    setStatus(labels[wait.reason]+' · 자동 재개 예정');
+    later(wait.reason==='active'?5000:30000);
+  }
   async function runRefiner({ force = false, targetOverride = null, maxOutputTokens = 0, reviewMode = '' } = {}) {
     if (workerBusy) {
       if (force) toast('이미 교정 작업이 진행 중이야.');
@@ -85020,6 +85120,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       if (!force && isProcessed(target)) {setStatus('이미 검토한 응답');showReviewNotice('이미 검토한 응답이에요','본문이 바뀌지 않아 API를 다시 호출하지 않았습니다. 최근 검토 결과와 처리기록에서 이전 결과를 확인할 수 있어요.','info');return;}
 
       if(!enabledReviewTopics().length){markProcessed(target);setStatus('검사 항목 OFF');if(force)showReviewNotice('응답을 유지했어요','검사 항목이 모두 꺼져 있습니다. 검사할 항목을 선택해 주세요.','info',5000);return;}
+      clearWaitingReview();
       priorReviewGate=reviewGateRows()[String(target.id)]||null;
       target.reviewScope=chatStateKey();activeReviewTarget=target;activeReviewStartedAt=Date.now();setReviewGate(target,'review-running');
       if(!force){
@@ -85178,6 +85279,13 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       // Route/branch cancellation must not store an old response gate or popup in
       // the newly active room. Source/PATCH guards already kept its text intact.
       if(!scopeIsCurrent(requestScope))return;
+      if(e.code==='WISH_BRIDGE_WAIT'&&e.bridgeWait&&activeReviewTarget&&aiTransportPending){
+        const prior=priorReviewGate?.fingerprint===messageFingerprint(activeReviewTarget)?priorReviewGate.status:'';
+        setReviewGate(activeReviewTarget,prior&&prior!=='review-running'?prior:'unreviewed');
+        lastAutoAssistantKey=messageAutoKey(activeReviewTarget);
+        if(force||settings.enabled&&reviewEpoch===autoPrimeEpoch)deferBridgeReview(e.bridgeWait,activeReviewTarget,requestScope,reviewEpoch,{force,maxOutputTokens,reviewMode});
+        return;
+      }
       addProcessHistory('오류', formatErrorHistory(e));
       setStatus('오류', 'error');
       console.error('[Crack Response Refiner RP Manager]', e);
@@ -85460,7 +85568,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
   }
 
   function handleRouteBaselineChange() {
-    completedReviewHint=null;runEpoch++;cancelNativeEditWait?.();cancelNativeEditWait=null;cancelConfirmation?.();cancelConfirmation=null;closeSettings();
+    clearWaitingReview();completedReviewHint=null;runEpoch++;cancelNativeEditWait?.();cancelNativeEditWait=null;cancelConfirmation?.();cancelConfirmation=null;closeSettings();
     reviewGenerationObservations.clear();reviewQueryVectors.clear();
     lastKnownPath = location.href;
     clearTimeout(debounceTimer);debounceTimer=null;autoCheckQueued=false;autoCheckWaits=0;lastAutoHeartbeatAt=0;
@@ -85503,6 +85611,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
   async function setAutoReviewEnabled(enabled){
     settings.enabled=enabled===true;saveSettings();
+    if(!settings.enabled)clearWaitingReview();
     await primeBaseline();
     toast(settings.enabled?'자동 응답교정을 켰어.':'자동 응답교정을 껐어.',settings.enabled?'ok':'info');
   }
@@ -86021,7 +86130,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.116',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.117',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});
