@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.119
+// @version      0.5.120
 // @description  위시 기반 기억·로어·요약 통합, 호칭·말투·복장·인지·관계·감정선 관리 및 상황별 주입. Firebase 공통 연결·인물별 변화 기록·모바일 통합 UI. 개인용 통합판.
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -27,6 +27,7 @@
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js
 // ==/UserScript==
 
+/* 0.5.120 · 관계 전환이 과거 이력과 겹치면 출처로 구분하고, 불확실한 이력 교정만 보류합니다. */
 /* 0.5.119 · 저장된 종료 고리는 보호하고, 이번 정리에서 잘못 닫은 고리만 원문으로 재검토합니다. */
 /* 0.5.118 · 연결과 작업 설정을 따로 저장하고 기억 적격 판정과 교정 대기 판정을 분리합니다. */
 /* 0.5.117 · 응답 교정이 이전 브리지 요청과 로컬 호출 한도를 확인하고 자동으로 이어집니다. */
@@ -846,7 +847,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.119'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.120'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50152,7 +50153,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.119-suite';
+  const SCRIPT_VERSION = '0.5.120-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -58742,7 +58743,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       validateStateRepairAudit({...d,room:candidate,cog:candidateCog},records[index]);
       if(index&&(records[index-1].afterText!==records[index].beforeText||records[index-1].afterCandidateSignature!==records[index].candidateSignature))fail();
       candidate.slots.find(slot=>slot.id==='currentState').content=records[index].beforeText;
-      if(records[index].relationshipChanges)candidate.relationships=restoreRelationshipReviewEdits(candidate.relationships,records[index].relationshipChanges);
+      if(records[index].relationshipChanges?.length)candidate.relationships=restoreRelationshipReviewEdits(candidate.relationships,records[index].relationshipChanges);
       if(records[index].beforeThreads!==undefined)candidate.threads=copy(records[index].beforeThreads);
       if(records[index].version>=3)candidateCog.state=copy(records[index].beforeCogState);
       if(records[index].factContentRepair===true)candidateCog.facts=copy(records[index].beforeFacts);
@@ -58806,6 +58807,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     await persistDraft(room,d);return true;
   }
 
+  const HELD_RELATIONSHIP_REVIEW_NOTICE='과거와 이번 전환을 구별하지 못한 관계 이력 교정은 보류했습니다. 기존 이력은 보존했습니다.';
   const SAVED_CLOSED_THREAD_NOTICE='이미 저장된 종료 서사 고리는 재개방하지 않고 다른 정리 항목은 계속 검증했습니다.';
   function savedClosedThreadRefs(d){
     return new Set(WishThreads.normalizeLoose(d.baseRoom?.threads).filter(thread=>thread.status==='closed').map(thread=>thread.id));
@@ -58831,7 +58833,11 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const known=new Set(threads.map(thread=>thread.id));
     // Reviewer-invented refs do not create new identities for the same missing
     // promise. Existing thread IDs remain independent repair targets.
-    return issues.map(issue=>JSON.stringify([issue.kind,issue.kind==='promise'&&!known.has(issue.ref)?'':issue.ref||'',issue.kind==='promise'?issue.source_turn_key:'']));
+    return issues.map(issue=>{
+      const key=[issue.kind,issue.kind==='promise'&&!known.has(issue.ref)?'':issue.ref||'',issue.kind==='promise'?issue.source_turn_key:''];
+      if(issue.kind==='relationship'&&['current','trajectory'].includes(issue.relationship_field))key.push(issue.relationship_field);
+      return JSON.stringify(key);
+    });
   }
   function stateRepairAlreadyAttempted(d,issues){
     if(d.stateRepair?.phase==='pending')return true;
@@ -59100,6 +59106,9 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       await persistDraft(room,d);assertBasis(cog,frame);stateRepair=d.stateRepair;
       const repaired=await repairDraftCurrentState(d,plan);
       assertBasis(cog,frame);
+      if(repaired.deferredRelationshipRefs?.length)d={...d,
+        heldRelationshipReviewRefs:[...new Set([...(d.heldRelationshipReviewRefs||[]),...repaired.deferredRelationshipRefs])],
+        notices:[...new Set([...(d.notices||[]),HELD_RELATIONSHIP_REVIEW_NOTICE])]};
       if(repaired.decision){
         d={...d,stateRepair:{...stateRepair,phase:'decided',decision:repaired.decision}};
         await persistDraft(room,d);return true;
@@ -59137,7 +59146,12 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     }
     d.phase='review';unifiedStage='최종 기억 검증 · 원문 묶음 '+(d.reviewIndex+1)+'/'+d.packets.length;room.unified.draft=draftSummary(d);renderModalIfIdle();
     if(d.reviewIndex<d.packets.length){
-      const reviewed=await reviewDraftBatch(d.room,d.cog,d.packs,d.packets,d.reviewIndex,threadReviewContext(d),d.repairHistory?{...d.repairHistory,focus:d.repairHistoryFocus}:null,()=>assertBasis(cog,frame),d.reviewPacketLimit,stateRepair?.phase==='decided'?{issues:stateRepair.issues,decision:stateRepair.decision}:null);
+      const heldRelationships=new Set(d.heldRelationshipReviewRefs||[]);
+      const priorDecision=stateRepair?.phase==='decided'||heldRelationships.size?{
+        ...(stateRepair?.phase==='decided'?{issues:stateRepair.issues,decision:stateRepair.decision}:{}),
+        ...(heldRelationships.size?{held_relationship_trajectory_refs:[...heldRelationships]}:{})
+      }:null;
+      const reviewed=await reviewDraftBatch(d.room,d.cog,d.packs,d.packets,d.reviewIndex,threadReviewContext(d),d.repairHistory?{...d.repairHistory,focus:d.repairHistoryFocus}:null,()=>assertBasis(cog,frame),d.reviewPacketLimit,priorDecision);
       const {receipt,group}=reviewed;
       assertBasis(cog,frame);
       if(!['pass','qualified'].includes(receipt?.status)||receipt.packet!==d.reviewIndex||receipt.sourceKey!==JSON.stringify(group.packet)||receipt.candidateSignature!==reviewSignature)throw Error('최종 검증 결과의 원문·기억 기준이 일치하지 않습니다. 임시 결과를 유지했습니다.');
@@ -59147,6 +59161,13 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
           receipt.rulings=receipt.rulings.filter(issue=>!preserve(issue));
           receipt.repairs=receipt.repairs.filter(issue=>!preserve(issue));
           d={...d,notices:[...new Set([...(d.notices||[]),SAVED_CLOSED_THREAD_NOTICE])]};
+        }
+        if(heldRelationships.size){
+          // A held trajectory still appears in final review, but its unlocated
+          // proposed replacement cannot enter the injection-facing rulings.
+          const held=issue=>issue.kind==='relationship'&&heldRelationships.has(issue.ref)&&issue.relationship_field!=='current';
+          receipt.rulings=receipt.rulings.filter(issue=>!held(issue));
+          receipt.repairs=receipt.repairs.filter(issue=>!held(issue));
         }
         const seen=new Set(d.reviewRepairTargets||[]);
         if(stateRepair?.phase==='decided')for(const key of stateRepairTargetKeys(stateRepair.issues,d.room.threads))seen.add(key);
@@ -61031,34 +61052,89 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     const sections=plan.stateSections.map(row=>({...row,body:editsByRef.has(row.id)?editsByRef.get(row.id):row.body}));
     return {sections,changes};
   }
-  function applyRelationshipReviewEdits(plan,updates,relationships){
+  // A same-text occurrence in committed history has a different identity from
+  // a new occurrence. Only the latter may update its matching recent mirror.
+  function newRelationshipTrajectoryMirrors(row,baseline,before,spans,cutoffs){
+    const held=()=>Object.assign(Error('관계 이력의 교정 위치나 이번 원문 근거를 하나로 확인하지 못했습니다.'),{code:'WISH_RELATION_TRAJECTORY_REVIEW_HOLD'});
+    const full=WishRelationships.historyText(row),saved=baseline?WishRelationships.historyText(baseline):'',tailOffset=full.length-before.length;
+    const archiveEnd=row.trajectoryArchive?.at(-1)||'';
+    if(tailOffset<0||!full.endsWith(before)||!full.startsWith(saved)||spans.some(span=>tailOffset+span.start<saved.length))throw held();
+    const savedEvidence=[...(baseline?.evidenceArchive||[]),...(baseline?.evidenceHistory||[])].map(entry=>JSON.stringify(entry));
+    const latestEvidence=[...(row.evidenceArchive||[]),...(row.evidenceHistory||[])];
+    if(savedEvidence.some((entry,index)=>entry!==JSON.stringify(latestEvidence[index])))throw held();
+    const previous=new Set(savedEvidence);
+    const groups=new Map();
+    for(const span of spans){
+      const start=span.start===0?0:before.lastIndexOf('\n',span.start-1)+1;
+      const boundary=before.indexOf('\n',span.start),end=boundary<0?before.length:boundary;
+      if(span.end>end||start===0&&archiveEnd&&!archiveEnd.endsWith('\n')||tailOffset+start<saved.length)throw held();
+      if(!groups.has(start))groups.set(start,{end,spans:[]});
+      groups.get(start).spans.push(span);
+    }
+    const mirrors=[];
+    for(const [start,group] of groups){
+      const line=before.slice(start,group.end);
+      const matching=(row.evidenceHistory||[]).flatMap((entry,index)=>entry?.milestone===line&&cutoffs.has(entry.cutoff)&&!previous.has(JSON.stringify(entry))?[index]:[]);
+      // A milestone can have multiple lines or have been compacted. Do not
+      // edit a substring that cannot be tied to one newly appended entry.
+      if(matching.length!==1||mirrors.some(mirror=>mirror.index===matching[0])||
+        (row.evidenceArchive||[]).some(entry=>entry?.milestone===line&&!previous.has(JSON.stringify(entry))))throw held();
+      let summary=line;
+      for(const span of [...group.spans].sort((a,b)=>b.start-a.start)){
+        summary=summary.slice(0,span.start-start)+span.after+summary.slice(span.end-start);
+      }
+      if(summary.length>WishRelationships.fieldLimits.milestone.hard)throw Object.assign(Error('교정된 관계 전환 기록이 저장 한도를 넘습니다.'),{code:'WISH_STATE_REPAIR'});
+      mirrors.push({index:matching[0],before:line,after:summary});
+    }
+    return mirrors;
+  }
+  function applyRelationshipReviewEdits(plan,updates,relationships,{deferTrajectory=false,baselineRelationships=[]}={}){
     const fail=message=>Object.assign(Error(message),{code:'WISH_STATE_REPAIR'});
     const refs=new Set(plan.relationshipRefs),allowed=new Set(plan.relationshipSourceKeys),players=new Set(plan.relationshipPlayers);
-    const source=new Map(plan.sourceRows.map(turn=>[turn.key,turn])),result=copy(relationships),changes=[],covered=new Set(),seen=new Set();
+    const source=new Map(plan.sourceRows.map(turn=>[turn.key,turn])),result=copy(relationships),changes=[],deferred=[],covered=new Set(),seen=new Set();
     if(!Array.isArray(updates)||!updates.length||updates.length>2*refs.size)throw fail('관계 교정 대상 개수가 일치하지 않습니다.');
     for(const update of updates){
       if(!update||Object.keys(update).sort().join(',')!=='edits,field,ref')throw fail('관계 교정 응답의 필드가 올바르지 않습니다.');
       const {ref,field,edits}=update,pair=JSON.stringify([ref,field]),matches=result.filter(row=>row.id===ref),row=matches[0];
       if(!refs.has(ref)||matches.length!==1||row.manual||row.enabled===false||!['current','trajectory'].includes(field)||seen.has(pair)||!Array.isArray(edits)||!edits.length||edits.length>20)throw fail('관계 방향·필드가 없거나 보호 대상이거나 중복되었습니다.');
+      const scoped=(plan.issues||[]).filter(issue=>issue.kind==='relationship'&&issue.ref===ref);
+      if(deferTrajectory&&scoped.length&&scoped.every(issue=>issue.relationship_field)&&!scoped.some(issue=>issue.relationship_field===field))throw fail('최종 검토에서 지정한 관계 필드와 교정이 다릅니다.');
       const before=row[field],title=row.speaker+' → '+row.target+' · '+(field==='current'?'현재 관계':'관계 이력');
       if(typeof before!=='string'||!before.trim())throw fail('원래 관계 문구를 찾지 못했습니다.');
-      const spans=[];
+      const spans=[];let ambiguousSpan=false;
       for(const edit of edits){
         const e=edit?.evidence;
         if(!edit||Object.keys(edit).sort().join(',')!=='after,before,evidence'||typeof edit.before!=='string'||!edit.before.trim()||typeof edit.after!=='string'||!edit.after.trim()||/[\r\n]/.test(edit.before+edit.after)||!e||Object.keys(e).sort().join(',')!=='quote,role,source_turn_key'||typeof e.quote!=='string'||e.quote.trim().length<2||!['ASSISTANT','USER'].includes(e.role)||!allowed.has(e.source_turn_key))throw fail('관계 교정 문구나 인물 작업의 근거 형식이 올바르지 않습니다.');
         const turn=source.get(e.source_turn_key);
         if(!turn||(players.has(ref)||row.speakerPC)&&e.role!=='USER'||!WishRelationships.messages('',[turn]).some(m=>m.role===e.role.toLowerCase()&&m.text.includes(e.quote)))throw fail('해당 역할의 실제 원문 한 메시지에서 관계 근거를 확인하지 못했습니다.');
         const start=before.indexOf(edit.before);
-        if(start<0||before.indexOf(edit.before,start+1)!==-1)throw fail('관계에 교정할 문구가 없거나 여러 번 나옵니다.');
+        if(start<0)throw fail('관계에 교정할 문구를 찾지 못했습니다.');
+        if(before.indexOf(edit.before,start+1)!==-1){
+          if(!deferTrajectory||field!=='trajectory')throw fail('관계에 교정할 문구가 여러 번 나옵니다.');
+          ambiguousSpan=true;
+        }
         spans.push({start,end:start+edit.before.length,after:edit.after});
       }
+      if(ambiguousSpan){deferred.push(copy(update));covered.add(ref);seen.add(pair);continue;}
       // Use the same unique, non-overlapping span and broad-rewrite protections as other draft repairs.
       const body=before.trim(),prefix=before.slice(0,before.indexOf(body)),suffix=before.slice(prefix.length+body.length);
       const patch=applyStateReviewEdits({targetRefs:[ref],sourceRows:plan.sourceRows,memorySourceKeys:plan.relationshipSourceKeys,stateSections:[{id:ref,title,body}]},{updates:[{ref,edits}]});
       const after=prefix+patch.sections[0].body+suffix;
       if(after.length>(field==='current'?WishRelationships.fieldLimits.current.hard:WishRelationships.trajectoryLimits.stored))throw fail('교정된 관계가 해당 필드의 저장 한도를 넘습니다.');
       const change={ref,field,title,before,after,edits:copy(edits)};
-      if(field==='trajectory'){
+      if(field==='trajectory'&&deferTrajectory){
+        const matches=baselineRelationships.filter(prior=>prior.id===ref);
+        if(matches.length>1)throw fail('기존 관계의 ID가 중복되었습니다.');
+        const cutoffs=new Set(plan.sourceRows.filter(turn=>allowed.has(turn.key)).map(turn=>turn.assistantId).filter(Boolean));
+        let mirrors;
+        try{mirrors=newRelationshipTrajectoryMirrors(row,matches[0],before,spans,cutoffs);}
+        catch(error){
+          if(error.code!=='WISH_RELATION_TRAJECTORY_REVIEW_HOLD')throw error;
+          deferred.push(copy(update));covered.add(ref);seen.add(pair);continue;
+        }
+        change.milestones=mirrors;
+        for(const mirror of mirrors)row.evidenceHistory[mirror.index].milestone=mirror.after;
+      }else if(field==='trajectory'){
         // A milestone is a derived copy of an appended transition. Update only its
         // uniquely located summary. Raw quotes, cutoff and archived records remain immutable.
         const archiveEnd=row.trajectoryArchive?.at(-1)||'';
@@ -61091,8 +61167,9 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
       }
       row[field]=after;changes.push(change);covered.add(ref);seen.add(pair);
     }
-    if(covered.size!==refs.size)throw fail('최종 검토에서 지적한 관계 방향 중 교정이 빠졌습니다.');
-    return {relationships:result,changes};
+    if(covered.size!==refs.size||deferTrajectory&&(plan.issues||[]).some(issue=>issue.kind==='relationship'&&issue.relationship_field&&!seen.has(JSON.stringify([issue.ref,issue.relationship_field]))))
+      throw fail('최종 검토에서 지적한 관계 방향 또는 필드 중 교정이 빠졌습니다.');
+    return {relationships:result,changes,deferred};
   }
   function restoreRelationshipReviewEdits(relationships,changes){
     const result=copy(relationships),fail=()=>{throw Object.assign(Error('관계 교정 전후 기록을 대조하지 못했습니다.'),{code:'WISH_STATE_REPAIR'});};
@@ -61118,13 +61195,13 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     const beforeCog=copy(d.cog);if(audit.version>=3){if(!audit.beforeCogState||!audit.afterCogState||!Array.isArray(audit.knowledgeChanges))fail();beforeCog.state=copy(audit.beforeCogState);}
     if(audit.factContentRepair===true){if(!Array.isArray(audit.beforeFacts)||!Array.isArray(audit.afterFacts)||!Array.isArray(audit.factChanges))fail();beforeCog.facts=copy(audit.beforeFacts);}
     const beforeRoom=copy(d.room),slot=beforeRoom.slots?.find(row=>row.id==='currentState');if(!slot)fail();
-    if(audit.relationshipChanges)beforeRoom.relationships=restoreRelationshipReviewEdits(beforeRoom.relationships,audit.relationshipChanges);
+    if(audit.relationshipChanges?.length)beforeRoom.relationships=restoreRelationshipReviewEdits(beforeRoom.relationships,audit.relationshipChanges);
     slot.content=audit.beforeText;
     if(audit.version===4){const log=beforeRoom.slots.find(row=>row.id==='logSummary');if(!log||typeof audit.beforeLogText!=='string'||typeof audit.afterLogText!=='string'||!Array.isArray(audit.eventChanges)||!Array.isArray(audit.promiseChanges))fail();log.content=audit.beforeLogText;}
     if(audit.version===2||audit.version>=3&&audit.beforeThreads!==undefined){if(!Array.isArray(audit.beforeThreads)||!Array.isArray(audit.afterThreads)||!Array.isArray(audit.threadChanges))fail();beforeRoom.threads=copy(audit.beforeThreads);}
     const plan=planStateReviewRepair({...d,repairHistory:audit.repairHistory,room:beforeRoom,cog:beforeCog},audit.issues,{factContentRepair:audit.factContentRepair===true,extendedRepair:audit.extendedRepair===true,preciseOrigins:audit.preciseOrigins===true});
     if(!plan||plan.version!==audit.version||plan.candidateSignature!==audit.candidateSignature||plan.memoryCursor!==audit.memoryCursor||plan.sourceKey!==audit.sourceKey||JSON.stringify(plan.sourceRows)!==JSON.stringify(audit.sourceRows))fail();
-    if(audit.sentSourceKeys){if(!Array.isArray(audit.sentSourceKeys)||audit.sentSourceKeys.some(key=>!plan.sourceRows.some(row=>row.key===key)))fail();assertSentRepairEvidence({changes:audit.changes,threadChanges:audit.threadChanges?.map(change=>change.update),knowledgeChanges:audit.knowledgeChanges?.map(change=>change.update),eventChanges:audit.eventChanges,promiseChanges:audit.promiseChanges?.map(change=>change.update),factChanges:audit.factChanges,relationshipChanges:audit.relationshipChanges},new Set(audit.sentSourceKeys));}
+    if(audit.sentSourceKeys){if(!Array.isArray(audit.sentSourceKeys)||audit.sentSourceKeys.some(key=>!plan.sourceRows.some(row=>row.key===key)))fail();assertSentRepairEvidence({changes:audit.changes,threadChanges:audit.threadChanges?.map(change=>change.update),knowledgeChanges:audit.knowledgeChanges?.map(change=>change.update),eventChanges:audit.eventChanges,promiseChanges:audit.promiseChanges?.map(change=>change.update),factChanges:audit.factChanges,relationshipChanges:audit.relationshipChanges,deferredRelationshipUpdates:audit.deferredRelationshipUpdates},new Set(audit.sentSourceKeys));}
     // Reuse the same exact-span and quotation checks used before the initial
     // application. Historical entries are checked against their own beforeText;
     // the runtime validates the ordered chain and latest final candidate.
@@ -61161,11 +61238,14 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     }
     if(plan.relationshipRefs){
       if(!Array.isArray(audit.sentSourceKeys)||!Array.isArray(audit.relationshipChanges))fail();
-      const updates=audit.relationshipChanges.map(({ref,field,edits})=>({ref,field,edits}));
-      const result=applyRelationshipReviewEdits(plan,updates,beforeRoom.relationships);
-      if(JSON.stringify(result.changes)!==JSON.stringify(audit.relationshipChanges))fail();
+      if(audit.relationshipReviewPolicy!==undefined&&audit.relationshipReviewPolicy!==2||
+        audit.relationshipReviewPolicy===2&&!Array.isArray(audit.deferredRelationshipUpdates)||
+        audit.relationshipReviewPolicy===undefined&&audit.deferredRelationshipUpdates!==undefined)fail();
+      const updates=[...audit.relationshipChanges.map(({ref,field,edits})=>({ref,field,edits})),...(audit.deferredRelationshipUpdates||[])];
+      const result=applyRelationshipReviewEdits(plan,updates,beforeRoom.relationships,{deferTrajectory:audit.relationshipReviewPolicy===2,baselineRelationships:d.baseRoom?.relationships||[]});
+      if(JSON.stringify(result.changes)!==JSON.stringify(audit.relationshipChanges)||JSON.stringify(result.deferred)!==JSON.stringify(audit.deferredRelationshipUpdates||[]))fail();
       afterRoom.relationships=result.relationships;
-    }else if(audit.relationshipChanges)fail();
+    }else if(audit.relationshipChanges||audit.deferredRelationshipUpdates||audit.relationshipReviewPolicy!==undefined)fail();
     if(afterText!==audit.afterText||afterText.length>APP.absoluteUiMax||JSON.stringify(inventory(afterRoom,afterCog,d.packs).stateSections)!==JSON.stringify(applied.sections)||rawSignature(afterRoom,afterCog,d.packs)!==audit.afterCandidateSignature)fail();
     return audit;
   }
@@ -61440,8 +61520,9 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
     if(changes.length)room.aiAppliedContent={...room.aiAppliedContent,currentState:aiHashTiny(slot.content)};
     let relationshipAudit={};
     if(plan.relationshipRefs){
-      const repaired=applyRelationshipReviewEdits(plan,response.relationship_updates,room.relationships);
-      room.relationships=repaired.relationships;relationshipAudit={relationshipChanges:repaired.changes};
+      const repaired=applyRelationshipReviewEdits(plan,response.relationship_updates,room.relationships,{deferTrajectory:true,baselineRelationships:d.baseRoom?.relationships||[]});
+      room.relationships=repaired.relationships;
+      relationshipAudit={relationshipChanges:repaired.changes,relationshipReviewPolicy:2,deferredRelationshipUpdates:repaired.deferred};
     }
     let threadAudit={};
     if(Array.isArray(plan.threadRefs)){const repaired=applyThreadReviewEdits(plan,response.thread_updates);room.threads=repaired.threads;threadAudit={beforeThreads:copy(plan.threads),afterThreads:copy(room.threads),threadChanges:repaired.changes};}
@@ -61460,7 +61541,10 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
       if(events.changes.length)room.aiAppliedContent={...room.aiAppliedContent,logSummary:aiHashTiny(events.text)};
       extendedAudit={beforeLogText:plan.logText,afterLogText:events.text,eventChanges:events.changes,promiseChanges:promises.changes,beforeThreads:copy(plan.threads),afterThreads:copy(room.threads),threadChanges:threadAudit.threadChanges||[],beforeCogState:copy(d.cog.state),afterCogState:copy(cog.state),knowledgeChanges:knowledgeAudit.knowledgeChanges||[]};
     }
-    return {room,cog,audit:{sentSourceKeys,...(plan.preciseOrigins?{preciseOrigins:true}:{}),extendedRepair:plan.extendedRepair===true,...(d.repairHistory?{repairHistory:copy(d.repairHistory)}:{}),version:plan.version,candidateSignature:plan.candidateSignature,afterCandidateSignature:rawSignature(room,cog,d.packs),sourceKey:plan.sourceKey,sourceRows:copy(plan.sourceRows),memoryCursor:plan.memoryCursor,issues:copy(plan.issues),changes,beforeText,afterText:slot.content,...threadAudit,...knowledgeAudit,...extendedAudit,...factAudit,...relationshipAudit,reviewRequired:true}};
+    const deferredRelationshipRefs=[...new Set((relationshipAudit.deferredRelationshipUpdates||[]).map(update=>update.ref))];
+    if(deferredRelationshipRefs.length&&![changes,threadAudit.threadChanges,relationshipAudit.relationshipChanges,knowledgeAudit.knowledgeChanges,factAudit.factChanges,extendedAudit.eventChanges,extendedAudit.promiseChanges].some(rows=>rows?.length))
+      return {decision:HELD_RELATIONSHIP_REVIEW_NOTICE,deferredRelationshipRefs};
+    return {room,cog,deferredRelationshipRefs,audit:{sentSourceKeys,...(plan.preciseOrigins?{preciseOrigins:true}:{}),extendedRepair:plan.extendedRepair===true,...(d.repairHistory?{repairHistory:copy(d.repairHistory)}:{}),version:plan.version,candidateSignature:plan.candidateSignature,afterCandidateSignature:rawSignature(room,cog,d.packs),sourceKey:plan.sourceKey,sourceRows:copy(plan.sourceRows),memoryCursor:plan.memoryCursor,issues:copy(plan.issues),changes,beforeText,afterText:slot.content,...threadAudit,...knowledgeAudit,...extendedAudit,...factAudit,...relationshipAudit,reviewRequired:true}};
   }
 
   function threadReviewContext(d){
@@ -61515,6 +61599,10 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
     const issueShape=schema.properties.issues.items;
     issueShape.required.push('action','candidate_quote','memory_note');
     Object.assign(issueShape.properties,{action:{type:'string',enum:['qualify','repair']},candidate_quote:{type:'string'},memory_note:{type:'string'}});
+    if(issueKinds.includes('relationship')){
+      issueShape.required.push('relationship_field');
+      issueShape.properties.relationship_field={type:'string',enum:['','current','trajectory']};
+    }
     const savedRulings=selectReviewRulings(room,packet.memory,packet.observe,[packet,db.stateSections,room.relationships,db.facts]);
     if(savedRulings.length){
       schema.required.push('resolved_rulings');
@@ -61560,7 +61648,7 @@ issue는 kind/ref/message/source_turn_key/source_quote 필드만 쓴다. kind는
 [서사 고리 진행·유지 판단 재검증]
 thread_review_context는 전체 허용 기억 원문을 대조한 교정 단계의 판단이며 자동 통과 근거가 아니다. reason과 evidence, detail의 전후를 final_candidate 및 원문과 독립적으로 대조한다. evidence는 프로그램이 해당 대화 키·역할·원문 일치를 확인한 인용이며, 다른 묶음의 키이면 그 묶음에서 따로 검토할 근거다. 이번 scope 밖에서 새 사실을 추론하지 않는다. 일부 이행 뒤 남은 핵심 조건·일정·결과가 있으면 open이 맞다. 과거 진행 경위를 보존한 문장이 있다는 이유만으로 전체 종료를 요구하지 않는다. 실제로 모든 조건이 끝났거나 진행 교정이 남은 의무를 누락·왜곡했다면 계속 blocked로 판정한다.
 `;
-    if(packet.observe&&oOn('relationships'))guide+='\n관계의 주체·대상이나 승패가 반대라면 kind=relationship, ref=해당 relationships.id 그대로, source_turn_key와 source_quote=scope.observe의 정확한 근거를 쓴다. 어느 필드가 틀렸는지 구체적으로 밝힌다.\n';
+    if(packet.observe&&oOn('relationships'))guide+='\n관계의 주체·대상이나 승패가 반대라면 kind=relationship, ref=해당 relationships.id 그대로, source_turn_key와 source_quote=scope.observe의 정확한 근거를 쓴다. relationship_field에 현재 관계는 current, 전환 이력은 trajectory라고 쓰고 두 곳이 다 틀리면 지적을 나눈다. 다른 영역은 relationship_field에 빈 문자열을 쓴다.\n';
     if(rejectionChecks.length)guide+=`
 [관계 제안 철회 독립 검증 — 모든 ID에 필수]
 rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 없다고 판단하여 미적용한 제안이다. 앞 AI의 reason과 rejected는 검증할 주장일 뿐 사실 또는 정답이 아니다. 당신이 허용 원문 전체를 다시 읽고 각 ID를 독립 판정한다.
@@ -61580,7 +61668,10 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
         ...(!packet.memory?{memory:{current_state:db.stateSections,references:db.references}}:{}),
         ...(!packet.observe?{observe:{people:db.people,facts:db.facts,speech:room.speechRelations||[],relationships:WishRelationships.reviewRows(room.relationships||[],packet.observe?packet.obs:[]),concealments:cog.state?.concealments||[]}}:{})},
       fixed:wishFixedReference(db),readOnlyPacks:packs.map(pack=>({name:pack.name,entries:(pack.entries||[]).filter(e=>!db.references.some(r=>r.id===e.id)).map(e=>({title:e.name,type:e.type,content:loreTextAtLevel(e,'full'),speech:e.speechRule}))})).filter(p=>p.entries.length),readOnlySuite:SuiteIntegration.referenceCards(room)};
-    if(priorDecision)data.prior_decision=priorDecision;
+    if(priorDecision){
+      data.prior_decision=priorDecision;
+      if(priorDecision.held_relationship_trajectory_refs?.length)guide+='\nheld_relationship_trajectory_refs의 이전 이력 문구는 자동 교정 위치를 특정하지 못해 보존했다. 보류 사실만으로 판정을 통과시키지 말고 이번 원문과 현재 관계, 다른 모든 후보를 계속 검증한다. 보류 이력에 대해서는 어느 시점인지 명확한 원문만 언급하며 과거 전환의 의미나 문구를 추측해 바꾸지 않는다.\n';
+    }
     if(savedRulings.length){data.saved_rulings=savedRulings;guide+='resolved_rulings에는 이후 직접 원문이 미확정이던 결론을 명확히 해결하고 final_candidate에도 정확히 반영된 판정만 쓴다. PC의 새 결정은 USER 인용만 가능하다. 해당 없으면 빈 배열이다. ';guide+='\n이전 saved_rulings는 쟁점별 원문 판정이다. 같은 시점의 후보에 단정이 남아 있어도 이 판정을 함께 읽는다. 이후의 직접 원문이나 사용자의 정정이 있으면 새 근거를 우선한다.\n';}
     if(packet.memory&&mOn('threads')&&threadContext.length)data.thread_review_context=copy(threadContext);
     if(rejectionChecks.length)data.rejected_relationship_proposals=copy(rejectionChecks);
@@ -61601,7 +61692,13 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     const result=await callAiProvider(aiSettings,system,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,bridgeTidy:true,bridgeCanSplit:sourcePackets.length>1,operationLabel:'기억 일관성 최종 검토 · '+(index+1)+(sourcePackets.length>1?'–'+(index+sourcePackets.length):'')+'/'+total});
     if(rawSignature(room,cog,packs)!==signature)throw fail('최종 검토 도중 임시 기억이 바뀌었습니다. 변경된 내용을 다시 검토해야 합니다.');
     let review;
-    try{review=normalizeReviewEnums(WLOG.parseJson(result.text,'기억 일관성 최종 검토',result.diagnostic),schema);validateShape(review,schema);}catch(e){if(WishRecoveryPolicy.outputCutoff(e))throw e;throw fail('최종 검토 응답 형식을 확인하지 못했습니다. 임시 결과를 유지했습니다. '+String(e.message||e));}
+    try{
+      review=WLOG.parseJson(result.text,'기억 일관성 최종 검토',result.diagnostic);
+      if(issueShape.properties.relationship_field&&Array.isArray(review?.issues))for(const issue of review.issues){
+        if(issue&&typeof issue==='object'&&!Array.isArray(issue)&&!Object.hasOwn(issue,'relationship_field'))issue.relationship_field='';
+      }
+      review=normalizeReviewEnums(review,schema);validateShape(review,schema);
+    }catch(e){if(WishRecoveryPolicy.outputCutoff(e))throw e;throw fail('최종 검토 응답 형식을 확인하지 못했습니다. 임시 결과를 유지했습니다. '+String(e.message||e));}
     if(review.issues.length>12||review.status==='pass'&&review.issues.length||review.status==='blocked'&&!review.issues.length)throw fail('최종 검토의 판정과 오류 목록이 일치하지 않습니다. 임시 결과를 유지했습니다.');
     for(const issue of review.issues){
       if(!issue.message.trim())throw fail('최종 검토에서 구체적인 확인 사유를 받지 못했습니다. 임시 결과를 유지했습니다.');
@@ -61626,11 +61723,19 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     if(review.issues.length){
       const contains=(value,quote)=>typeof value==='string'?value.includes(quote):!!value&&typeof value==='object'&&Object.values(value).some(item=>contains(item,quote));
       receipt.rulings=[];receipt.repairs=[];
-      for(const {action,candidate_quote,memory_note,...issue} of review.issues){
+      for(const {action,candidate_quote,memory_note,relationship_field,...issue} of review.issues){
         if(!memory_note.trim())throw fail('원문 대조 후 기억에 사용할 AI 판정이 비어 있습니다.');
         const matched=candidate_quote.trim().length>=2&&contains(data.final_candidate,candidate_quote);
-        receipt.rulings.push({kind:issue.kind,ref:issue.ref,source:issue.source_turn_key||original.at(-1)?.key||'',quote:matched?candidate_quote:'',note:memory_note.trim()});
-        if(action==='repair')receipt.repairs.push(issue);
+        let field='';
+        if(issue.kind==='relationship'){
+          const relation=(room.relationships||[]).find(row=>row.id===issue.ref);
+          const inCurrent=matched&&String(relation?.current||'').includes(candidate_quote);
+          const inHistory=matched&&relation&&WishRelationships.historyText(relation).includes(candidate_quote);
+          field=inCurrent&&!inHistory?'current':inHistory&&!inCurrent?'trajectory':relationship_field||'';
+        }
+        const scope=field?{relationship_field:field}:{};
+        receipt.rulings.push({kind:issue.kind,ref:issue.ref,source:issue.source_turn_key||original.at(-1)?.key||'',quote:matched?candidate_quote:'',note:memory_note.trim(),...scope});
+        if(action==='repair')receipt.repairs.push({...issue,...scope});
       }
     }
     if(review.resolved_rulings?.length){
@@ -86305,7 +86410,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.119',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.120',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});
