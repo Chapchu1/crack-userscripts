@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Crack Mobile Utility · 모바일 유틸
+// @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.13.0
+// @version      4.13.1
 // @description  채팅 목록 전환, 모델 빠른 선택, 상단바·스크롤·알림·프로필 관리와 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.13.0' || page.__CMU_4130_BOOT_PENDING__) return;
-    page.__CMU_4130_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.13.1' || page.__CMU_4131_BOOT_PENDING__) return;
+    page.__CMU_4131_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.13.0';
+    const VERSION = '4.13.1';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -37377,7 +37377,7 @@ html #cmu-settings-panel .chu-intro>span {padding-right:4px}
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4130_BOOT_PENDING__;
+        delete page.__CMU_4131_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
