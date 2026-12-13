@@ -1,0 +1,167 @@
+// Mobile drawer with an output-settings footer and the character chat toolbar.
+const assert=require('node:assert/strict');
+const {browser,page,run}=require('./fixture.cjs');
+const {setup,select}=require('./chat-art.cjs');
+const story='/stories/111111111111111111111111/episodes/222222222222222222222222';
+const options=['페이블챗 1.0','울트라챗 1.0','하이퍼챗 4.0','프로챗 1.0','하이퍼챗 3.0','하이퍼챗 2.0','하이퍼챗 1.5','하이퍼챗 1.0','슈퍼챗 3.0','슈퍼챗 2.5','프로챗 2.5','파워챗'];
+async function mixed(p){
+  await p.evaluate(labels=>{
+    window.chosen=[];
+    const trigger=document.querySelector('#model');
+    trigger.onclick=()=>{
+      const row=(name,i)=>'<div class="cursor-pointer" data-idx="'+i+'"><div><span>'+name+'</span><span>'+(i===2?'권장':'')+'</span><span>102개</span></div><p>설명 · Gemini 2.5 Pro</p></div>';
+      const sheet=document.createElement('div');
+      sheet.id='modes';
+      sheet.setAttribute('role','dialog');
+      sheet.setAttribute('data-vaul-drawer','');
+      sheet.style.cssText='position:fixed;bottom:0;width:100vw;height:82vh;background:#111;overflow:auto';
+      sheet.innerHTML='<div><h2>대화 모드</h2><button>편집</button></div><div>'+labels.slice(0,4).map(row).join('')+'</div>'+
+        '<section><h3>더 많은 대화 모드</h3>'+labels.slice(4).map((s,i)=>row(s,i+4)).join('')+'</section>'+
+        '<footer><h3>답변 길이 및 생각 깊이 설정</h3><button>편집</button></footer><button>접기</button>';
+      sheet.onclick=e=>{
+        const target=e.target.closest('[data-idx]');
+        if(target){chosen.push(+target.dataset.idx);sheet.remove();}
+      };
+      if(!chosen.length){
+        const rows=sheet.querySelectorAll('[data-idx]');
+        rows.forEach(el=>el.remove());
+        setTimeout(()=>{
+          sheet.children[1].append(...Array.from(rows).slice(0,4));
+          sheet.querySelector('section').append(...Array.from(rows).slice(4));
+        },180);
+      }
+      document.body.append(sheet);
+    };
+  },options);
+  await run(p,'m');
+  const picks=[0,10,11,2];
+  for(const idx of picks){
+    await p.locator('#chud-model-btn').tap();
+    const list=p.locator('#modes[data-cmu-choice-ui]');
+    await list.waitFor();
+    const box=await list.boundingBox();
+    assert(box.width<=190&&box.height<=330&&box.y>=0&&box.x>=0&&box.y+box.height<=p.viewportSize().height,JSON.stringify(box));
+    assert.deepEqual(await list.locator('[data-cmu-choice-part=row]:visible').evaluateAll(rows=>rows.map(r=>r.dataset.cmuChoiceText)),options);
+    assert.equal(await list.locator('footer:visible,p:visible,h2:visible,button:visible').count(),0);
+    if(process.env.AD_SHOT&&idx===0)await p.screenshot({path:process.env.AD_SHOT+'-drawer.png'});
+    await list.locator('[data-idx="'+idx+'"]').tap();
+    await list.waitFor({state:'detached'});
+    await p.waitForTimeout(220);
+  }
+  assert.deepEqual(await p.evaluate(()=>chosen),picks);
+  await p.evaluate(()=>{
+    document.body.insertAdjacentHTML('beforeend','<div role="dialog" id="edit"><h2>답변 길이 및 생각 깊이 설정</h2><h3><button aria-controls="one">하이퍼챗 4.0</button></h3><h3><button aria-controls="two">페이블챗 1.0</button></h3><button>저장</button></div>');
+  });
+  await p.waitForTimeout(300);
+  assert.equal(await p.locator('#edit[data-cmu-choice-ui]').count(),0);
+  await p.evaluate(()=>{document.getElementById('edit').remove();cmu.setSettingFromQ('modelUiSkin',false);});
+  await p.locator('#chud-model-btn').tap();
+  await p.waitForTimeout(280);
+  assert(await p.locator('#modes footer').isVisible());
+  assert.equal(await p.locator('#modes[data-cmu-choice-ui]').count(),0);
+}
+async function character(p){
+  await p.evaluate(()=>{
+    window.events=[];
+    const trigger=document.getElementById('model');
+    trigger.removeAttribute('aria-label');
+    trigger.removeAttribute('aria-haspopup');
+    trigger.innerHTML='<span>Pro</span>';
+    trigger.setAttribute('data-state','closed');
+    trigger.setAttribute('aria-controls','charList');
+    trigger.onpointerdown=e=>{
+      if(e.button!==0)return;
+      events.push('open');
+      trigger.setAttribute('data-state','open');
+      const menu=document.createElement('div');
+      menu.id='charList';
+      menu.setAttribute('role','menu');
+      menu.innerHTML='<button>Pro</button><button>Basic</button>';
+      menu.onclick=event=>{
+        events.push(event.target.textContent);
+        trigger.firstChild.textContent=event.target.textContent;
+        trigger.setAttribute('data-state','closed');
+        menu.remove();
+      };
+      document.body.append(menu);
+    };
+    trigger.onclick=()=>events.push('unexpected second action');
+  });
+  await run(p,'m');
+  const trigger=p.locator('#chud-model-btn');
+  await trigger.tap();
+  await p.locator('#charList[data-cmu-choice-ui]').waitFor();
+  assert.equal(await trigger.textContent(),'');
+  assert(await trigger.locator('svg[data-mode=pro]').isVisible());
+  assert.match(await trigger.getAttribute('aria-label'),/^Pro/);
+  if(process.env.AD_SHOT)await p.screenshot({path:process.env.AD_SHOT+'-character.png'});
+  await p.locator('#charList button').last().tap();
+  await trigger.locator('svg[data-mode=basic]').waitFor();
+  await p.waitForTimeout(350);
+  assert.deepEqual(await p.evaluate(()=>events),['open','Basic']);
+  assert.equal(await p.locator('textarea:focus').count(),0);
+}
+// On a full-width input the portal is inset by 2px. A theme must not
+// shrink the input to match the inset and then expand it on the next frame.
+async function combined(b,kind){
+  const p=await setup(b,kind,false,365);
+  try{
+    await select(p,kind==='room'?'chiihula':'chiijudy');
+    await p.evaluate(()=>{
+      const button=document.createElement('div');
+      button.className='cursor-pointer';
+      button.dataset.chatMode='pro';
+      button.innerHTML='<span>Pro</span>';
+      document.getElementById('model').replaceWith(button);
+      window.chosen=[];
+      button.onpointerdown=()=>{
+        const menu=document.createElement('div');
+        menu.className='absolute';menu.id='choices';
+        menu.innerHTML='<div data-key="pro"><span>Pro</span><p>더 똑똑한 캐릭터와 채팅</p></div><div data-key="basic"><span>Basic</span><p>티키타카 기본 채팅</p></div>';
+        menu.onclick=event=>{
+          const pick=event.target.closest('[data-key]');
+          if(!pick)return;
+          chosen.push(pick.dataset.key);
+          button.dataset.chatMode=pick.dataset.key;menu.remove();
+        };
+        document.body.append(menu);
+      };
+    });
+    await run(p,'m');
+    await p.evaluate(()=>cmu.setSettingFromQ('radiosonde',true));
+    await p.locator('#igx-live-popup[data-cmu-rs-portal]').waitFor();
+    await p.waitForTimeout(350);
+    const btn=p.locator('#chud-model-btn');
+    const positions=await btn.evaluate(async el=>{
+      const samples=[];
+      for(let i=0;i<8;i++){
+        await new Promise(requestAnimationFrame);
+        samples.push(el.getBoundingClientRect().left);
+      }
+      return samples;
+    });
+    assert.equal(new Set(positions).size,1,JSON.stringify(positions));
+    await btn.tap();
+    await p.locator('#choices[data-cmu-choice-ui]').waitFor();
+    assert.equal(await p.locator('#choices').count(),1);
+    await p.locator('#choices [data-key=basic]').tap();
+    await btn.locator('[data-mode=basic]').waitFor();
+    await p.waitForTimeout(200);
+    assert.deepEqual(await p.evaluate(()=>chosen),['basic']);
+    assert.deepEqual(p.errors,[]);
+    console.log('PASS toolbar with',kind);
+  }finally{await p.close();}
+}
+(async()=>{
+  const b=await browser();
+  try {
+    for(const test of [mixed,character]){
+      const p=await page(b,{path:test===mixed?story:undefined,width:354,height:684});
+      p.setDefaultTimeout(2700);
+      try{await test(p);assert.deepEqual(p.errors,[]);console.log('PASS',test.name);}
+      catch(e){console.error(test.name,e);process.exitCode=1;}
+      finally{await p.close();}
+    }
+    for(const kind of ['room','csp'])await combined(b,kind);
+  }finally{await b.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

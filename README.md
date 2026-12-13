@@ -8,26 +8,27 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.16.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.16.1 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.127 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.2.18 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
-| Crack CSP · 생성 이미지 배경 | 4.3.44 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
-| Crack Custom Room · 내 이미지 배경 | 4.3.6 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
+| Crack CSP · 생성 이미지 배경 | 4.3.45 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
+| Crack Custom Room · 내 이미지 배경 | 4.3.7 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
 
 ## 2026년 12월 14일 배경 테마 업데이트
 
-추가 테마 44개에서 캐릭터 답변의 첫 말풍선 위에 소설형과 같은 캐릭터나 그림이 나타납니다. 마지막 말풍선 아래에는 테마별 작은 문양과 장식선이 붙습니다. 지문과 내 메시지에는 이 장식이 붙지 않습니다. 사용 중인 배경 스크립트 하나만 업데이트한 뒤 크랙을 새로고침하세요.
+추가 테마 44개에서 캐릭터 답변의 첫 말풍선 위에 소설형과 같은 캐릭터나 그림이 나타납니다. 마지막 말풍선 아래에는 44가지 서로 다른 장식선을 넣었습니다. 훌라 먼작귀에는 꽃과 잎사귀, 주디 치이카와에는 별과 방패, 시나모롤 음악 테마에는 음표가 이어집니다. 지문과 내 메시지에는 이 장식이 붙지 않습니다. 사용 중인 배경 스크립트 하나만 업데이트한 뒤 크랙을 새로고침하세요.
 
 ## 2026년 12월 14일 모바일 유틸과 위시 RP 업데이트
 
 - 모바일 유틸의 **모델** 탭에서 **스토리 · 표시할 모델**과 **캐릭터챗 · 표시할 모델**을 따로 고를 수 있습니다. 캐릭터챗의 Pro와 Basic은 처음부터 목록에 있습니다.
-- **모델 빠른 선택 · 추론창 테마**를 켜면 선택한 모델 이름과 아이콘만 작은 목록에 표시됩니다. 사이트의 원래 항목을 그대로 눌러 선택합니다. 끄면 가격과 설명, 편집 메뉴가 있는 원래 창을 사용할 수 있습니다.
+- **모델 빠른 선택 · 추론창 테마**를 켜면 선택한 모델 이름과 아이콘만 작은 목록에 표시됩니다. 목록 아래에 답변 길이와 생각 깊이 설정이 함께 있어도 작은 창으로 열립니다. 모델을 누르면 사이트의 해당 항목이 직접 선택됩니다. 끄면 가격과 설명, 편집 메뉴가 있는 원래 창을 사용할 수 있습니다.
+- 캐릭터챗 입력창 위의 모델 버튼에는 Pro일 때 하트, Basic일 때 웃는 얼굴이 표시됩니다. 누르는 순간 열리는 메뉴와 클릭할 때 열리는 메뉴를 모두 지원합니다.
 - 캐릭터챗의 AI 답변 아래에 표시되는 모델 아이콘으로도 선택창을 열 수 있습니다. 생성 모델을 확인할 수 없는 답변에는 **모델**이라고만 표시합니다.
-- 라디오존데는 배경을 옅게 하고 글자를 11.5px로 조정했습니다. 기기를 접거나 펼칠 때 입력창 위치에 맞춰 다시 배치합니다.
+- 라디오존데는 배경을 옅게 하고 글자를 11.5px로 조정했습니다. 모델이 한 줄에 들어가면 가운데 정렬하고 간격을 넓힙니다. 화면이 좁아지면 간격을 줄인 뒤 필요할 때만 가로로 스크롤됩니다.
 - 모바일 유틸과 위시 RP는 G마켓 산스의 굵은 글씨를 창 상단 제목에만 사용합니다.
 
 ## 2026년 12월 13일 업데이트

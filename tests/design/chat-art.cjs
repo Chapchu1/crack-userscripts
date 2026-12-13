@@ -38,7 +38,7 @@ async function select(p,key) {
   await p.evaluate(key=>(window.CSPGeneratedBackgroundBlur||window.CrackCustomRoomBackground).saveSettings({uiStyle:key}),key);
   await p.waitForFunction(key=>document.documentElement.dataset.sgbUiStyle===key,key);
 }
-async function verify(p,key,light) {
+async function verify(p,key,light,patterns) {
   await select(p,key);
   await p.waitForFunction(sel=>document.querySelector(sel),hero,{timeout:2200});
   await p.waitForFunction(key=>{
@@ -55,19 +55,37 @@ async function verify(p,key,light) {
     const img=new Image();
     img.src=window.expectedArt.slice(5,-2);
     await img.decode();
+    // Compare only the side pattern's painted pixels. Colour changes and
+    // different centre icons alone must not count as different trims.
+    const url=last.getPropertyValue('--sgb-turn-trim').trim();
+    const tile=new Image();
+    tile.src=url.slice(5,-2);
+    await tile.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=480;canvas.height=16;
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(tile,0,0,480,16);
+    const alpha=(x,w)=>ctx.getImageData(x,0,w,16).data.filter((_,i)=>i%4===3);
+    // Both sides must fit around the centre emblem even on a 92px reply.
+    const sides=last.backgroundImage.includes(url)&&alpha(210,19).some(Boolean)&&
+      alpha(251,19).some(Boolean)&&!alpha(231,18).some(Boolean);
     const rect=el.getBoundingClientRect();
     const c=art.backgroundImage;
     const h=parseFloat(art.height), w=parseFloat(art.width), y=parseFloat(art.top);
     return {
+      pattern:Array.from(alpha(251,100),n=>n>64?'1':'0').join(''),
       ids:ids(hero),ends:ids(trim),theme:document.documentElement.dataset.sgbTheme,
       actual:c.includes(window.expectedArt),visible:art.content==='""'&&art.display!=='none'&&+art.opacity>0&&main.overflow==='visible',
       fits:w<=rect.width+1 && h>=36 && y<0 && h+y<parseFloat(main.paddingTop) && rect.top+y>=document.querySelector('#story').getBoundingClientRect().bottom-1,
-      decorative:art.pointerEvents==='none'&&last.pointerEvents==='none'&&last.backgroundImage!=='none',
+      decorative:art.pointerEvents==='none'&&last.pointerEvents==='none'&&sides,
       clear:getComputedStyle(document.querySelector('#story')).backgroundImage==='none',
       input:document.querySelector('#compose').hasAttribute('data-sgb-input-box'),
       width:document.documentElement.scrollWidth<=innerWidth
     };
   },{hero,trim});
+  assert(!patterns.has(info.pattern),key+' repeated the side decoration of '+patterns.get(info.pattern));
+  patterns.set(info.pattern,key);
+  delete info.pattern;
   assert.deepEqual(info,{ids:['first'],ends:['next'],theme:light?'light':'dark',actual:true,visible:true,fits:true,decorative:true,clear:true,input:true,width:true},key+' '+JSON.stringify(info));
 }
 async function changes(p) {
@@ -109,7 +127,8 @@ async function test(){
       try{
         const keys=await p.evaluate(()=>window.chatThemes);
         assert.equal(new Set(keys).size,44);
-        for(const key of keys)await verify(p,key,light);
+        const patterns=new Map();
+        for(const key of keys)await verify(p,key,light,patterns);
         await changes(p);
         assert.deepEqual(p.errors,[]);
         console.log('PASS',kind,light?'light':'dark',keys.length,'themes, regroup, layout, built-in');

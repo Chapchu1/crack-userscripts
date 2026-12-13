@@ -4,12 +4,12 @@ Tampermonkey를 설치한 브라우저에서 아래 링크를 열고 설치하�
 
 | 스크립트 | 버전 | 설치 |
 |---|---|---|
-| CSP — 생성 이미지 배경 | 4.3.44 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
-| Crack Custom Room — 직접 지정 이미지 배경 | 4.3.6 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
+| CSP — 생성 이미지 배경 | 4.3.45 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
+| Crack Custom Room — 직접 지정 이미지 배경 | 4.3.7 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 기존 사용자는 현재 쓰는 스크립트의 링크를 열어 업데이트하세요. 설치나 업데이트가 끝나면 크랙 페이지를 새로고침하세요.
 
-테마 설정에는 기본 테마 36개와 추가 테마 44개가 있습니다. 대화형 UI에서 추가 테마를 고르면 소설형 구분선의 그림이 캐릭터 답변의 첫 말풍선 위에 한 번 나타납니다. 마지막 말풍선 아래에는 작은 문양과 장식선이 보입니다. 소설형 구분선과 입력창 그림은 그대로 유지됩니다.
+테마 설정에는 기본 테마 36개와 추가 테마 44개가 있습니다. 대화형 UI에서 추가 테마를 고르면 소설형 구분선의 그림이 캐릭터 답변의 첫 말풍선 위에 한 번 나타납니다. 마지막 말풍선 아래에는 테마마다 다른 무늬가 중앙 문양 양옆으로 이어집니다. 훌라 먼작귀는 꽃과 잎사귀, 주디 치이카와는 별과 방패로 꾸몄습니다. 소설형 구분선과 입력창 그림은 그대로 유지됩니다.
 
 캐릭터 장식과 채팅창 이미지는 테마 선택 시 자동으로 불러옵니다. 별도 이미지 파일이나 ZIP을 받을 필요가 없습니다. 처음 사용하는 테마는 인터넷 연결이 필요하며, 받아 둔 이미지는 같은 브라우저에서 다시 사용합니다.
 

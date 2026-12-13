@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
 // @namespace    crack-custom-room-background
-// @version      4.3.6
+// @version      4.3.7
 // @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.6';
+  const VERSION = '4.3.7';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -1090,6 +1090,138 @@
     return colors;
   }
 
+  // Draw the two sides outwards from the existing centre emblem. Clip the
+  // repeat at the outside edges so even short replies keep a complete motif.
+  function chatTrimSides(style, a, b, c) {
+    const line = (d, color = a, opacity = .68, width = 1) =>
+      `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" opacity="${opacity}"/>`;
+    const dot = (x, y = 0, r = 1.2, color = c) =>
+      `<circle cx="${x}" cy="${y}" r="${r}" fill="${color}"/>`;
+    // Each mark is centred on (0, 0), about 10px high before scaling.
+    const mark = (d, x, y, color, scale = 1, angle = 0) =>
+      `<path d="${d}" transform="translate(${x} ${y}) rotate(${angle}) scale(${scale})" fill="${color}"/>`;
+    const glint = (x, y = 0, color = c, scale = .8) =>
+      mark('M0-5Q.7-.7 4 0Q.7.7 0 5Q-.7.7-4 0Q-.7-.7 0-5', x, y, color, scale);
+    const star = (x, y = 0, color = c, scale = 1) =>
+      mark('M0-5 1.5-1.6 5-1.4 2.3 1 3 4.4 0 2.6-3 4.4-2.3 1-5-1.4-1.5-1.6Z', x, y, color, scale);
+    const heart = (x, y = 0, color = b, scale = 1) =>
+      mark('M0 4.5C-10-2-3-7 0-3C3-7 10-2 0 4.5', x, y, color, scale);
+    const moon = (x, y = 0, color = c) => mark('M2-5A5 5 0 1 0 5 2A5 5 0 0 1 2-5', x, y, color);
+    const bloom = (x, y = 0, color = a, scale = 1) =>
+      mark('M0-2C3-8 7-2 2-1C8 0 5 6 1 2C3 8-4 8-2 2C-7 5-8-2-2-1C-6-6 1-8 0-2', x, y, color, scale)
+        + dot(x, y, 1.25 * scale, c);
+    const leaf = (x, y, color, angle) => mark('M-5 0Q-2-5 5 0Q0 5-5 0', x, y, color, 1, angle);
+    const paw = (x, y, color, angle) => mark('M-4 3Q-1-4 2 0C7 7 3 4 0 4Q-5 6-4 3M-5-1a1.3 1.7 0 1 0 2.6 0a1.3 1.7 0 1 0-2.6 0M-1.4-3a1.4 1.8 0 1 0 2.8 0a1.4 1.8 0 1 0-2.8 0M2.4-1a1.3 1.7 0 1 0 2.6 0a1.3 1.7 0 1 0-2.6 0', x, y, color, .9, angle);
+    const bow = (x, color = a) => mark('M0 0C-9-8-8 5-1 1L-4 6 0 4 4 6 1 1C8 5 9-8 0 0', x, 0, color) + dot(x);
+    const wing = (x, color = a) => mark('M-6 4C-6-3 3 0 8-5Q7-1 3 0Q5 0 6-1Q4 3 0 2Q2 3 3 2Q0 6-6 4', x, 0, color);
+    const cloud = (x, color = a) => mark('M-5 3a3 3 0 0 1 0-6a4 4 0 0 1 7 0a3.5 3.5 0 1 1 2 6Z', x, 0, color);
+    const jewel = (x, color = b) => mark('M0-5 3.5 0 0 5-3.5 0Z', x, 0, color) + dot(x, -1, .95);
+    const orbit = (x, angle, color) =>
+      `<ellipse cx="${x}" cy="0" rx="9" ry="3.6" transform="rotate(${angle} ${x} 0)" fill="none" stroke="${color}"/>`;
+    const feather = (x, color) => mark('M-7 4C-5-2-2-4 8-5L5-1 1 0 4 0Q1 4-5 3L-8 5Z', x, 0, color);
+    const tile = (width, body) => userPackSvgUrl(
+      `<defs><pattern id="trim" patternUnits="userSpaceOnUse" width="${width}" height="16">
+        <g transform="translate(0 8)" stroke-linejoin="round" stroke-linecap="round">${body}</g>
+      </pattern></defs>
+      <g fill="url(#trim)">
+        <rect transform="translate(251 0)" width="229" height="16"/>
+        <rect transform="translate(229 0) scale(-1 1)" width="229" height="16"/>
+      </g>`, '0 0 480 16');
+
+    switch (style) {
+      case 'pearlwave':
+        return tile(52, line('M0 0Q6-5 13 0T26 0T39 0T52 0') + dot(7, -2.5, 2.6) + dot(32, -2.5, 1.8, b) + dot(39, -5, .9));
+      case 'blueknot':
+        return tile(70, bow(7) + line('M15 0Q27-6 40 0T66 0') + line('M15 0Q27 6 40 0T66 0', b) + glint(40));
+      case 'cinnamusic':
+        return tile(62, line('M0-2H62M0 2H62', a, .4, .8) + mark('M-3 2v-6l8-2v8a2.5 1.9 0 1 1-1.5-1.7v-4l-5.9 1.5V4a2.5 1.9 0 1 1-1.6-2', 7, 0, b) + glint(24) + line('M41 3V-5q0 2 4 3', a, 1, 1.6) + dot(39.5, 3, 2.4, a) + glint(54, -2, c, .48));
+      case 'cinnaboard':
+        return tile(57, paw(6, -1, a, 26) + line('M15-1h8m-6 3h10', c) + paw(35, 1, b, 62) + dot(48, -1, 1.5));
+      case 'cinnadream':
+        return tile(66, moon(5) + dot(17, -2) + cloud(30) + star(48, -2, b, .68) + dot(58, 2, .8));
+      case 'cinnacushion':
+        return tile(56, line('M0 0q7 8 14 0T28 0T42 0T56 0', a, .7, 1.3) + star(7, -1, c, .75) + dot(20, 1, 1.6, b) + line('M32-2l5 5m0-5-5 5', b) + dot(49, 1, 1.6, c));
+      case 'cinnaribbon':
+        return tile(56, bow(7, b) + line('M14 0Q34 9 54 0', a, .55) + [17, 25, 34, 43, 51].map((x, i) => dot(x, [1, 3.5, 4, 3.5, 1][i], i === 2 ? 2.2 : 1.4, i % 2 ? a : c)).join('') + glint(34, -3, b, .58));
+      case 'cinnawizard':
+        return tile(61, star(6) + line('M13 2Q22-5 35 0', b) + dot(21, -4) + moon(43, 0, a) + glint(54, 1, c, .56));
+      case 'cinnapuff':
+        return tile(47, heart(6, 0, a) + heart(17, -1, b, .68) + glint(28, 1, c) + dot(38, -2, 1.45, b));
+      case 'chiiv':
+        return tile(52, star(6, 0, a) + line('M14-2l4-2m-4 5h6m-6 2 4 2', b) + glint(31) + star(43, -1, b, .6));
+      case 'chiijudy':
+        return tile(65, star(6) + line('M15-1.8H29M15 1.8H29M46-1.8H63M46 1.8H63', a, .8) + mark('M0-5Q3-3 5-3Q6 3 0 6Q-6 3-5-3Q-3-3 0-5', 37, 0, a) + star(37, 0, b, .62));
+      case 'chiihula':
+        return tile(52, line('M0 1Q13-2 26 1T52 1', a, .55) + bloom(6, 0, b) + leaf(16, -2, a, -32) + leaf(20, 3, a, 28) + bloom(31, 1, b, .8) + leaf(43, 0, a, -26));
+      case 'chiifairy':
+        return tile(68, wing(7, a) + dot(20, -3) + bloom(30, 1, b) + line('M37 0Q46 10 56 0', c) + glint(47, -1, b) + leaf(61, -1, c, -28));
+      case 'xiaocard':
+        return tile(59, jewel(5, a) + line('M12-2h15l4 4h22M12 2h15l4-4h22', c) + glint(30, 0, a, 1));
+      case 'xiaosanta':
+        return tile(56, line('M6-5V5M1.5-2.5l9 5M1.5 2.5l9-5', b, 1, 1.4) + dot(18, 2) + mark('M-5-2H5V5H-5ZM0-2Q-9-6-4-6Q-1-6 0-2Q9-6 4-6Q1-6 0-2', 31, 0, a) + line('M31-2V5M26 0H36', c, 1) + dot(43, -3, 1, b) + glint(50, 1, c, .54));
+      case 'cherrystaff':
+        return tile(60, wing(7, a) + glint(25, 0, b, .56) + star(37) + line('M45 0h12', a) + dot(56, 0, 1.5, b));
+      case 'kerodream':
+        return tile(68, cloud(9) + line('M20-2h13m-8 4h11', b) + moon(45) + star(59, -1, a, .64));
+      case 'kiraramono':
+        return tile(54, paw(6, 1, a, -20) + dot(19, -1, 1, b) + bloom(31, 0, a, .9) + leaf(44, -1, b, -32));
+      case 'sailormoon':
+        return tile(76, moon(5) + line('M13 0Q25 8 37 0T61 0', b) + star(25, 3, a, .68) + glint(49, -3, c, .62) + bow(68, b));
+      case 'cherryxiaolang':
+        return tile(59, heart(6, 0, a) + wing(20, b) + dot(33) + line('M46-6l6 6-6 6-6-6Z', a) + star(46, 0, c, .66));
+      case 'pack29-sess-kikyo':
+        return tile(79, bloom(6) + line('M13 1C27-10 52 10 79-1', b) + leaf(23, 1, a, -30) + leaf(48, -2, a, 40) + glint(65, 0, c, .65));
+      case 'pack29-sess-kikyo-2':
+        return tile(77, feather(9, a) + line('M20-2Q34 7 48-2T76-2', b) + star(34, 2, c, .8) + glint(62, -2, a, .6));
+      case 'pack29-sess-sword':
+        return tile(72, leaf(6, -1, a, -36) + mark('M-22 1L15-1 22 1Z', 36, 0, b) + glint(49, 0, c, 1.1) + leaf(65, 2, a, 40));
+      case 'pack29-sesshomaru':
+        return tile(72, moon(5, 0, a) + dot(18, 1, .9) + line('M23 1H69', b) + glint(38, 1, a) + glint(55, -3, c, .58));
+      case 'pack29-sugar-rune':
+        return tile(60, heart(6, 0, a) + dot(16) + jewel(26, b) + dot(36) + bow(47, a) + dot(57));
+      case 'pack29-touya-yukito':
+        return tile(71, bow(7, a) + line('M14 0C36-14 42 14 64 0', b) + star(26, -3, c, .7) + glint(50, 3, b, .8));
+      case 'pack29-yue-card':
+        return tile(78, jewel(5, a) + line('M12 0Q24-10 30 0c3 6-6 6-5 1M30 0Q42 11 54 0T78 0', b) + glint(54, 0, c, 1.1) + dot(68, 0, 1, a));
+      case 'pack29-yue':
+        return tile(70, feather(9, b) + line('M18 1Q27-2 52 0T70 0', a) + glint(33, 0, c) + glint(53, -2, a, .57));
+      case 'pack29-yue-kero':
+        return tile(67, star(6, 0, a) + dot(18, 2) + feather(33, b) + dot(47, -2) + glint(57, 0, a, .66));
+      case 'pack29-hope-card':
+        return tile(68, wing(7, b) + dot(21) + line('M28-5h8V5h-8Z', a, 1) + star(32, 0, b, .57) + line('M41 0H65', b) + glint(54, 0, c, .66));
+      case 'pack29-usagi-bouquet':
+        return tile(61, bloom(7) + leaf(17, -2, b, -30) + line('M12 0Q27 8 43 0T61 0', b) + leaf(33, 2, b, 26) + bloom(49, -1, a, .73));
+      case 'pack29-usagi-baby':
+        return tile(63, star(6, 0, a) + dot(17, 2) + cloud(31, b) + dot(45, -2, 1.6, a) + heart(55, 1, b, .74));
+      case 'pack29-usagi-school':
+        return tile(60, line('M0 0Q15 8 30 0T60 0', b) + line('M0 0Q15-8 30 0T60 0', a, .52) + heart(9, 0, c, .88) + star(44, 0, a, .82));
+      case 'pack29-kuromi':
+        return tile(58, bow(7, a) + dot(19, 0, 1, b) + heart(30, 0, b, .9) + dot(41, 0, 1, b) + jewel(50, a));
+      case 'pack29-kuromi-melody':
+        return tile(61, wing(7, b) + dot(22, 0, 1.5) + heart(34, -1, a) + heart(46, 1, b, .72) + dot(56));
+      case 'pack29-gojo-dark':
+        return tile(78, glint(6, 0, c, 1.12) + line('M13 0H29M32 0c-12-14-14 14 0 0s14 14 0 0M38 0H78', a, .88) + dot(54, -3, 1.2, b) + glint(63, 0, c, .64));
+      case 'pack29-gojo-dark-2':
+        return tile(66, jewel(5, a) + orbit(25, -21, b) + dot(25, 0, 1.9, c) + line('M40 2l9-5m-2 6 12-7', a) + dot(62, 2));
+      case 'pack29-gojo-geto-smile':
+        return tile(67, glint(5) + line('M12 0C22-11 44-4 35 3c-5 5-10-3-4-3M35 3Q48 9 62-1', a) + glint(50, 3, b, .72));
+      case 'pack29-gojo-geto-v':
+        return tile(70, orbit(10, 23, a) + orbit(10, -23, b) + glint(10, 0, c, .64) + line('M24 0h42', a, .46) + jewel(35, b) + glint(57, 0, c, .58));
+      case 'pack29-meowth':
+        return tile(55, paw(6, 1, b, 40) + dot(18, -2, 1.3, a) + mark('M-3 0a3.3 5 0 1 0 6.6 0a3.3 5 0 1 0-6.6 0', 30, 0, a) + line('M30-3v6', c, 1, 1.3) + glint(45, -1, a));
+      case 'pack29-ditto':
+        return tile(56, mark('M0-6C-2-3-7 4 0 5C7 4 2-3 0-6', 5, 0, a) + dot(4, 2, 1) + line('M14 0q4-5 8 0t8 0t8 0', b) + glint(45, -1, c) + dot(52, 3, 1.3, a));
+      case 'pack29-terriermon':
+        return tile(54, leaf(6, -2, a, -32) + leaf(11, 3, c, 28) + line('M1 0Q13 2 21 0', a) + mark('M0-1C-6-10-10-1-1 0C-10 6-1 10 0 1C6 10 10 1 1 0C10-6 1-10 0-1', 30, 0, a) + dot(30, 0, 1.3, b) + leaf(45, 0, c, 30));
+      case 'pack29-tokomon':
+        return tile(56, heart(6, 0, a, .76) + dot(16) + wing(28, b) + glint(43, -2, c, .7) + dot(52, 2, 1, a));
+      case 'pack29-pikachu':
+        return tile(62, mark('M2-6-5 1H-1L-2 6 5-1H1Z', 6, 0, a) + line('M14 0h8l4-4 3 8 4-4h9', a, .85, 1.3) + glint(48, 0, c) + dot(57, -2, 1.8, b));
+      default:
+        return tile(48, glint(6) + dot(22, -1, 1, b) + glint(36, 0, a, .55));
+    }
+  }
+
   function applyAddedCodeColors(values, colors, light) {
     const t = getAddedThemeTones(CONFIG.uiStyle);
     if (!t) return;
@@ -1106,13 +1238,7 @@
     values.set('--sgb-chat-other-line',userPackMix(t[0],light?'#5d5362':'#192030',light ? .20 : .60));
     values.set('--sgb-chat-self-line',userPackMix(t[1],light?'#5d5362':'#192030',light ? .25 : .52));
     const mark=t.slice(0,3).map(c=>light?userPackMix(c,'#32243e',.44):c);
-    // The 24px opening lets the theme's original small icon sit between the stitches.
-    values.set('--sgb-turn-stitch', userPackSvgUrl(
-      `<defs><pattern id="stitch" patternUnits="userSpaceOnUse" width="14" height="8">
-         <path d="m3.8 2 3.2 4 3.2-4" stroke="${mark[0]}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".71"/>
-         <circle cx="1" cy="4" r=".92" fill="${mark[1]}"/>
-       </pattern></defs>
-       <path fill="url(#stitch)" d="M0 0h996v8H0zM1020 0h996v8h-996z"/>`, '0 0 2016 8'));
+    values.set('--sgb-turn-trim', chatTrimSides(CONFIG.uiStyle, ...mark));
     values.set('--sgb-chat-symbol',userPackSvgUrl(userPackMotif(t[3]||'softstar',...mark)));
     values.set('--sgb-added-code-surface', userPackMix(b, light ? '#fffdf8' : '#10151c', light ? .91 : .94));
     values.set('--sgb-added-code-head', userPackMix(a, light ? '#fffdf8' : '#202832', light ? .58 : .84));
@@ -1232,10 +1358,10 @@
         }
       }
       ${s} main ${trim}::after {
-        top:auto!important;bottom:-9px!important;width:calc(100% - 30px)!important;
+        top:auto!important;bottom:-9px!important;width:min(480px,calc(100% - 28px))!important;
         height:16px!important;opacity:.9!important;
         background:var(--sgb-scene-icon,var(--sgb-pack-glyph,var(--sgb-chat-symbol))) center/17px 16px no-repeat,
-          var(--sgb-turn-stitch) center/2016px 8px no-repeat!important;
+          var(--sgb-turn-trim) center/480px 16px no-repeat!important;
         mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)!important;
       }
       ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"] {
@@ -8170,7 +8296,7 @@ function createSettingsModal() {
       radioInputMutationObserver ||= new MutationObserver(scheduleRadioInputAlignment);
       targets.filter(node => !boxes.includes(node)).forEach(node => {
         radioInputMutationObserver.observe(node, {
-          attributes: true, attributeFilter: ['class', 'style', 'hidden']
+          attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-cmu-rs-portal']
         });
       });
     }
@@ -8180,10 +8306,10 @@ function createSettingsModal() {
     const reads = boxes.map(box => ({ box, rect: box.getBoundingClientRect(), css: getComputedStyle(box) }));
     let changed = false;
     reads.forEach(({ box, rect, css }) => {
-      // A nested bar depends on the composer width. Use the 100% fallback in that
-      // case, or for a floating/settings popup, to avoid a feedback loop.
+      // CMU also measures the composer when its bar is portalled to the body.
+      // Feeding the clipped width back into the composer makes both jump on every frame.
       const eligible = bar instanceof HTMLElement && popup instanceof HTMLElement
-        && !box.contains(popup) && !box.contains(bar)
+        && !popup.hasAttribute('data-cmu-rs-portal') && !box.contains(popup) && !box.contains(bar)
         && barRect.width >= 120 && barRect.height > 0 && barRect.height <= 100
         && rect.width > 0 && rect.height > 0
         && barRect.bottom >= rect.top - 180 && barRect.top <= rect.top + 8

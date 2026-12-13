@@ -10,6 +10,8 @@ node tests/design/matrix.cjs
 node tests/design/behavior.cjs
 node tests/design/mobile-review.cjs
 node tests/design/model-modes.cjs
+node tests/design/model-drawer.cjs
+node tests/design/radio-layout.cjs
 node tests/design/chat-art.cjs
 node --test tests/design/review.cjs
 ```
@@ -32,8 +34,10 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `fixture.cjs`는 가상의 채팅방과 GM 저장소를 만든다. 시험용 참조는 메모리에 로드한 복사본에만 추가한다.
 - `matrix.cjs`는 합본의 설정 처리기, 배경의 실제 저장 함수, RP의 최종 설정 바인딩과 저장 함수를 사용한다. 시차가 있는 덮어쓰기를 재현한다. 동시에 두 쓰기가 실행되는 원자성 시험은 아니다.
 - `model-modes.cjs`는 캐릭터챗과 스토리의 표시 설정 분리, 답변 아래 버튼, 더 보기로 추가되는 모델의 선택, 제목과 본문 굵기, 입력창 바깥의 라디오존데 위치를 확인한다.
+- `model-drawer.cjs`는 대화 모드와 추론 설정 바로가기가 한 창에 있는 경우, 창 크기와 선택 결과, 캐릭터챗의 아이콘과 터치 동작을 확인한다.
+- `radio-layout.cjs`는 가로 공간에 따른 모델 간격, 가운데 정렬, 가로 스크롤과 새로고침 버튼을 확인한다.
 - `mobile-review.cjs`는 상단 손잡이의 탭과 드래그, 모델별 선택, 라존데, 폴드 화면 전환, 로어 설정, 선택 교정 예외와 두 배경 확장의 추가 테마 44개를 모의 화면에서 확인한다.
-- `chat-art.cjs`는 저장소의 `assets/theme-images`를 모의 응답으로 사용합니다. 두 배경 확장의 다크·라이트 화면에서 추가 테마 44개의 말풍선 그림, 장식 위치, 지문 제외, 테마 전환과 첫 대사 삭제를 확인합니다.
+- `chat-art.cjs`는 저장소의 `assets/theme-images`를 모의 응답으로 사용합니다. 두 배경 확장의 다크·라이트 화면에서 추가 테마 44개의 말풍선 그림, 장식 위치, 테마별 장식선의 모양 차이, 지문 제외, 테마 전환과 첫 대사 삭제를 확인합니다.
 - `behavior.cjs`는 편집 초안, 스토리 전환, 출석 표시, 색상·슬라이더 입력, 두 배경의 실행 순서, 저장 한도, 복원과 수동 재시도 시각 등을 확인한다.
 - `review.cjs`는 배포 코드에서 가져온 검수 함수에 모의 저장소, 시계, 서버를 연결한다. 실제 메시지를 수정하지 않고 교정 전후의 오류와 중복 전송 여부를 검사한다.
 

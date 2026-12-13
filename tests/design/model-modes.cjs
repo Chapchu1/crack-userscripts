@@ -173,9 +173,9 @@ async function plainCharacter(p){
         if(character){
           await badges(p);
           await open(p,['pro','basic']);
-          assert.equal(await p.locator('#chud-model-btn .cmu-character-mode').textContent(),'Pro');
+          assert(await p.locator('#chud-model-btn svg.cmu-character-mode[data-mode=pro]').isVisible());
           await p.locator('[data-id=basic]').tap();
-          await p.waitForFunction(()=>document.querySelector('#chud-model-btn .cmu-character-mode')?.textContent==='Basic');
+          await p.locator('#chud-model-btn svg.cmu-character-mode[data-mode=basic]').waitFor();
           await preferences(p);
           await open(p,['pro']);
           await p.locator('[data-id=pro]').tap();
