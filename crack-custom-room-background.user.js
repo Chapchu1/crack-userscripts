@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
 // @namespace    crack-custom-room-background
-// @version      4.3.9
+// @version      4.3.10
 // @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.9';
+  const VERSION = '4.3.10';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -1134,7 +1134,7 @@
     const bolt = (x, color) => mark('M2-6-5 1H-1L-2 6 5-1H1Z', x, 0, color);
 
     // The upper flourish follows the rim. Its small companion sits at the
-    // opposite end of the last bubble. Both use the existing trim palette.
+    // opposite corner of the same bubble. Both use the existing trim palette.
     const corner = (side, width, height, shapes, opacity) => {
       const mirror = side === 'left' ? `translate(${width} 0) scale(-1 1)` : '';
       return userPackSvgUrl(`<g transform="${mirror} translate(0 7)" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}">${shapes}</g>`, `0 0 ${width} ${height}`);
@@ -1365,29 +1365,30 @@
     values.set('--sgb-added-code-mark', userPackSvgUrl(userPackMotif(t[3] || 'softstar', a, b, t[2])));
   }
 
-  // Speech can be split across several wrappers in one turn. Keep artwork
-  // out of the editable text and ignore hidden variants within this group.
-  function syncChatTurnArt(group, style) {
-    const added = !!getAddedThemeTones(style);
+  // Every visible speech bubble gets both corners and its own trim. Only
+  // the first one in this response needs space for the character above it.
+  function syncChatTurnArt(group, style, markdowns) {
     const marker = '[data-sgb-chat-art],[data-sgb-chat-trim]';
-    const speech = '[data-sgb-bubble="chat"][data-sgb-message-role="assistant"]';
-    const query = added ? speech + ',' + marker : marker;
-    const rows = Array.from(group.querySelectorAll(query));
-    if (group.matches(query)) rows.unshift(group);
-    let first = null, last = null;
-    if (added) {
-      for (const row of rows) {
-        if (!row.matches(speech)) continue;
-        const hidden = row.closest('[hidden],[aria-hidden="true"],.hidden,[data-sgb-edit-bubble]');
-        if (hidden && group.contains(hidden)) continue;
-        if (!row.matches('.wrtn-markdown') && !row.querySelector('.wrtn-markdown')) continue;
-        first ||= row;
-        last = row;
+    const rows = new Set();
+    if (getAddedThemeTones(style)) {
+      for (const md of markdowns || getMessageMarkdowns(group)) {
+        if (getMessageGroupFromNode(md) !== group || md.closest('.hidden,[data-sgb-edit-bubble]')) continue;
+        const row = chuBubbleFor(md);
+        if (row?.matches('[data-sgb-bubble="chat"][data-sgb-message-role="assistant"]')
+            && isVisibleMessageMarkdown(md)) rows.add(row);
       }
+    }
+    const first = rows.values().next().value;
+    const previous = Array.from(group.querySelectorAll(marker));
+    if (group.matches(marker)) previous.push(group);
+    for (const row of previous) {
+      if (rows.has(row) || getMessageGroupFromNode(row) !== group) continue;
+      row.removeAttribute('data-sgb-chat-art');
+      row.removeAttribute('data-sgb-chat-trim');
     }
     for (const row of rows) {
       row.toggleAttribute('data-sgb-chat-art', row === first);
-      row.toggleAttribute('data-sgb-chat-trim', row === last);
+      row.toggleAttribute('data-sgb-chat-trim', true);
     }
   }
 
@@ -1411,8 +1412,8 @@
         --sgb-bubble-head:none;
         --sgb-bubble-tail:none;
         background:
-          var(--sgb-bubble-head) var(--sgb-head-side) top / clamp(0px, 50% - var(--sgb-turn-clear), 64px) auto no-repeat,
-          var(--sgb-bubble-tail) var(--sgb-tail-side) bottom / clamp(0px, 50% - 58px, min(20%, 48px)) auto no-repeat,
+          var(--sgb-bubble-head) var(--sgb-head-side) top / clamp(14px, 50% - var(--sgb-turn-clear), 64px) auto no-repeat,
+          var(--sgb-bubble-tail) var(--sgb-tail-side) bottom / clamp(14px, 50% - 58px, min(20%, 48px)) auto no-repeat,
           linear-gradient(135deg,rgba(var(--sgb-chat-from),var(--sgb-theme-surface-alpha,.86)),rgba(var(--sgb-chat-to),var(--sgb-theme-surface-alpha,.86)))!important;
         border:1px solid var(--sgb-chat-edge)!important;
         border-radius:5px 17px 17px 17px!important;
@@ -1464,16 +1465,19 @@
         padding:10px 15px!important;
         border-radius:17px 17px 17px 6px!important;
       }
-      ${s} main ${art}, ${decorated} main ${trim} {
+      /* Keep the drawings inside the padding. Without a character the
+         upper corner can use the full rim even on a one-word reply. */
+      ${s} main ${trim} {
+        --sgb-bubble-head:var(--sgb-turn-head);
         overflow:visible!important;
         min-width:min(100%,92px)!important;
-      }
-      /* Keep the tiny drawings inside the padding, clear of the text.
-         Their width collapses first on short replies. No extra DOM nodes. */
-      ${s} main ${art} {
-        --sgb-bubble-head:var(--sgb-turn-head);
-        margin-top:calc(var(--sgb-turn-height) - var(--sgb-turn-overlap) + 4px)!important;
         padding-top:calc(var(--sgb-turn-overlap) + 7px)!important;
+      }
+      ${s} main ${trim}:not([data-sgb-chat-art]) {
+        --sgb-turn-clear:0px;
+      }
+      ${s} main ${art} {
+        margin-top:calc(var(--sgb-turn-height) - var(--sgb-turn-overlap) + 4px)!important;
       }
       ${decorated} main ${trim} {
         --sgb-bubble-tail:var(--sgb-turn-tail);
@@ -7312,7 +7316,18 @@ function createSettingsModal() {
     if (!main || !isRoomPath()) return;
     state.chuLayoutObserver = new MutationObserver(records => {
       let changed=false;
-      for (const {target} of records) {
+      for (const {target, attributeName, oldValue} of records) {
+        // An existing bubble or its wrapper can disappear without changing
+        // the chat layout. Check this before chuExclude skips hidden nodes.
+        const visibility = attributeName === 'style' ? /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i
+          : attributeName === 'class' ? /(?:^|\s)(?:hidden|invisible)(?:\s|$)/ : null;
+        if ((!visibility || visibility.test(oldValue || '') !== visibility.test(target.getAttribute(attributeName) || ''))
+            && getAddedThemeTones(CONFIG.uiStyle)) {
+          const owner = getMessageGroupFromNode(target);
+          if (owner && (target.matches('.wrtn-markdown,[data-sgb-bubble]') || target.querySelector('.wrtn-markdown'))) {
+            queueMessageGroup(owner,{final:false});
+          }
+        }
         if (!target.matches('[data-sgb-bubble],[class*="break-"],[class*="bg-surface_chat"],[data-sgb-input-box]')) continue;
         if (target.closest(chuExclude)) continue;
         if (target.matches('[data-sgb-input-box]')) { if (!target.matches('[class*="rounded"]')) scheduleStaticUiDecorate('composer-layout',60); continue; }
@@ -7327,7 +7342,8 @@ function createSettingsModal() {
         if (typeof markConversationLayoutDirty==='function') markConversationLayoutDirty('layout-switch');
       }
     });
-    state.chuLayoutObserver.observe(main,{attributes:true,subtree:true,attributeFilter:['class','style']});
+    state.chuLayoutObserver.observe(main,{attributes:true,subtree:true,attributeOldValue:true,
+      attributeFilter:['class','style','hidden','aria-hidden','contenteditable']});
   }
 
   function isProbablyNovelBubble(bubble) {
@@ -8228,7 +8244,7 @@ function createSettingsModal() {
     }
 
     decorateEditableEditors(group);
-    syncChatTurnArt(group, uiStyle);
+    syncChatTurnArt(group, uiStyle, markdowns);
     decorateCodeblocks(group);
 
     if (final) {
@@ -9276,8 +9292,8 @@ function createSettingsModal() {
 
   function decorateLayout() {
     const now = Date.now();
-    // A quick change from a built-in theme must restore the first and last
-    // chat decorations even when the previous layout ran in the same frame.
+    // Restore every bubble's decorations even when the previous theme
+    // was applied in the same frame.
     if (state.decoratedStyle === CONFIG.uiStyle && now - Number(state.__sgbDecorateAt || 0) < 80) return;
     state.decoratedStyle = CONFIG.uiStyle;
     state.__sgbDecorateAt = now;
@@ -21249,7 +21265,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
         if (changedNodes.some(nodeContainsLateBootstrapMarker)) lateBootstrapAdded = true;
 
         // During quote restoration ignore text churn, but keep real bubble
-        // insertions and removals so the first and last marks can move.
+        // insertions and removals so the character follows the first bubble.
         if (changedNodes.some(node => (!ignoreMessageMutations ||
             (node instanceof Element && getAddedThemeTones(CONFIG.uiStyle))) && nodeHasMessageStructure(node))) {
           // 목록 컨테이너의 모든 기존 형제까지 다시 수집하지 않는다.

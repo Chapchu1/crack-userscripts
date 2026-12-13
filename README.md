@@ -13,14 +13,14 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.2.18 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
-| Crack CSP · 생성 이미지 배경 | 4.3.47 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
-| Crack Custom Room · 내 이미지 배경 | 4.3.9 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
+| Crack CSP · 생성 이미지 배경 | 4.3.48 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
+| Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
 
 ## 2026년 12월 14일 배경 테마 업데이트
 
-추가 테마 44개에서 캐릭터 답변의 첫 말풍선 위에 소설형과 같은 캐릭터나 그림이 나타납니다. 마지막 말풍선 아래에는 44가지 서로 다른 장식선을 넣었습니다. 훌라 먼작귀에는 꽃과 잎사귀, 주디 치이카와에는 별과 방패, 시나모롤 음악 테마에는 음표가 이어집니다. 지문과 내 메시지에는 이 장식이 붙지 않습니다. 사용 중인 배경 스크립트 하나만 업데이트한 뒤 크랙을 새로고침하세요.
+추가 테마 44개 모두 한 답변의 **첫 말풍선에는 캐릭터 그림과 위아래 장식이 함께** 나옵니다. 이어지는 말풍선에는 모서리 장식과 하단 무늬만 표시됩니다. **테마 → 채팅 꾸미기 → 대화형 하단 장식**에서 하단 무늬와 아래쪽 모서리 장식을 끌 수 있습니다. [말풍선 세 개로 나뉜 답변 미리보기](THEMES-INSTALL.md#대화형-말풍선-꾸미기)
 
 ## 2026년 12월 14일 모바일 유틸과 위시 RP 업데이트
 

@@ -4,8 +4,8 @@ Tampermonkey를 설치한 브라우저에서 아래 링크를 열고 설치하�
 
 | 스크립트 | 버전 | 설치 |
 |---|---|---|
-| CSP — 생성 이미지 배경 | 4.3.47 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
-| Crack Custom Room — 직접 지정 이미지 배경 | 4.3.9 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
+| CSP — 생성 이미지 배경 | 4.3.48 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
+| Crack Custom Room — 직접 지정 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 기존 사용자는 현재 쓰는 스크립트의 링크를 열어 업데이트하세요. 설치나 업데이트가 끝나면 크랙 페이지를 새로고침하세요.
 
@@ -15,9 +15,11 @@ Tampermonkey를 설치한 브라우저에서 아래 링크를 열고 설치하�
 
 **테마 → 채팅 꾸미기 → 대화형 하단 장식**에서 추가 테마의 하단 무늬와 아래쪽 모서리 장식을 켜거나 끌 수 있습니다. 기본값은 켜짐입니다. 설정은 테마를 바꾸거나 새로고침해도 유지되며, 하단을 꺼도 위쪽 그림과 포인트는 남습니다.
 
-한 답변이 여러 말풍선으로 나뉘면 첫 말풍선 위에 그림을 한 번만 표시하고 마지막 말풍선 아래에 짧은 장식선을 둡니다. 케로 꿈나라에는 달과 별똥별, 훌라 먼작귀에는 꽃과 잎, 시나모롤 음악에는 음표가 어울리도록 배치했습니다. 말풍선이 짧을 때는 글자가 겹치지 않도록 모서리 장식이 작아집니다. 소설형 구분선과 입력창 그림은 그대로입니다.
+추가 테마 44개 모두 각 답변의 첫 말풍선에 캐릭터 그림과 모서리 장식, 하단 무늬가 함께 표시됩니다. 같은 답변에서 이어지는 말풍선에는 그림 자리를 비워 두지 않고 모서리 장식과 하단 무늬만 표시합니다. 다음 답변이 시작되면 캐릭터가 다시 나타납니다.
 
-<img src="docs/design/chat-decorations.png" width="384" alt="대화형 미리보기. 케로 꿈나라와 훌라 먼작귀는 하단 장식 켬, 시나모롤 음악은 끔.">
+케로 꿈나라에는 달과 별똥별, 훌라 먼작귀에는 꽃과 잎, 시나모롤 음악에는 음표를 배치했습니다. 짧은 말풍선에서는 글자를 가리지 않도록 모서리 장식이 작아집니다. 소설형 구분선과 입력창 그림은 그대로입니다.
+
+<img src="docs/design/chat-decorations.png" width="384" alt="케로 꿈나라 대화형 미리보기. 세 말풍선 모두에 달과 별똥별 장식이 있고 첫 말풍선에만 잠든 케로가 있습니다.">
 
 ## 이미지 불러오기
 
