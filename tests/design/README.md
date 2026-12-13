@@ -9,6 +9,7 @@ node tests/design/release.cjs
 node tests/design/matrix.cjs
 node tests/design/behavior.cjs
 node tests/design/mobile-review.cjs
+node tests/design/chat-art.cjs
 node --test tests/design/review.cjs
 ```
 
@@ -30,6 +31,7 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `fixture.cjs`는 가상의 채팅방과 GM 저장소를 만든다. 시험용 참조는 메모리에 로드한 복사본에만 추가한다.
 - `matrix.cjs`는 합본의 설정 처리기, 배경의 실제 저장 함수, RP의 최종 설정 바인딩과 저장 함수를 사용한다. 시차가 있는 덮어쓰기를 재현한다. 동시에 두 쓰기가 실행되는 원자성 시험은 아니다.
 - `mobile-review.cjs`는 상단 손잡이의 탭과 드래그, 모델별 선택, 라존데, 폴드 화면 전환, 로어 설정, 선택 교정 예외와 두 배경 확장의 추가 테마 44개를 모의 화면에서 확인한다.
+- `chat-art.cjs`는 저장소의 `assets/theme-images`를 모의 응답으로 사용합니다. 두 배경 확장의 다크·라이트 화면에서 추가 테마 44개의 말풍선 그림, 장식 위치, 지문 제외, 테마 전환과 첫 대사 삭제를 확인합니다.
 - `behavior.cjs`는 편집 초안, 스토리 전환, 출석 표시, 색상·슬라이더 입력, 두 배경의 실행 순서, 저장 한도, 복원과 수동 재시도 시각 등을 확인한다.
 - `review.cjs`는 배포 코드에서 가져온 검수 함수에 모의 저장소, 시계, 서버를 연결한다. 실제 메시지를 수정하지 않고 교정 전후의 오류와 중복 전송 여부를 검사한다.
 

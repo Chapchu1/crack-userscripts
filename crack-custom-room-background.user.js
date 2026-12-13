@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
 // @namespace    crack-custom-room-background
-// @version      4.3.5
+// @version      4.3.6
 // @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.5';
+  const VERSION = '4.3.6';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -1106,6 +1106,13 @@
     values.set('--sgb-chat-other-line',userPackMix(t[0],light?'#5d5362':'#192030',light ? .20 : .60));
     values.set('--sgb-chat-self-line',userPackMix(t[1],light?'#5d5362':'#192030',light ? .25 : .52));
     const mark=t.slice(0,3).map(c=>light?userPackMix(c,'#32243e',.44):c);
+    // The 24px opening lets the theme's original small icon sit between the stitches.
+    values.set('--sgb-turn-stitch', userPackSvgUrl(
+      `<defs><pattern id="stitch" patternUnits="userSpaceOnUse" width="14" height="8">
+         <path d="m3.8 2 3.2 4 3.2-4" stroke="${mark[0]}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".71"/>
+         <circle cx="1" cy="4" r=".92" fill="${mark[1]}"/>
+       </pattern></defs>
+       <path fill="url(#stitch)" d="M0 0h996v8H0zM1020 0h996v8h-996z"/>`, '0 0 2016 8'));
     values.set('--sgb-chat-symbol',userPackSvgUrl(userPackMotif(t[3]||'softstar',...mark)));
     values.set('--sgb-added-code-surface', userPackMix(b, light ? '#fffdf8' : '#10151c', light ? .91 : .94));
     values.set('--sgb-added-code-head', userPackMix(a, light ? '#fffdf8' : '#202832', light ? .58 : .84));
@@ -1114,8 +1121,37 @@
     values.set('--sgb-added-code-mark', userPackSvgUrl(userPackMotif(t[3] || 'softstar', a, b, t[2])));
   }
 
+  // Speech can be split across several wrappers in one turn. Keep artwork
+  // out of the editable text and ignore hidden variants within this group.
+  function syncChatTurnArt(group, style) {
+    const added = !!getAddedThemeTones(style);
+    const marker = '[data-sgb-chat-art],[data-sgb-chat-trim]';
+    const speech = '[data-sgb-bubble="chat"][data-sgb-message-role="assistant"]';
+    const query = added ? speech + ',' + marker : marker;
+    const rows = Array.from(group.querySelectorAll(query));
+    if (group.matches(query)) rows.unshift(group);
+    let first = null, last = null;
+    if (added) {
+      for (const row of rows) {
+        if (!row.matches(speech)) continue;
+        const hidden = row.closest('[hidden],[aria-hidden="true"],.hidden,[data-sgb-edit-bubble]');
+        if (hidden && group.contains(hidden)) continue;
+        if (!row.matches('.wrtn-markdown') && !row.querySelector('.wrtn-markdown')) continue;
+        first ||= row;
+        last = row;
+      }
+    }
+    for (const row of rows) {
+      row.toggleAttribute('data-sgb-chat-art', row === first);
+      row.toggleAttribute('data-sgb-chat-trim', row === last);
+    }
+  }
+
   function buildAddedCodeblockCss() {
     const s = `html.${CLS_ACTIVE}[data-sgb-added-theme="on"][data-sgb-ui-style]`;
+    const assistant = '[data-sgb-bubble="chat"][data-sgb-message-role="assistant"]:not([data-sgb-edit-bubble])';
+    const art = assistant + '[data-sgb-chat-art]';
+    const trim = assistant + '[data-sgb-chat-trim]';
     const c = `${s}[data-sgb-code-decor="on"] main`;
     const filled = `${s}[data-sgb-code-decor="on"][data-sgb-code-bg="on"] main`;
     return `
@@ -1141,22 +1177,76 @@
         --sgb-chat-to:var(--sgb-chat-self-shade);
         border-radius:17px 17px 5px 17px!important;
       }
-      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role] {
-        position:relative!important;
-        padding:10px 14px!important;
-        padding-inline-start:19px!important;
+      /* Use the very same picture as the novel divider. The legacy drawings
+         live in CSS in Custom Room and come from the image cache in CSP. */
+      ${s} {
+        --sgb-turn-picture:var(--sgb-pack-art,var(--sgb-scene-character,var(--sgb-ocean-one,var(--sgb-ref-one,none))));
+        --sgb-turn-height:clamp(46px,7vw,56px);
+        --sgb-turn-width:168px;
+        --sgb-turn-size:contain;
+        --sgb-turn-overlap:11px;
       }
-      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role]::after {
-        content:""!important;display:block!important;position:absolute!important;pointer-events:none!important;
-        inset:6px auto auto 4px!important;width:12px!important;height:12px!important;
-        background:var(--sgb-chat-symbol) center/contain no-repeat!important;opacity:.9!important;
-        box-shadow:none!important;transform:none!important;
+      /* These two designs are full 720 × 78 dividers with a central illustration. */
+      ${s}:is([data-sgb-ui-style="pearlwave"],[data-sgb-ui-style="blueknot"]) {
+        --sgb-turn-size:auto 100%;
+        --sgb-turn-width:238px;
+        --sgb-turn-mask:linear-gradient(90deg,transparent,#000 26%,#000 74%,transparent);
+      }
+      ${s} main [data-sgb-bubble="chat"][data-sgb-message-role="assistant"] {
+        position:relative!important;
+        padding:10px 15px!important;
+        border-radius:17px 17px 17px 6px!important;
+      }
+      ${s} main ${art}, ${s} main ${trim} {
+        overflow:visible!important;
+        min-width:min(100%,92px)!important;
+      }
+      ${s} main ${art} {
+        margin-top:calc(var(--sgb-turn-height) - var(--sgb-turn-overlap) + 4px)!important;
+        padding-top:calc(var(--sgb-turn-overlap) + 7px)!important;
+      }
+      ${s} main ${trim} {
+        margin-bottom:7px!important;
+        padding-bottom:14px!important;
+      }
+      ${s} main ${art}::before, ${s} main ${trim}::after {
+        content:""!important;display:block!important;position:absolute!important;
+        pointer-events:none!important;user-select:none!important;
+        left:50%!important;right:auto!important;transform:translateX(-50%)!important;
+        margin:0!important;padding:0!important;border:0!important;border-radius:0!important;
+        box-shadow:none!important;box-sizing:border-box!important;
+      }
+      ${s} main ${art}::before {
+        top:calc(var(--sgb-turn-overlap) - var(--sgb-turn-height))!important;
+        bottom:auto!important;width:min(100%,var(--sgb-turn-width))!important;
+        height:var(--sgb-turn-height)!important;opacity:1!important;
+        background:var(--sgb-turn-picture) center bottom/var(--sgb-turn-size) no-repeat!important;
+        mask-image:var(--sgb-turn-mask,none)!important;
+        filter:drop-shadow(0 1px 1.5px rgba(34,26,54,.23))!important;
+      }
+      /* Reserve the final area while offline or loading. No reflow when artwork arrives. */
+      @container style(--sgb-turn-picture: none) {
+        ${s} main ${art}::before {
+          background-image:var(--sgb-chat-symbol)!important;
+          background-size:24px 24px!important;
+        }
+      }
+      ${s} main ${trim}::after {
+        top:auto!important;bottom:-9px!important;width:calc(100% - 30px)!important;
+        height:16px!important;opacity:.9!important;
+        background:var(--sgb-scene-icon,var(--sgb-pack-glyph,var(--sgb-chat-symbol))) center/17px 16px no-repeat,
+          var(--sgb-turn-stitch) center/2016px 8px no-repeat!important;
+        mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)!important;
       }
       ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"] {
-        padding-inline:14px 19px!important;
+        position:relative!important;
+        padding:10px 19px 10px 14px!important;
       }
       ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"]::after {
-        inset:auto 4px 6px auto!important;
+        content:""!important;display:block!important;position:absolute!important;pointer-events:none!important;
+        inset:auto 4px 6px auto!important;width:12px!important;height:12px!important;
+        background:var(--sgb-chat-symbol) center/contain no-repeat!important;opacity:.9!important;
+        box-shadow:none!important;transform:none!important;
       }
       ${s} main [data-sgb-message-group] [data-sgb-bubble="novel"] {
         background:none!important;border:0!important;box-shadow:none!important;
@@ -3347,6 +3437,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     } catch (_) {}
 
     const attrNames = ['data-sgb-message-role', 'data-sgb-group-role', 'data-sgb-role-user-bubble', 'data-sgb-imessage-user-bubble',
+      'data-sgb-chat-art', 'data-sgb-chat-trim',
       'data-sgb-bubble-parent',
       'data-sgb-bubble',
       'data-sgb-message-group',
@@ -7861,6 +7952,7 @@ function createSettingsModal() {
     }
 
     decorateEditableEditors(group);
+    syncChatTurnArt(group, uiStyle);
     decorateCodeblocks(group);
 
     if (final) {
@@ -20869,7 +20961,10 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
         }
         if (changedNodes.some(nodeContainsLateBootstrapMarker)) lateBootstrapAdded = true;
 
-        if (!ignoreMessageMutations && changedNodes.some(nodeHasMessageStructure)) {
+        // During quote restoration ignore text churn, but keep real bubble
+        // insertions and removals so the first and last marks can move.
+        if (changedNodes.some(node => (!ignoreMessageMutations ||
+            (node instanceof Element && getAddedThemeTones(CONFIG.uiStyle))) && nodeHasMessageStructure(node))) {
           // 목록 컨테이너의 모든 기존 형제까지 다시 수집하지 않는다.
           const ownGroup = getMessageGroupFromNode(target);
           if (ownGroup?.isConnected) groups.add(ownGroup);
@@ -20901,6 +20996,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
       } else {
         groups.forEach(group => {
           if (needsMessageGroupDecoration(group)) queueMessageGroup(group, { final: false });
+          else if (getAddedThemeTones(CONFIG.uiStyle)) syncChatTurnArt(group, CONFIG.uiStyle);
           // 테마 껍데기 여부와 무관하게, 글자가 안정되면 대사/생각 강조를 바로 다시 칠한다.
           scheduleGroupQuoteSettle(group);
         });
