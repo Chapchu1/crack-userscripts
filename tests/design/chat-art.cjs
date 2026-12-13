@@ -38,7 +38,7 @@ async function select(p,key) {
   await p.evaluate(key=>(window.CSPGeneratedBackgroundBlur||window.CrackCustomRoomBackground).saveSettings({uiStyle:key}),key);
   await p.waitForFunction(key=>document.documentElement.dataset.sgbUiStyle===key,key);
 }
-async function verify(p,key,light,patterns) {
+async function verify(p,key,light,patterns,corners) {
   await select(p,key);
   await p.waitForFunction(sel=>document.querySelector(sel),hero,{timeout:2200});
   await p.waitForFunction(key=>{
@@ -69,11 +69,31 @@ async function verify(p,key,light,patterns) {
     // Both sides must fit around the centre emblem even on a 92px reply.
     const sides=last.backgroundImage.includes(url)&&alpha(210,19).some(Boolean)&&
       alpha(251,19).some(Boolean)&&!alpha(231,18).some(Boolean);
+    const pattern=Array.from(alpha(251,100),n=>n>64?'1':'0').join('');
+    const head=main.getPropertyValue('--sgb-turn-head').trim();
+    const tail=last.getPropertyValue('--sgb-turn-tail').trim();
+    const end=getComputedStyle(document.querySelector(trim));
+    const marks=await Promise.all([head,tail].map(async url=>{
+      const im=new Image(); im.src=url.slice(5,-2);await im.decode();return im;
+    }));
+    // At maximum size only the outer 15px gutter can extend below
+    // the top padding. A short reply shrinks the drawing further.
+    canvas.width=64;canvas.height=28;
+    ctx.drawImage(marks[0],0,0,64,28);
+    const side=main.getPropertyValue('--sgb-head-side').trim();
+    const mask=ctx.getImageData(0,0,64,28).data.filter((_,i)=>i%4===3);
+    const safe=mask.every((a,i)=>!a||i<64*parseFloat(main.paddingTop)||
+      (side==='left'?i%64<parseFloat(main.paddingLeft):i%64>=64-parseFloat(main.paddingRight)));
+    const placed=main.backgroundImage.includes(head)&&!main.backgroundImage.includes(tail)&&
+      end.backgroundImage.includes(tail)&&!end.backgroundImage.includes(head)&&
+      side!==end.getPropertyValue('--sgb-tail-side').trim();
     const rect=el.getBoundingClientRect();
     const c=art.backgroundImage;
     const h=parseFloat(art.height), w=parseFloat(art.width), y=parseFloat(art.top);
     return {
-      pattern:Array.from(alpha(251,100),n=>n>64?'1':'0').join(''),
+      pattern,corner:Array.from(mask,n=>n>32?'1':'0').join(''),
+      accents:placed&&safe&&mask.some(Boolean)&&Math.max(...mask)<=155&&parseFloat(end.paddingBottom)>=14,
+      subtle:parseFloat(last.height)===12&&+last.opacity>0&&+last.opacity<=.5&&parseFloat(last.width)<=174,
       ids:ids(hero),ends:ids(trim),theme:document.documentElement.dataset.sgbTheme,
       actual:c.includes(window.expectedArt),visible:art.content==='""'&&art.display!=='none'&&+art.opacity>0&&main.overflow==='visible',
       fits:w<=rect.width+1 && h>=36 && y<0 && h+y<parseFloat(main.paddingTop) && rect.top+y>=document.querySelector('#story').getBoundingClientRect().bottom-1,
@@ -84,9 +104,53 @@ async function verify(p,key,light,patterns) {
     };
   },{hero,trim});
   assert(!patterns.has(info.pattern),key+' repeated the side decoration of '+patterns.get(info.pattern));
+  assert(!corners.has(info.corner),key+' repeated the upper corner of '+corners.get(info.corner));
   patterns.set(info.pattern,key);
-  delete info.pattern;
-  assert.deepEqual(info,{ids:['first'],ends:['next'],theme:light?'light':'dark',actual:true,visible:true,fits:true,decorative:true,clear:true,input:true,width:true},key+' '+JSON.stringify(info));
+  corners.set(info.corner,key);
+  delete info.pattern;delete info.corner;
+  assert.deepEqual(info,{ids:['first'],ends:['next'],theme:light?'light':'dark',actual:true,visible:true,fits:true,decorative:true,accents:true,subtle:true,clear:true,input:true,width:true},key+' '+JSON.stringify(info));
+}
+async function toggle(p,kind){
+  const sw=p.locator('[data-sgb-bool-toggle="chatTrimEnabled"]');
+  const open=async()=>{
+    await p.evaluate(()=>(window.CSPGeneratedBackgroundBlur||window.CrackCustomRoomBackground).openSettings());
+    await sw.waitFor();
+    assert.equal(await sw.getAttribute('aria-label'),'대화형 하단 장식');
+  };
+  const check=async on=>{
+    assert.equal(await sw.getAttribute('aria-checked'),String(on));
+    await p.locator(hero).waitFor({state:'attached'});
+    await p.locator(trim).waitFor({state:'attached'});
+    const flags=await p.evaluate(({hero,trim})=>{
+      const el=document.querySelector(hero),last=document.querySelector(trim);
+      const css=getComputedStyle(el),end=getComputedStyle(last);
+      return [
+        document.documentElement.dataset.sgbChatTrimEnabled,
+        getComputedStyle(el,'::before').backgroundImage!=='none',
+        css.backgroundImage.includes(css.getPropertyValue('--sgb-turn-head').trim()),
+        end.backgroundImage.includes(css.getPropertyValue('--sgb-turn-tail').trim()),
+        getComputedStyle(last,'::after').content==='""',
+        getComputedStyle(document.querySelector('[data-role=user] .break-all'),'::after').content==='""'
+      ];
+    },{hero,trim});
+    assert.deepEqual(flags,[on?'on':'off',true,true,on,on,on]);
+  };
+  await select(p,'kerodream');
+  await p.locator(hero).waitFor();
+  await open();
+  await check(true);
+  await sw.tap();
+  await check(false);
+  await select(p,'cinnamusic');
+  await check(false);
+  await p.reload();
+  await p.evaluate(()=>document.querySelector('[data-role=user] .break-all').classList.add('rounded-xl'));
+  await run(p,kind);
+  await p.locator(hero).waitFor();
+  await open();
+  await check(false);
+  await sw.tap();
+  await check(true);
 }
 async function changes(p) {
   await select(p,'cinnadream');
@@ -127,11 +191,12 @@ async function test(){
       try{
         const keys=await p.evaluate(()=>window.chatThemes);
         assert.equal(new Set(keys).size,44);
-        const patterns=new Map();
-        for(const key of keys)await verify(p,key,light,patterns);
+        const patterns=new Map(),corners=new Map();
+        for(const key of keys)await verify(p,key,light,patterns,corners);
         await changes(p);
+        await toggle(p,kind);
         assert.deepEqual(p.errors,[]);
-        console.log('PASS',kind,light?'light':'dark',keys.length,'themes, regroup, layout, built-in');
+        console.log('PASS',kind,light?'light':'dark',keys.length,'themes, corners, trim, regroup, layout, built-in, toggle, reload');
       } finally {await p.close();}
     }
   } finally {await b.close();}

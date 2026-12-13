@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
 // @namespace    crack-custom-room-background
-// @version      4.3.8
+// @version      4.3.9
 // @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.8';
+  const VERSION = '4.3.9';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -1092,7 +1092,7 @@
 
   // Draw the two sides outwards from the existing centre emblem. Clip the
   // repeat at the outside edges so even short replies keep a complete motif.
-  function chatTrimSides(style, a, b, c) {
+  function chatTurnDesign(style, a, b, c) {
     const line = (d, color = a, opacity = .68, width = 1) =>
       `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" opacity="${opacity}"/>`;
     const dot = (x, y = 0, r = 1.2, color = c) =>
@@ -1119,106 +1119,219 @@
     const orbit = (x, angle, color) =>
       `<ellipse cx="${x}" cy="0" rx="9" ry="3.6" transform="rotate(${angle} ${x} 0)" fill="none" stroke="${color}"/>`;
     const feather = (x, color) => mark('M-7 4C-5-2-2-4 8-5L5-1 1 0 4 0Q1 4-5 3L-8 5Z', x, 0, color);
-    const tile = (width, body) => userPackSvgUrl(
-      `<defs><pattern id="trim" patternUnits="userSpaceOnUse" width="${width}" height="16">
+    const pearl = (x, y, r) => dot(x, y, r, a) + dot(x - r * .26, y - r * .32, r * .4, c);
+    const note = (x, y, color) => line(`M${x} ${y+3}v-7q1 2 4 2`, color, 1, 1.55) + dot(x-1.6, y+3, 2.25, color);
+    const duet = (x, y, color) => mark('M-3 2v-6l8-2v8a2.5 1.9 0 1 1-1.5-1.7v-4l-5.9 1.5V4a2.5 1.9 0 1 1-1.6-2', x, y, color);
+    const shield = (x, color) => mark('M0-5Q3-3 5-3Q6 3 0 6Q-6 3-5-3Q-3-3 0-5', x, 0, color) + star(x, 0, c, .57);
+    const card = (x, color) => line(`M${x-4}-5.5h8v11h-8Z`, color, 1, 1.2) + star(x, 0, c, .6);
+    const snow = (x, y, color) => line(`M${x} ${y-5}v10m-4.5-7.5 9 5m0-5-9 5`, color, 1, 1.35);
+    const holly = (x, color) => leaf(x-4,-2,b,35) + leaf(x+4,-2,b,-35) + dot(x,1,2.6,color) + dot(x+4,3,1.75,color);
+    const outlineStar = (x, y, color) => line(`M${x} ${y-5.5}l1.7 3.6 4 .6-3 2.8.7 4-3.4-2-3.5 2 .7-4-3-2.8 4-.6Z`, color, 1, 1.6);
+    const hat = (x, color) => mark('M-5 1Q-5-6 0-6Q5-6 5 1Q10 4 0 4Q-10 4-5 1', x, 0, color) + line(`M${x-5} 0q5 2 10 0`, c, 1, 1.4);
+    const coin = (x, color) => mark('M-4 0a4 5.7 0 1 0 8 0a4 5.7 0 1 0-8 0', x, 0, color) + line(`M${x}-3v6`, b, 1, 1.45);
+    const drop = (x, color) => mark('M0-6C-2-3-7 4 0 5C7 4 2-3 0-6', x, 0, color) + dot(x-1, 2, 1);
+    const clover = (x, color) => mark('M0-1C-6-10-10-1-1 0C-10 6-1 10 0 1C6 10 10 1 1 0C10-6 1-10 0-1', x, 0, color) + dot(x, 0, 1.25, b);
+    const bolt = (x, color) => mark('M2-6-5 1H-1L-2 6 5-1H1Z', x, 0, color);
+
+    // The upper flourish follows the rim. Its small companion sits at the
+    // opposite end of the last bubble. Both use the existing trim palette.
+    const corner = (side, width, height, shapes, opacity) => {
+      const mirror = side === 'left' ? `translate(${width} 0) scale(-1 1)` : '';
+      return userPackSvgUrl(`<g transform="${mirror} translate(0 7)" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}">${shapes}</g>`, `0 0 ${width} ${height}`);
+    };
+    const tile = (width, body, side, head, tail) => ({
+      head: corner(side, 64, 28, head, .56),
+      tail: corner(side === 'left' ? 'right' : 'left', 48, 14, tail, .49),
+      side,
+      trim: userPackSvgUrl(`<defs><pattern id="trim" patternUnits="userSpaceOnUse" width="${width}" height="16">
         <g transform="translate(0 8)" stroke-linejoin="round" stroke-linecap="round">${body}</g>
       </pattern></defs>
       <g fill="url(#trim)">
         <rect transform="translate(251 0)" width="229" height="16"/>
         <rect transform="translate(229 0) scale(-1 1)" width="229" height="16"/>
-      </g>`, '0 0 480 16');
+      </g>`, '0 0 480 16')
+    });
 
     switch (style) {
       case 'pearlwave':
-        return tile(52, line('M0 0Q6-5 13 0T26 0T39 0T52 0') + dot(7, -2.5, 2.6) + dot(32, -2.5, 1.8, b) + dot(39, -5, .9));
+        return tile(52, line('M0 0Q6-5 13 0T26 0T39 0T52 0') + dot(7, -2.5, 2.6) + dot(32, -2.5, 1.8, b) + dot(39, -5, .9),
+          'right', line('M7-1Q19 5 32-1T54 2', a, .6) + pearl(23, 1, 2.5) + pearl(45, -2, 3.4) + pearl(55, 3, 2) + dot(59, 10, 1, a),
+          pearl(34, -1, 2.5) + dot(41, 1, 1, b));
       case 'blueknot':
-        return tile(70, bow(7) + line('M15 0Q27-6 40 0T66 0') + line('M15 0Q27 6 40 0T66 0', b) + glint(40));
+        return tile(70, bow(7) + line('M15 0Q27-6 40 0T66 0') + line('M15 0Q27 6 40 0T66 0', b) + glint(40),
+          'left', line('M9 1Q21-4 34 0T52 1Q60 3 59 15', a) + bow(43, a) + dot(18, -1, 1, c) + glint(58, 9, b, .68),
+          bow(35, b));
       case 'cinnamusic':
-        return tile(62, line('M0-2H62M0 2H62', a, .4, .8) + mark('M-3 2v-6l8-2v8a2.5 1.9 0 1 1-1.5-1.7v-4l-5.9 1.5V4a2.5 1.9 0 1 1-1.6-2', 7, 0, b) + glint(24) + line('M41 3V-5q0 2 4 3', a, 1, 1.6) + dot(39.5, 3, 2.4, a) + glint(54, -2, c, .48));
+        return tile(62, line('M0-2H62M0 2H62', a, .4, .8) + mark('M-3 2v-6l8-2v8a2.5 1.9 0 1 1-1.5-1.7v-4l-5.9 1.5V4a2.5 1.9 0 1 1-1.6-2', 7, 0, b) + glint(24) + line('M41 3V-5q0 2 4 3', a, 1, 1.6) + dot(39.5, 3, 2.4, a) + glint(54, -2, c, .48),
+          'right', note(26, 1, b) + dot(37, -2, 1, c) + duet(49, 0, a) + glint(59, 10, c, .7) + dot(60, 17, .8, b),
+          dot(24, 1, .9, a) + note(35, 0, b));
       case 'cinnaboard':
-        return tile(57, paw(6, -1, a, 26) + line('M15-1h8m-6 3h10', c) + paw(35, 1, b, 62) + dot(48, -1, 1.5));
+        return tile(57, paw(6, -1, a, 26) + line('M15-1h8m-6 3h10', c) + paw(35, 1, b, 62) + dot(48, -1, 1.5),
+          'left', line('M11 0h10m-5 3h9', c) + paw(33, -1, a, 40) + paw(48, 1, b, 76) + dot(58, 8, 1, c),
+          paw(37, 0, a, 55));
       case 'cinnadream':
-        return tile(66, moon(5) + dot(17, -2) + cloud(30) + star(48, -2, b, .68) + dot(58, 2, .8));
+        return tile(66, moon(5) + dot(17, -2) + cloud(30) + star(48, -2, b, .68) + dot(58, 2, .8),
+          'right', dot(10, 0, 1, b) + glint(21, -1, b, .72) + dot(32, 2) + moon(48, 0, c) + star(58, 8, a, .68) + dot(59, 16, .85, b),
+          cloud(34, a) + dot(42, -3, .9, c));
       case 'cinnacushion':
-        return tile(56, line('M0 0q7 8 14 0T28 0T42 0T56 0', a, .7, 1.3) + star(7, -1, c, .75) + dot(20, 1, 1.6, b) + line('M32-2l5 5m0-5-5 5', b) + dot(49, 1, 1.6, c));
+        return tile(56, line('M0 0q7 8 14 0T28 0T42 0T56 0', a, .7, 1.3) + star(7, -1, c, .75) + dot(20, 1, 1.6, b) + line('M32-2l5 5m0-5-5 5', b) + dot(49, 1, 1.6, c),
+          'left', line('M13-1Q24 5 36-1T54 1', b, .5) + dot(22, 1) + cloud(45, a) + glint(58, 7, c, .8),
+          star(36, 0, b, .82));
       case 'cinnaribbon':
-        return tile(56, bow(7, b) + line('M14 0Q34 9 54 0', a, .55) + [17, 25, 34, 43, 51].map((x, i) => dot(x, [1, 3.5, 4, 3.5, 1][i], i === 2 ? 2.2 : 1.4, i % 2 ? a : c)).join('') + glint(34, -3, b, .58));
+        return tile(56, bow(7, b) + line('M14 0Q34 9 54 0', a, .55) + [17, 25, 34, 43, 51].map((x, i) => dot(x, [1, 3.5, 4, 3.5, 1][i], i === 2 ? 2.2 : 1.4, i % 2 ? a : c)).join('') + glint(34, -3, b, .58),
+          'right', line('M9-1Q26 7 45-1', a, .58) + dot(17, 1, 1.5, a) + dot(26, 3, 1.7, c) + dot(35, 1, 1.35, b) + bow(48, b) + dot(57, 8, 1, a),
+          glint(26, 1, c, .56) + heart(37, -1, b, .82));
       case 'cinnawizard':
-        return tile(61, star(6) + line('M13 2Q22-5 35 0', b) + dot(21, -4) + moon(43, 0, a) + glint(54, 1, c, .56));
+        return tile(61, star(6) + line('M13 2Q22-5 35 0', b) + dot(21, -4) + moon(43, 0, a) + glint(54, 1, c, .56),
+          'left', star(17, -1, c, .7) + dot(27, 2) + line('M34 2Q41-4 48 0T59 12', b) + star(49, 0, c, 1.12) + glint(59, 12, a, .75),
+          moon(36, 0, b));
       case 'cinnapuff':
-        return tile(47, heart(6, 0, a) + heart(17, -1, b, .68) + glint(28, 1, c) + dot(38, -2, 1.45, b));
+        return tile(47, heart(6, 0, a) + heart(17, -1, b, .68) + glint(28, 1, c) + dot(38, -2, 1.45, b),
+          'right', glint(19, 1, a, .66) + heart(30, -1, b, .74) + dot(39, 0, 1, c) + heart(50, 1, b, 1.1) + dot(58, 10, 1.3, a),
+          heart(37, 0, a, .86));
       case 'chiiv':
-        return tile(52, star(6, 0, a) + line('M14-2l4-2m-4 5h6m-6 2 4 2', b) + glint(31) + star(43, -1, b, .6));
+        return tile(52, star(6, 0, a) + line('M14-2l4-2m-4 5h6m-6 2 4 2', b) + glint(31) + star(43, -1, b, .6),
+          'left', dot(16, 1) + star(29, -1, b, .76) + line('M37 1l4-4m-2 5h4', c, .8, 1.3) + star(51, 1, a) + dot(58, 10, 1, b),
+          glint(36, 0, c, .96));
       case 'chiijudy':
-        return tile(65, star(6) + line('M15-1.8H29M15 1.8H29M46-1.8H63M46 1.8H63', a, .8) + mark('M0-5Q3-3 5-3Q6 3 0 6Q-6 3-5-3Q-3-3 0-5', 37, 0, a) + star(37, 0, b, .62));
+        return tile(65, star(6) + line('M15-1.8H29M15 1.8H29M46-1.8H63M46 1.8H63', a, .8) + mark('M0-5Q3-3 5-3Q6 3 0 6Q-6 3-5-3Q-3-3 0-5', 37, 0, a) + star(37, 0, b, .62),
+          'right', line('M11-1H32M20 2h12', a, .55) + glint(37, 0, c, .56) + shield(50, a) + dot(58, 9, 1.2, b),
+          star(36, 0, a, .96));
       case 'chiihula':
-        return tile(52, line('M0 1Q13-2 26 1T52 1', a, .55) + bloom(6, 0, b) + leaf(16, -2, a, -32) + leaf(20, 3, a, 28) + bloom(31, 1, b, .8) + leaf(43, 0, a, -26));
+        return tile(52, line('M0 1Q13-2 26 1T52 1', a, .55) + bloom(6, 0, b) + leaf(16, -2, a, -32) + leaf(20, 3, a, 28) + bloom(31, 1, b, .8) + leaf(43, 0, a, -26),
+          'right', line('M14 2C29-4 50 0 58 10', a, .57) + leaf(24, -1, a, -32) + leaf(32, 2, a, 24) + bloom(45, 0, b, 1.1) + leaf(57, 8, a, 57),
+          bloom(36, 0, b, .95));
       case 'chiifairy':
-        return tile(68, wing(7, a) + dot(20, -3) + bloom(30, 1, b) + line('M37 0Q46 10 56 0', c) + glint(47, -1, b) + leaf(61, -1, c, -28));
+        return tile(68, wing(7, a) + dot(20, -3) + bloom(30, 1, b) + line('M37 0Q46 10 56 0', c) + glint(47, -1, b) + leaf(61, -1, c, -28),
+          'left', glint(14, -1, a, .54) + bloom(27, 1, b, .8) + dot(37, -1) + wing(48, c) + glint(57, 7, b, .84) + dot(60, 15, .8, a),
+          wing(35, b));
       case 'xiaocard':
-        return tile(59, jewel(5, a) + line('M12-2h15l4 4h22M12 2h15l4-4h22', c) + glint(30, 0, a, 1));
+        return tile(59, jewel(5, a) + line('M12-2h15l4 4h22M12 2h15l4-4h22', c) + glint(30, 0, a, 1),
+          'right', jewel(23, a) + line('M29 0h9l4-3', c) + card(50, b) + dot(58, 9, 1, a) + glint(59, 16, c, .55),
+          jewel(35, a));
       case 'xiaosanta':
-        return tile(56, line('M6-5V5M1.5-2.5l9 5M1.5 2.5l9-5', b, 1, 1.4) + dot(18, 2) + mark('M-5-2H5V5H-5ZM0-2Q-9-6-4-6Q-1-6 0-2Q9-6 4-6Q1-6 0-2', 31, 0, a) + line('M31-2V5M26 0H36', c, 1) + dot(43, -3, 1, b) + glint(50, 1, c, .54));
+        return tile(56, line('M6-5V5M1.5-2.5l9 5M1.5 2.5l9-5', b, 1, 1.4) + dot(18, 2) + mark('M-5-2H5V5H-5ZM0-2Q-9-6-4-6Q-1-6 0-2Q9-6 4-6Q1-6 0-2', 31, 0, a) + line('M31-2V5M26 0H36', c, 1) + dot(43, -3, 1, b) + glint(50, 1, c, .54),
+          'left', dot(13, 1, 1, b) + snow(26, 0, b) + dot(39, -1, 1.4, c) + holly(48, a) + dot(59, 12, 1.3, b),
+          snow(36, 0, c));
       case 'cherrystaff':
-        return tile(60, wing(7, a) + glint(25, 0, b, .56) + star(37) + line('M45 0h12', a) + dot(56, 0, 1.5, b));
+        return tile(60, wing(7, a) + glint(25, 0, b, .56) + star(37) + line('M45 0h12', a) + dot(56, 0, 1.5, b),
+          'right', star(19, -1, c, .62) + line('M25 1L40-1', b, .65, 1.4) + heart(44, 0, a) + wing(53, b) + glint(58, 10, c, .82),
+          star(36, 0, c, .9));
       case 'kerodream':
-        return tile(68, cloud(9) + line('M20-2h13m-8 4h11', b) + moon(45) + star(59, -1, a, .64));
+        return tile(68, cloud(9) + line('M20-2h13m-8 4h11', b) + moon(45) + star(59, -1, a, .64),
+          'left', dot(24, -1, 1, b) + glint(34, 1, c, .65) + moon(49, 0, a) + dot(57, 9, .92),
+          dot(5, 2, .85) + dot(13, -1, 1.12, a) + line('M17 3Q22-1 29 0', b, .76) + outlineStar(36, 0, a));
       case 'kiraramono':
-        return tile(54, paw(6, 1, a, -20) + dot(19, -1, 1, b) + bloom(31, 0, a, .9) + leaf(44, -1, b, -32));
+        return tile(54, paw(6, 1, a, -20) + dot(19, -1, 1, b) + bloom(31, 0, a, .9) + leaf(44, -1, b, -32),
+          'left', dot(17, -1) + paw(30, 1, b, 28) + dot(39, -1, 1, a) + bloom(50, 1, a, .95) + leaf(58, 10, a, 60),
+          paw(37, 0, c, 32));
       case 'sailormoon':
-        return tile(76, moon(5) + line('M13 0Q25 8 37 0T61 0', b) + star(25, 3, a, .68) + glint(49, -3, c, .62) + bow(68, b));
+        return tile(76, moon(5) + line('M13 0Q25 8 37 0T61 0', b) + star(25, 3, a, .68) + glint(49, -3, c, .62) + bow(68, b),
+          'right', glint(13, 1, c, .7) + star(26, -1, a, .75) + dot(36, 1, 1.2, b) + moon(49) + glint(58, 9, b, .85) + dot(59, 17, 1, a),
+          bow(35, b));
       case 'cherryxiaolang':
-        return tile(59, heart(6, 0, a) + wing(20, b) + dot(33) + line('M46-6l6 6-6 6-6-6Z', a) + star(46, 0, c, .66));
+        return tile(59, heart(6, 0, a) + wing(20, b) + dot(33) + line('M46-6l6 6-6 6-6-6Z', a) + star(46, 0, c, .66),
+          'right', leaf(19, 1, b, -22) + bloom(31, -1, a, .85) + dot(40, 1) + heart(50, 1, b) + glint(58, 9, c, .68),
+          bloom(36, 0, a) + dot(26, -2, .9, b));
       case 'pack29-sess-kikyo':
-        return tile(79, bloom(6) + line('M13 1C27-10 52 10 79-1', b) + leaf(23, 1, a, -30) + leaf(48, -2, a, 40) + glint(65, 0, c, .65));
+        return tile(79, bloom(6) + line('M13 1C27-10 52 10 79-1', b) + leaf(23, 1, a, -30) + leaf(48, -2, a, 40) + glint(65, 0, c, .65),
+          'left', line('M9 0Q24-3 36 1T55 2', b, .6) + leaf(26, 0, b, 23) + bloom(46, 0, a, 1.12) + dot(56, 6) + leaf(59, 14, b, 64),
+          leaf(30, 1, b, -21) + bloom(39, -1, a, .72));
       case 'pack29-sess-kikyo-2':
-        return tile(77, feather(9, a) + line('M20-2Q34 7 48-2T76-2', b) + star(34, 2, c, .8) + glint(62, -2, a, .6));
+        return tile(77, feather(9, a) + line('M20-2Q34 7 48-2T76-2', b) + star(34, 2, c, .8) + glint(62, -2, a, .6),
+          'right', glint(14, 0, b, .67) + dot(24, -1) + feather(39, a) + bloom(53, 2, b, .73) + dot(59, 12, 1, a),
+          feather(35, b));
       case 'pack29-sess-sword':
-        return tile(72, leaf(6, -1, a, -36) + mark('M-22 1L15-1 22 1Z', 36, 0, b) + glint(49, 0, c, 1.1) + leaf(65, 2, a, 40));
+        return tile(72, leaf(6, -1, a, -36) + mark('M-22 1L15-1 22 1Z', 36, 0, b) + glint(49, 0, c, 1.1) + leaf(65, 2, a, 40),
+          'left', line('M9 2L43-1M31 2l16-4', b, .7) + glint(33, 0, c, .8) + leaf(52, 1, a, 36) + dot(58, 9),
+          glint(36, 0, c) + dot(26, 1, .8, a));
       case 'pack29-sesshomaru':
-        return tile(72, moon(5, 0, a) + dot(18, 1, .9) + line('M23 1H69', b) + glint(38, 1, a) + glint(55, -3, c, .58));
+        return tile(72, moon(5, 0, a) + dot(18, 1, .9) + line('M23 1H69', b) + glint(38, 1, a) + glint(55, -3, c, .58),
+          'right', line('M15 0h20', b, .52) + glint(26, 0, c, .68) + moon(47, 0, a) + dot(57, 6, 1.2, b) + glint(59, 15, c, .64),
+          dot(24, 0, .8) + moon(37, 0, a));
       case 'pack29-sugar-rune':
-        return tile(60, heart(6, 0, a) + dot(16) + jewel(26, b) + dot(36) + bow(47, a) + dot(57));
+        return tile(60, heart(6, 0, a) + dot(16) + jewel(26, b) + dot(36) + bow(47, a) + dot(57),
+          'right', heart(19, 1, b, .72) + dot(29, -1) + jewel(38, a) + heart(51, 2, b, 1.15) + dot(59, 12, 1.2, c),
+          jewel(36, b) + glint(27, 1, c, .55));
       case 'pack29-touya-yukito':
-        return tile(71, bow(7, a) + line('M14 0C36-14 42 14 64 0', b) + star(26, -3, c, .7) + glint(50, 3, b, .8));
+        return tile(71, bow(7, a) + line('M14 0C36-14 42 14 64 0', b) + star(26, -3, c, .7) + glint(50, 3, b, .8),
+          'left', line('M9 0C26-9 38 8 53 0', b) + star(23, -1, c, .68) + bow(46, a) + glint(58, 9, b, .6),
+          star(34, 0, c, .78) + dot(42, -2, .85, b));
       case 'pack29-yue-card':
-        return tile(78, jewel(5, a) + line('M12 0Q24-10 30 0c3 6-6 6-5 1M30 0Q42 11 54 0T78 0', b) + glint(54, 0, c, 1.1) + dot(68, 0, 1, a));
+        return tile(78, jewel(5, a) + line('M12 0Q24-10 30 0c3 6-6 6-5 1M30 0Q42 11 54 0T78 0', b) + glint(54, 0, c, 1.1) + dot(68, 0, 1, a),
+          'right', glint(13, 1, a, .58) + line('M19 0q8-7 14 0t12 0M54 3q7 2 5 12', b) + jewel(49, c) + dot(59, 17, 1.4, a),
+          card(36, b));
       case 'pack29-yue':
-        return tile(70, feather(9, b) + line('M18 1Q27-2 52 0T70 0', a) + glint(33, 0, c) + glint(53, -2, a, .57));
+        return tile(70, feather(9, b) + line('M18 1Q27-2 52 0T70 0', a) + glint(33, 0, c) + glint(53, -2, a, .57),
+          'left', dot(19, -1, 1.1, c) + moon(31, 0, a) + feather(49, b) + glint(58, 9, c, .78),
+          glint(28, -1, a, .56) + glint(38, 1, c, .94));
       case 'pack29-yue-kero':
-        return tile(67, star(6, 0, a) + dot(18, 2) + feather(33, b) + dot(47, -2) + glint(57, 0, a, .66));
+        return tile(67, star(6, 0, a) + dot(18, 2) + feather(33, b) + dot(47, -2) + glint(57, 0, a, .66),
+          'right', star(17, 0, a, .82) + dot(27, 2) + feather(39, b) + glint(53, 1, c, 1.03) + dot(58, 10, .9, b),
+          wing(37, a) + dot(24, 1, 1, c));
       case 'pack29-hope-card':
-        return tile(68, wing(7, b) + dot(21) + line('M28-5h8V5h-8Z', a, 1) + star(32, 0, b, .57) + line('M41 0H65', b) + glint(54, 0, c, .66));
+        return tile(68, wing(7, b) + dot(21) + line('M28-5h8V5h-8Z', a, 1) + star(32, 0, b, .57) + line('M41 0H65', b) + glint(54, 0, c, .66),
+          'left', wing(21, b) + dot(34, 1, 1, c) + card(46, a) + star(57, 7, c, .66) + dot(59, 14, .9, a),
+          star(36, 0, a, .94));
       case 'pack29-usagi-bouquet':
-        return tile(61, bloom(7) + leaf(17, -2, b, -30) + line('M12 0Q27 8 43 0T61 0', b) + leaf(33, 2, b, 26) + bloom(49, -1, a, .73));
+        return tile(61, bloom(7) + leaf(17, -2, b, -30) + line('M12 0Q27 8 43 0T61 0', b) + leaf(33, 2, b, 26) + bloom(49, -1, a, .73),
+          'right', bloom(19, -1, b, .72) + leaf(30, 1, b, 32) + bloom(43, 0, a, 1.12) + leaf(54, 4, b, -27) + dot(58, 11, 1, c),
+          bloom(36, 0, a) + leaf(26, 1, b, -32));
       case 'pack29-usagi-baby':
-        return tile(63, star(6, 0, a) + dot(17, 2) + cloud(31, b) + dot(45, -2, 1.6, a) + heart(55, 1, b, .74));
+        return tile(63, star(6, 0, a) + dot(17, 2) + cloud(31, b) + dot(45, -2, 1.6, a) + heart(55, 1, b, .74),
+          'left', glint(17, 0, a, .68) + cloud(33, b) + dot(44, 0) + star(53, 3, a, .86) + dot(58, 12, 1.4, b),
+          heart(37, 0, b, .9) + glint(26, 0, a, .65));
       case 'pack29-usagi-school':
-        return tile(60, line('M0 0Q15 8 30 0T60 0', b) + line('M0 0Q15-8 30 0T60 0', a, .52) + heart(9, 0, c, .88) + star(44, 0, a, .82));
+        return tile(60, line('M0 0Q15 8 30 0T60 0', b) + line('M0 0Q15-8 30 0T60 0', a, .52) + heart(9, 0, c, .88) + star(44, 0, a, .82),
+          'right', line('M10-1Q28 6 47-2', b) + heart(23, 2, a, .67) + dot(34, 1, 1, c) + hat(48, a) + dot(58, 10, 1.25, b),
+          star(34, 0, a, .7) + heart(41, 1, b, .55));
       case 'pack29-kuromi':
-        return tile(58, bow(7, a) + dot(19, 0, 1, b) + heart(30, 0, b, .9) + dot(41, 0, 1, b) + jewel(50, a));
+        return tile(58, bow(7, a) + dot(19, 0, 1, b) + heart(30, 0, b, .9) + dot(41, 0, 1, b) + jewel(50, a),
+          'left', jewel(21, b) + dot(31, 1, 1.2, c) + bow(46, a) + heart(57, 8, b, .7) + dot(59, 16, 1, c),
+          heart(36, 0, b, .86));
       case 'pack29-kuromi-melody':
-        return tile(61, wing(7, b) + dot(22, 0, 1.5) + heart(34, -1, a) + heart(46, 1, b, .72) + dot(56));
+        return tile(61, wing(7, b) + dot(22, 0, 1.5) + heart(34, -1, a) + heart(46, 1, b, .72) + dot(56),
+          'right', heart(19, 1, a, .8) + heart(29, -1, b, .65) + dot(39, 1) + bow(50, b) + glint(58, 10, a, .73),
+          wing(36, a));
       case 'pack29-gojo-dark':
-        return tile(78, glint(6, 0, c, 1.12) + line('M13 0H29M32 0c-12-14-14 14 0 0s14 14 0 0M38 0H78', a, .88) + dot(54, -3, 1.2, b) + glint(63, 0, c, .64));
+        return tile(78, glint(6, 0, c, 1.12) + line('M13 0H29M32 0c-12-14-14 14 0 0s14 14 0 0M38 0H78', a, .88) + dot(54, -3, 1.2, b) + glint(63, 0, c, .64),
+          'right', line('M11 1H30M34 0c-8-10-11 8 0 0s11 8 0 0H50', a, .9, 1.2) + glint(52, 0, c, 1.18) + dot(58, 10, .9, b),
+          glint(37, 0, c, 1.06));
       case 'pack29-gojo-dark-2':
-        return tile(66, jewel(5, a) + orbit(25, -21, b) + dot(25, 0, 1.9, c) + line('M40 2l9-5m-2 6 12-7', a) + dot(62, 2));
+        return tile(66, jewel(5, a) + orbit(25, -21, b) + dot(25, 0, 1.9, c) + line('M40 2l9-5m-2 6 12-7', a) + dot(62, 2),
+          'left', dot(16, -1, 1.05, b) + jewel(27, a) + orbit(46, -19, b) + dot(46, 0, 1.85, c) + glint(58, 9, a, .82),
+          orbit(34, 15, a) + dot(34));
       case 'pack29-gojo-geto-smile':
-        return tile(67, glint(5) + line('M12 0C22-11 44-4 35 3c-5 5-10-3-4-3M35 3Q48 9 62-1', a) + glint(50, 3, b, .72));
+        return tile(67, glint(5) + line('M12 0C22-11 44-4 35 3c-5 5-10-3-4-3M35 3Q48 9 62-1', a) + glint(50, 3, b, .72),
+          'left', glint(16, 1, b, .8) + line('M23 0q9 7 18 0c11-9 17 5 9 4q-4-1 0-3', a, .85, 1.3) + dot(58, 10, 1.45, c),
+          glint(38, 1, b, .94) + dot(29, -2, 1, a));
       case 'pack29-gojo-geto-v':
-        return tile(70, orbit(10, 23, a) + orbit(10, -23, b) + glint(10, 0, c, .64) + line('M24 0h42', a, .46) + jewel(35, b) + glint(57, 0, c, .58));
+        return tile(70, orbit(10, 23, a) + orbit(10, -23, b) + glint(10, 0, c, .64) + line('M24 0h42', a, .46) + jewel(35, b) + glint(57, 0, c, .58),
+          'right', jewel(19, a) + glint(31, 1, c, .56) + orbit(46, -21, a) + orbit(46, 21, b) + dot(46, 0, 1.35, c) + dot(59, 11, 1, a),
+          jewel(36, b));
       case 'pack29-meowth':
-        return tile(55, paw(6, 1, b, 40) + dot(18, -2, 1.3, a) + mark('M-3 0a3.3 5 0 1 0 6.6 0a3.3 5 0 1 0-6.6 0', 30, 0, a) + line('M30-3v6', c, 1, 1.3) + glint(45, -1, a));
+        return tile(55, paw(6, 1, b, 40) + dot(18, -2, 1.3, a) + mark('M-3 0a3.3 5 0 1 0 6.6 0a3.3 5 0 1 0-6.6 0', 30, 0, a) + line('M30-3v6', c, 1, 1.3) + glint(45, -1, a),
+          'right', dot(15, 1, 1.15, a) + paw(28, 0, b, 34) + glint(39, -1, c, .67) + coin(50, a) + dot(58, 10),
+          paw(36, 0, a, 35));
       case 'pack29-ditto':
-        return tile(56, mark('M0-6C-2-3-7 4 0 5C7 4 2-3 0-6', 5, 0, a) + dot(4, 2, 1) + line('M14 0q4-5 8 0t8 0t8 0', b) + glint(45, -1, c) + dot(52, 3, 1.3, a));
+        return tile(56, mark('M0-6C-2-3-7 4 0 5C7 4 2-3 0-6', 5, 0, a) + dot(4, 2, 1) + line('M14 0q4-5 8 0t8 0t8 0', b) + glint(45, -1, c) + dot(52, 3, 1.3, a),
+          'left', line('M11 1q4-6 8 0t8 0t8 0', b, .68, 1.18) + drop(47, a) + pearl(56, 6, 2) + dot(59, 13, 1, c),
+          pearl(37, 0, 3.4) + dot(27, 1, 1.4, a));
       case 'pack29-terriermon':
-        return tile(54, leaf(6, -2, a, -32) + leaf(11, 3, c, 28) + line('M1 0Q13 2 21 0', a) + mark('M0-1C-6-10-10-1-1 0C-10 6-1 10 0 1C6 10 10 1 1 0C10-6 1-10 0-1', 30, 0, a) + dot(30, 0, 1.3, b) + leaf(45, 0, c, 30));
+        return tile(54, leaf(6, -2, a, -32) + leaf(11, 3, c, 28) + line('M1 0Q13 2 21 0', a) + mark('M0-1C-6-10-10-1-1 0C-10 6-1 10 0 1C6 10 10 1 1 0C10-6 1-10 0-1', 30, 0, a) + dot(30, 0, 1.3, b) + leaf(45, 0, c, 30),
+          'right', dot(16, 0, 1.25, b) + leaf(27, 1, a, -32) + clover(44, a) + leaf(56, 4, c, 37) + dot(59, 12, 1, a),
+          leaf(35, 0, a, -25) + dot(42, 2, .95, c));
       case 'pack29-tokomon':
-        return tile(56, heart(6, 0, a, .76) + dot(16) + wing(28, b) + glint(43, -2, c, .7) + dot(52, 2, 1, a));
+        return tile(56, heart(6, 0, a, .76) + dot(16) + wing(28, b) + glint(43, -2, c, .7) + dot(52, 2, 1, a),
+          'left', glint(17, 1, c, .67) + wing(32, b) + heart(46, -1, a, .98) + glint(57, 7, b, .69) + dot(59, 16, 1, a),
+          heart(36, 0, a) + dot(25, 1, 1.15, b));
       case 'pack29-pikachu':
-        return tile(62, mark('M2-6-5 1H-1L-2 6 5-1H1Z', 6, 0, a) + line('M14 0h8l4-4 3 8 4-4h9', a, .85, 1.3) + glint(48, 0, c) + dot(57, -2, 1.8, b));
+        return tile(62, mark('M2-6-5 1H-1L-2 6 5-1H1Z', 6, 0, a) + line('M14 0h8l4-4 3 8 4-4h9', a, .85, 1.3) + glint(48, 0, c) + dot(57, -2, 1.8, b),
+          'right', line('M10 1h10l4-4 4 7 4-4h6', b, .8, 1.2) + bolt(49, a) + glint(58, 7, c, .72) + dot(59, 16, 1.35, b),
+          bolt(36, a));
       default:
-        return tile(48, glint(6) + dot(22, -1, 1, b) + glint(36, 0, a, .55));
+        return tile(48, glint(6) + dot(22, -1, 1, b) + glint(36, 0, a, .55),
+          'right', glint(47), glint(35));
     }
   }
 
@@ -1238,7 +1351,12 @@
     values.set('--sgb-chat-other-line',userPackMix(t[0],light?'#5d5362':'#192030',light ? .20 : .60));
     values.set('--sgb-chat-self-line',userPackMix(t[1],light?'#5d5362':'#192030',light ? .25 : .52));
     const mark=t.slice(0,3).map(c=>light?userPackMix(c,'#32243e',.44):c);
-    values.set('--sgb-turn-trim', chatTrimSides(CONFIG.uiStyle, ...mark));
+    const design = chatTurnDesign(CONFIG.uiStyle, ...mark);
+    values.set('--sgb-turn-trim', design.trim);
+    values.set('--sgb-turn-head', design.head);
+    values.set('--sgb-turn-tail', design.tail);
+    values.set('--sgb-head-side', design.side);
+    values.set('--sgb-tail-side', design.side === 'left' ? 'right' : 'left');
     values.set('--sgb-chat-symbol',userPackSvgUrl(userPackMotif(t[3]||'softstar',...mark)));
     values.set('--sgb-added-code-surface', userPackMix(b, light ? '#fffdf8' : '#10151c', light ? .91 : .94));
     values.set('--sgb-added-code-head', userPackMix(a, light ? '#fffdf8' : '#202832', light ? .58 : .84));
@@ -1278,6 +1396,7 @@
     const assistant = '[data-sgb-bubble="chat"][data-sgb-message-role="assistant"]:not([data-sgb-edit-bubble])';
     const art = assistant + '[data-sgb-chat-art]';
     const trim = assistant + '[data-sgb-chat-trim]';
+    const decorated = s + '[data-sgb-chat-trim-enabled="on"]';
     const c = `${s}[data-sgb-code-decor="on"] main`;
     const filled = `${s}[data-sgb-code-decor="on"][data-sgb-code-bg="on"] main`;
     return `
@@ -1289,7 +1408,12 @@
         --sgb-chat-from:var(--sgb-chat-other);
         --sgb-chat-to:var(--sgb-chat-paper);
         box-sizing:border-box!important; min-width:0!important; max-width:100%!important;
-        background:linear-gradient(135deg,rgba(var(--sgb-chat-from),var(--sgb-theme-surface-alpha,.86)),rgba(var(--sgb-chat-to),var(--sgb-theme-surface-alpha,.86)))!important;
+        --sgb-bubble-head:none;
+        --sgb-bubble-tail:none;
+        background:
+          var(--sgb-bubble-head) var(--sgb-head-side) top / clamp(0px, 50% - var(--sgb-turn-clear), 64px) auto no-repeat,
+          var(--sgb-bubble-tail) var(--sgb-tail-side) bottom / clamp(0px, 50% - 58px, min(20%, 48px)) auto no-repeat,
+          linear-gradient(135deg,rgba(var(--sgb-chat-from),var(--sgb-theme-surface-alpha,.86)),rgba(var(--sgb-chat-to),var(--sgb-theme-surface-alpha,.86)))!important;
         border:1px solid var(--sgb-chat-edge)!important;
         border-radius:5px 17px 17px 17px!important;
         box-shadow:0 2px 7px rgba(21,16,40,.08)!important;
@@ -1307,35 +1431,56 @@
          live in CSS in Custom Room and come from the image cache in CSP. */
       ${s} {
         --sgb-turn-picture:var(--sgb-pack-art,var(--sgb-scene-character,var(--sgb-ocean-one,var(--sgb-ref-one,none))));
-        --sgb-turn-height:clamp(46px,7vw,56px);
-        --sgb-turn-width:168px;
+        --sgb-turn-height:clamp(41px,6vw,49px);
+        --sgb-turn-clear:46px;
+        --sgb-turn-width:144px;
         --sgb-turn-size:contain;
-        --sgb-turn-overlap:11px;
+        --sgb-turn-overlap:9px;
       }
       /* These two designs are full 720 × 78 dividers with a central illustration. */
       ${s}:is([data-sgb-ui-style="pearlwave"],[data-sgb-ui-style="blueknot"]) {
         --sgb-turn-size:auto 100%;
-        --sgb-turn-width:238px;
+        --sgb-turn-width:196px;
+        --sgb-turn-clear:64px;
         --sgb-turn-mask:linear-gradient(90deg,transparent,#000 26%,#000 74%,transparent);
+      }
+      ${s}:is([data-sgb-ui-style="cinnacushion"],[data-sgb-ui-style="chiihula"],[data-sgb-ui-style="chiifairy"]) {
+        --sgb-turn-clear:68px;
+      }
+      /* Soften the hard edges of rectangular artwork just on the bubble. */
+      ${s}[data-sgb-ui-style="xiaosanta"] {
+        --sgb-turn-width:var(--sgb-turn-height);
+        --sgb-turn-radius:45%;
+      }
+      ${s}:is([data-sgb-ui-style="pack29-sess-sword"],[data-sgb-ui-style="pack29-gojo-dark-2"],[data-sgb-ui-style="pack29-gojo-geto-smile"]) {
+        --sgb-turn-width:calc(var(--sgb-turn-height) * 1.78);
+        --sgb-turn-mask:radial-gradient(ellipse 54% 60%,#000 65%,transparent);
+      }
+      ${s}[data-sgb-theme="dark"]:is([data-sgb-ui-style="pack29-gojo-dark"],[data-sgb-ui-style="pack29-gojo-dark-2"],[data-sgb-ui-style="pack29-sess-kikyo-2"]) {
+        --sgb-turn-filter:brightness(1.18) drop-shadow(0 0 2px rgba(176,204,255,.36));
       }
       ${s} main [data-sgb-bubble="chat"][data-sgb-message-role="assistant"] {
         position:relative!important;
         padding:10px 15px!important;
         border-radius:17px 17px 17px 6px!important;
       }
-      ${s} main ${art}, ${s} main ${trim} {
+      ${s} main ${art}, ${decorated} main ${trim} {
         overflow:visible!important;
         min-width:min(100%,92px)!important;
       }
+      /* Keep the tiny drawings inside the padding, clear of the text.
+         Their width collapses first on short replies. No extra DOM nodes. */
       ${s} main ${art} {
+        --sgb-bubble-head:var(--sgb-turn-head);
         margin-top:calc(var(--sgb-turn-height) - var(--sgb-turn-overlap) + 4px)!important;
         padding-top:calc(var(--sgb-turn-overlap) + 7px)!important;
       }
-      ${s} main ${trim} {
-        margin-bottom:7px!important;
+      ${decorated} main ${trim} {
+        --sgb-bubble-tail:var(--sgb-turn-tail);
+        margin-bottom:5px!important;
         padding-bottom:14px!important;
       }
-      ${s} main ${art}::before, ${s} main ${trim}::after {
+      ${s} main ${art}::before, ${decorated} main ${trim}::after {
         content:""!important;display:block!important;position:absolute!important;
         pointer-events:none!important;user-select:none!important;
         left:50%!important;right:auto!important;transform:translateX(-50%)!important;
@@ -1345,10 +1490,11 @@
       ${s} main ${art}::before {
         top:calc(var(--sgb-turn-overlap) - var(--sgb-turn-height))!important;
         bottom:auto!important;width:min(100%,var(--sgb-turn-width))!important;
-        height:var(--sgb-turn-height)!important;opacity:1!important;
+        height:var(--sgb-turn-height)!important;opacity:.92!important;
         background:var(--sgb-turn-picture) center bottom/var(--sgb-turn-size) no-repeat!important;
+        border-radius:var(--sgb-turn-radius,0)!important;
         mask-image:var(--sgb-turn-mask,none)!important;
-        filter:drop-shadow(0 1px 1.5px rgba(34,26,54,.23))!important;
+        filter:var(--sgb-turn-filter,drop-shadow(0 1px 1px rgba(34,26,54,.16)))!important;
       }
       /* Reserve the final area while offline or loading. No reflow when artwork arrives. */
       @container style(--sgb-turn-picture: none) {
@@ -1357,21 +1503,21 @@
           background-size:24px 24px!important;
         }
       }
-      ${s} main ${trim}::after {
-        top:auto!important;bottom:-9px!important;width:min(480px,calc(100% - 28px))!important;
-        height:16px!important;opacity:.9!important;
-        background:var(--sgb-scene-icon,var(--sgb-pack-glyph,var(--sgb-chat-symbol))) center/17px 16px no-repeat,
-          var(--sgb-turn-trim) center/480px 16px no-repeat!important;
-        mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)!important;
+      ${decorated} main ${trim}::after {
+        top:auto!important;bottom:-7px!important;width:min(174px,calc(58% + 6px))!important;
+        height:12px!important;opacity:.46!important;
+        background:var(--sgb-scene-icon,var(--sgb-pack-glyph,var(--sgb-chat-symbol))) center/13px 12px no-repeat,
+          var(--sgb-turn-trim) center/360px 12px no-repeat!important;
+        mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent)!important;
       }
       ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"] {
         position:relative!important;
-        padding:10px 19px 10px 14px!important;
+        padding:10px 14px!important;
       }
-      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"]::after {
+      ${decorated} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"]::after {
         content:""!important;display:block!important;position:absolute!important;pointer-events:none!important;
-        inset:auto 4px 6px auto!important;width:12px!important;height:12px!important;
-        background:var(--sgb-chat-symbol) center/contain no-repeat!important;opacity:.9!important;
+        inset:auto 2px 4px auto!important;width:10px!important;height:10px!important;
+        background:var(--sgb-chat-symbol) center/contain no-repeat!important;opacity:.48!important;
         box-shadow:none!important;transform:none!important;
       }
       ${s} main [data-sgb-message-group] [data-sgb-bubble="novel"] {
@@ -1866,6 +2012,7 @@
     themeRecommendedColorsEnabled: true,
     uiPaletteIndex: 0,
     customColorBackup: null,
+    chatTrimEnabled: true,
     markdownDecorEnabled: true,
     novelShadeEnabled: false,
     novelShadeOpacity: 0.45,
@@ -4341,6 +4488,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
         : raw.themeRecommendedColorsEnabled !== false,
       uiPaletteIndex: Math.round(clampValue(raw.uiPaletteIndex, 0, paletteCount - 1, defaults.uiPaletteIndex)),
       customColorBackup: normalizeCustomColorBackup(raw.customColorBackup),
+      chatTrimEnabled: raw.chatTrimEnabled === undefined ? defaults.chatTrimEnabled : raw.chatTrimEnabled !== false,
       markdownDecorEnabled: raw.markdownDecorEnabled === undefined
         ? defaults.markdownDecorEnabled
         : raw.markdownDecorEnabled !== false,
@@ -5489,7 +5637,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     'dialogueBg', 'dialogueTextColor', 'thoughtBg', 'thoughtTextColor', 'italicBg', 'strongBg', 'codeAccent',
     'uiStyle', 'uiPaletteIndex', 'themeRecommendedColorsEnabled', 'textShadowEnabled',
     'dialogueBgEnabled', 'thoughtBgEnabled', 'italicBgEnabled', 'strongBgEnabled', 'codeBlockBgEnabled', 'codeBlockDecorEnabled',
-    'markdownDecorEnabled', 'customFontCssUrl', 'customFontFamily', 'inputFontEnabled', 'siteFontEnabled',
+    'chatTrimEnabled', 'markdownDecorEnabled', 'customFontCssUrl', 'customFontFamily', 'inputFontEnabled', 'siteFontEnabled',
     'sendButtonShapeEnabled'
   ]);
 
@@ -5623,6 +5771,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     setAttributeIfChanged(document.documentElement, 'data-sgb-code-bg', CONFIG.codeBlockBgEnabled ? 'on' : 'off');
     setAttributeIfChanged(document.documentElement, 'data-sgb-code-decor', CONFIG.codeBlockDecorEnabled ? 'on' : 'off');
     setAttributeIfChanged(document.documentElement, 'data-sgb-added-theme', getAddedThemeTones(CONFIG.uiStyle) ? 'on' : 'off');
+    setAttributeIfChanged(document.documentElement, 'data-sgb-chat-trim-enabled', CONFIG.chatTrimEnabled ? 'on' : 'off');
     setAttributeIfChanged(document.documentElement, 'data-sgb-markdown-decor', CONFIG.markdownDecorEnabled ? 'on' : 'off');
     // 4.3.1 입력 버튼 변경: 켜져 있을 때만 전송 버튼 모양 규칙(SEND_SHAPE_CSS·NYANG 고양이 머리)이 걸린다.
     setAttributeIfChanged(document.documentElement, 'data-sgb-send-shape', CONFIG.sendButtonShapeEnabled ? 'on' : 'off');
@@ -6472,6 +6621,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     const novelStatus=novel?.querySelector('.row-tx small');if(novelStatus)novelStatus.setAttribute('data-sgb-novel-shade-status','');
     const switchLabels=new Map(getHighlightToggleDefinitions().map(d=>[d.key,d.label]));
     switchLabels.set('themeRecommendedColorsEnabled','테마 색상 자동 적용');switchLabels.set('novelShadeEnabled','소설 본문 가독성 배경');switchLabels.set('textShadowEnabled','글자 그림자');switchLabels.set('inputFontEnabled','입력창 웹폰트');switchLabels.set('siteFontEnabled','사이트 전체 웹폰트');switchLabels.set('sendButtonShapeEnabled','입력 버튼 변경');
+    switchLabels.set('chatTrimEnabled', '대화형 하단 장식');
     modal.querySelectorAll('[data-sgb-bool-toggle]').forEach(b=>b.setAttribute('aria-label',switchLabels.get(b.dataset.sgbBoolToggle)||b.dataset.sgbBoolToggle));
     modal.querySelector('[data-sgb-modal-toggle]').setAttribute('aria-label','배경 이미지 보기');
     modal.addEventListener('click', event => {
@@ -6549,7 +6699,7 @@ function createSettingsModal() {
     modal.setAttribute('data-sgb-settings-modal', '');
     modal.setAttribute('data-sgb-settings-layout', 'liquid-glass-3col-v1');
     modal.setAttribute('data-sgb-liquid', '');
-    modal.innerHTML = "<section class=\"lg-panel sgb-settings-panel\" role=\"dialog\" aria-modal=\"true\" aria-label=\"배경·테마 설정\" data-sgb-settings-modal=\"\">\n  <header class=\"hd\" data-sgb-settings-drag-handle=\"\" title=\"드래그해서 이동\">\n    <div class=\"hd-tx\"><b>배경·테마 설정</b><span>방 이미지와 채팅 화면 스타일을 설정해요.</span></div>\n    <button type=\"button\" class=\"ibtn\" aria-label=\"닫기\" data-sgb-settings-close=\"\" data-act=\"close\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><path d=\"M6 6l12 12M18 6L6 18\"></path></svg></button>\n  </header>\n\n  <nav class=\"seg tabs\" role=\"tablist\" data-seg=\"tabs\" data-ready=\"true\">\n    <span class=\"seg-ind\" aria-hidden=\"true\"></span>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"true\" data-sgb-tab=\"theme\" tabindex=\"0\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2z\"></path><circle cx=\"7.5\" cy=\"11\" r=\"1.1\" fill=\"currentColor\"></circle><circle cx=\"10.5\" cy=\"7.2\" r=\"1.1\" fill=\"currentColor\"></circle><circle cx=\"15\" cy=\"7.6\" r=\"1.1\" fill=\"currentColor\"></circle></svg><span>테마</span></button>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"false\" data-sgb-tab=\"bg\" tabindex=\"-1\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><circle cx=\"9\" cy=\"9.5\" r=\"1.8\"></circle><path d=\"M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.3\"></path></svg><span>배경</span></button>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"false\" data-sgb-tab=\"text\" tabindex=\"-1\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19L9 5l5 14M5.8 14h6.4\"></path><path d=\"M20 19v-4.2a2.8 2.8 0 0 0-5.3-1.2M20 16.4c-1.6-.5-4.6-.4-4.6 1.4 0 1.9 3.2 1.8 4.6-.2\"></path></svg><span>글자</span></button>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"false\" data-sgb-tab=\"hl\" tabindex=\"-1\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14.5 4.5l5 5L10 19H5v-5z\"></path><path d=\"M12.5 6.5l5 5M4 21h16\"></path></svg><span>강조</span></button>\n  </nav>\n\n  <div class=\"body\">\n    <!-- ── 테마 ── -->\n    <div class=\"pane on\" data-pane=\"theme\">\n      <div class=\"tools\">\n        <label class=\"search\" data-has=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"6.5\"></circle><path d=\"M16 16l4 4\"></path></svg><input type=\"search\" placeholder=\"테마 이름·설명 검색\" aria-label=\"테마 검색\" data-q=\"\"><button type=\"button\" class=\"clr\" aria-label=\"검색어 지우기\" data-clr=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><path d=\"M6 6l12 12M18 6L6 18\"></path></svg></button></label>\n        <div class=\"seg mini\" data-seg=\"filter\" data-ready=\"true\">\n          <span class=\"seg-ind\" aria-hidden=\"true\"></span>\n          <button type=\"button\" class=\"seg-btn\" aria-selected=\"true\" data-f=\"all\" tabindex=\"0\">전체 <em data-cnt-all=\"\">31</em></button>\n          <button type=\"button\" class=\"seg-btn\" aria-selected=\"false\" data-f=\"fav\" tabindex=\"-1\">★ <em data-cnt-fav=\"\">3</em></button>\n        </div>\n      </div>\n      <div class=\"card\" style=\"padding:0;margin-top:10px\"><div class=\"tlist sgb-style-options\" role=\"radiogroup\" aria-label=\"UI 스타일\" data-tlist=\"\"></div></div>\n      <div class=\"lab\">입력 버튼</div>\n      <div class=\"card\">\n        <div class=\"row\"><span class=\"row-tx\"><b>입력 버튼 변경</b><small>전송 버튼을 테마에 맞는 모양으로 바꿔요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"false\" data-sgb-bool-toggle=\"sendButtonShapeEnabled\" data-def=\"false\"></button></div>\n      </div>\n    </div>\n\n    <!-- ── 배경 ── -->\n    <div class=\"pane\" data-pane=\"bg\">\n      <div class=\"lab\">방 이미지</div>\n      <div class=\"card img-card\">\n        <div class=\"img-hd\">\n          <span class=\"row-tx\"><b>배경 이미지 보기</b><small>꺼도 UI 테마와 글자 설정은 유지돼요.</small></span>\n          <button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-modal-toggle=\"\" data-def=\"true\"></button>\n        </div>\n        <div data-sgb-room-image-card=\"\" data-off=\"false\">\n          <div class=\"thumb\" data-has=\"false\">\n            <span class=\"ph-img\" data-thumb=\"\"></span>\n            <span class=\"meta\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><circle cx=\"9\" cy=\"9.5\" r=\"1.8\"></circle><path d=\"M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.3\"></path></svg><b data-sgb-room-image-status=\"\">이 방에 선택된 이미지 없음</b></span>\n            <span class=\"empty\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><circle cx=\"9\" cy=\"9.5\" r=\"1.8\"></circle><path d=\"M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.3\"></path></svg>이 방에 선택된 이미지 없음</span>\n          </div>\n          <div class=\"img-act\">\n            <button type=\"button\" class=\"btn btn-pri\" data-sgb-image-pick=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><path d=\"M12 9v6M9 12h6\"></path></svg>이미지 선택</button>\n            <button type=\"button\" class=\"btn btn-gl danger\" data-sgb-image-remove=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12\"></path></svg>제거</button>\n          </div>\n          <input type=\"file\" accept=\"image/*\" data-sgb-image-file=\"\" hidden=\"\">\n        </div>\n      </div>\n\n      <div data-sgb-image-adjust data-open=\"true\"><div><div class=\"lab\">이미지 조절</div>\n      <div class=\"card\">\n        <label class=\"sl\" data-sgb-background-dependent=\"\" data-off=\"false\"><span class=\"sl-hd\"><span>배경 흐림</span><output class=\"val\" data-sgb-setting-output=\"blurPx\">6px</output></span>\n<input class=\"rng\" type=\"range\" min=\"0\" max=\"22\" step=\"1\" value=\"6\" data-sgb-setting-input=\"blurPx\" data-def=\"6\" style=\"--p: 27.27272727272727%;\"></label>\n        <label class=\"sl\" data-sgb-background-dependent=\"\" data-off=\"false\"><span class=\"sl-hd\"><span>이미지 어둡게</span><output class=\"val\" data-sgb-setting-output=\"dim\">34%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0\" max=\"0.78\" step=\"0.01\" value=\"0.34\" data-sgb-setting-input=\"dim\" data-def=\"0.34\" style=\"--p: 43.58974358974359%;\"></label>\n        <label class=\"sl\" data-sgb-background-dependent=\"\" data-off=\"false\"><span class=\"sl-hd\"><span>이미지 확대/축소</span><output class=\"val\" data-sgb-setting-output=\"scale\">100%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.86\" max=\"1.28\" step=\"0.01\" value=\"1.0\" data-sgb-setting-input=\"scale\" data-def=\"1\" style=\"--p: 33.33333333333333%;\"></label>\n      </div>\n\n      </div></div><div class=\"lab\">채팅 UI</div>\n      <div class=\"card\">\n        <label class=\"sl\"><span class=\"sl-hd\"><span>UI 불투명도</span><output class=\"val\" data-sgb-setting-output=\"uiOpacity\">86%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.18\" max=\"1\" step=\"0.01\" value=\"0.86\" data-sgb-setting-input=\"uiOpacity\" data-def=\"0.86\" style=\"--p: 82.92682926829266%;\"></label>\n      </div>\n\n      <div class=\"lab\">소설형 가독성</div>\n      <div class=\"card\" data-sgb-novel-shade-controls=\"\">\n        <div class=\"row\"><span class=\"row-tx\"><b>소설 본문 가독성 배경</b><small>테마 밝기에 맞는 독서 영역을 본문 전체 뒤에 부드럽게 넣어요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"false\" data-sgb-bool-toggle=\"novelShadeEnabled\" data-def=\"false\"></button></div>\n        <div data-shade-body=\"\" data-off=\"true\"><label class=\"sl\"><span class=\"sl-hd\"><span>본문 배경 강도</span><output class=\"val\" data-sgb-setting-output=\"novelShadeOpacity\">45%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.05\" max=\"0.85\" step=\"0.01\" value=\"0.45\" data-sgb-setting-input=\"novelShadeOpacity\" data-def=\"0.45\" style=\"--p: 50.000000000000014%;\" disabled=\"\"></label></div>\n      </div>\n      <div class=\"status\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle><path d=\"M12 11v5M12 7.6v.1\"></path></svg><span data-sgb-novel-shade-status=\"\">검정 음영으로 이미지의 밝은 부분을 눌러 글씨를 또렷하게 보여요.</span></div>\n    </div>\n\n    <!-- ── 글자 ── -->\n    <div class=\"pane\" data-pane=\"text\">\n      <div class=\"lab\" style=\"margin-top:8px\">글자 색상</div>\n      <div class=\"card\" data-color-card=\"\" data-locked=\"true\">\n        <div class=\"row\" data-sgb-theme-color-toggle=\"\"><span class=\"row-tx\"><b>테마 색상 자동 적용<span class=\"lockpill\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2.5\"></rect><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"></path></svg>자동 색상 사용 중</span></b><small>색을 고르면 직접 설정으로 전환돼요. 다시 켜면 테마 색상으로 돌아가요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"themeRecommendedColorsEnabled\" data-def=\"true\"></button></div>\n        <div class=\"row\" style=\"min-height:0;padding:10px 0 4px\"><span class=\"row-tx\"><small style=\"margin:0\">직접 글자색</small></span></div>\n        <div class=\"lockable\" data-sgb-custom-color-controls=\"\" style=\"padding-bottom:6px\">\n          <div class=\"crow\"><span class=\"cl\">본문 글자색</span>\n<label class=\"cpick\" style=\"--c:#fafafa\"><input type=\"color\" value=\"#fafafa\" data-sgb-color-picker=\"textColor\" aria-label=\"본문 글자색\" data-def=\"#fafafa\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fafafa\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"textColor\" aria-label=\"본문 글자색 코드\" data-def=\"#fafafa\" disabled=\"\"></div>\n          <div class=\"crow\"><span class=\"cl\">묘사 글자색</span>\n<label class=\"cpick\" style=\"--c:#85837d\"><input type=\"color\" value=\"#85837d\" data-sgb-color-picker=\"emColor\" aria-label=\"묘사 글자색\" data-def=\"#85837d\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#85837d\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"emColor\" aria-label=\"묘사 글자색 코드\" data-def=\"#85837d\" disabled=\"\"></div>\n          <div class=\"crow\"><span class=\"cl\">강조 글자색</span>\n<label class=\"cpick\" style=\"--c:#fafafa\"><input type=\"color\" value=\"#fafafa\" data-sgb-color-picker=\"strongColor\" aria-label=\"강조 글자색\" data-def=\"#fafafa\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fafafa\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"strongColor\" aria-label=\"강조 글자색 코드\" data-def=\"#fafafa\" disabled=\"\"></div>\n        </div>\n      </div>\n\n      <div class=\"lab\">글자 모양</div>\n      \n<div class=\"card\">\n        <div class=\"grid2\">\n          <label class=\"sl\"><span class=\"sl-hd\"><span>글씨 크기</span><output class=\"val\" data-sgb-setting-output=\"textScale\">100%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.8\" max=\"1.2\" step=\"0.01\" value=\"1.0\" data-sgb-setting-input=\"textScale\" data-def=\"1\" style=\"--p: 50%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>코드블록 크기</span><output class=\"val\" data-sgb-setting-output=\"codeTextScale\">100%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.7\" max=\"1.2\" step=\"0.01\" value=\"1.0\" data-sgb-setting-input=\"codeTextScale\" data-def=\"1\" style=\"--p: 60.00000000000001%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>폰트 두께</span><output class=\"val\" data-sgb-setting-output=\"fontWeight\">400</output></span>\n<input class=\"rng\" type=\"range\" min=\"300\" max=\"900\" step=\"100\" value=\"400\" data-sgb-setting-input=\"fontWeight\" data-def=\"400\" style=\"--p: 16.666666666666664%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>행간</span><output class=\"val\" data-sgb-setting-output=\"lineHeight\">1.65배</output></span>\n<input class=\"rng\" type=\"range\" min=\"1.35\" max=\"2.1\" step=\"0.01\" value=\"1.65\" data-sgb-setting-input=\"lineHeight\" data-def=\"1.65\" style=\"--p: 39.99999999999997%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>자간</span><output class=\"val\" data-sgb-setting-output=\"letterSpacing\">0.00em</output></span>\n<input class=\"rng\" type=\"range\" min=\"-0.03\" max=\"0.08\" step=\"0.01\" value=\"0\" data-sgb-setting-input=\"letterSpacing\" data-def=\"0\" style=\"--p: 27.27272727272727%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>문단 간격</span><output class=\"val\" data-sgb-setting-output=\"paragraphSpacing\">0.70rem</output></span>\n<input class=\"rng\" type=\"range\" min=\"0\" max=\"1.6\" step=\"0.01\" value=\"0.7\" data-sgb-setting-input=\"paragraphSpacing\" data-def=\"0.7\" style=\"--p: 43.74999999999999%;\"></label>\n        </div>\n      </div>\n\n      <div class=\"lab\">웹폰트</div>\n      <div class=\"acc\" data-open=\"false\">\n        <button type=\"button\" class=\"acc-h\" data-acc=\"\" aria-expanded=\"false\"><span class=\"row-tx\"><b>사용자 웹폰트</b><small>@font-face · 폰트 파일 URL · @import</small></span><span class=\"fontval\" data-sgb-font-output=\"\">없음</span><span class=\"chev\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 9l6 6 6-6\"></path></svg></span></button>\n        <div class=\"acc-b\"><div class=\"acc-in\"><div class=\"acc-pad\">\n          <label class=\"fld\"><span>웹폰트</span><textarea class=\"ta\" spellcheck=\"false\" rows=\"3\" data-sgb-font-input=\"customFontCssUrl\" placeholder=\"@font-face {...} / .woff2 URL / @import url(...)\"></textarea></label>\n          <label class=\"fld\"><span>폰트 종류</span><select class=\"sel\" data-sgb-font-input=\"customFontFamily\"><option value=\"\">자동 감지</option><option>Mona12</option><option>MonaS12</option><option>MonaS12 Text KR</option></select></label>\n          <p class=\"help\">@font-face·폰트 파일 URL은 자동 적용돼요. @import/CSS URL은 가능한 경우 이름까지 자동 추정하고, Mona 계열은 종류를 직접 고를 수 있어요.</p>\n        </div></div></div>\n      </div>\n\n      <div class=\"lab\">웹폰트 적용 범위</div><div class=\"card\"><div class=\"row\"><span class=\"row-tx\"><b>입력창</b><small data-sgb-input-font-hint=\"\">작성 중인 메시지도 설정한 웹폰트를 사용해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-label=\"입력창 웹폰트\" aria-checked=\"false\" data-sgb-bool-toggle=\"inputFontEnabled\" data-def=\"false\"></button></div><div class=\"row\"><span class=\"row-tx\"><b>사이트 전체</b><small>메뉴·목록·버튼까지 크랙 화면 전체에 적용해요. 설정창·코드·수식은 그대로예요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-label=\"사이트 전체 웹폰트\" aria-checked=\"false\" data-sgb-bool-toggle=\"siteFontEnabled\" data-def=\"false\"></button></div></div>\n<div class=\"lab\">가독성</div>\n      <div class=\"card\">\n        <div class=\"row\"><span class=\"row-tx\"><b>글자 그림자</b><small>본문에 은은한 검정 그림자를 넣어요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"false\" data-sgb-bool-toggle=\"textShadowEnabled\" data-def=\"false\"></button></div>\n      </div>\n    </div>\n\n    <!-- ── 강조 ── -->\n    <div class=\"pane\" data-pane=\"hl\">\n      <div class=\"note\" data-sgb-highlight-color-lock-hint=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2.5\"></rect><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"></path></svg><span>색상칩이나 배경색·글자색을 누르면 팔레트가 열려요. 색을 고르면 직접 설정으로 전환돼요.</span><button type=\"button\" class=\"btn btn-gl\" data-goto=\"text\">글자 탭</button></div>\n      <div class=\"hl\" data-on=\"true\" data-hl=\"dialogueBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"dialogue\" style=\"background: rgba(178, 154, 166, 0.34); color: rgb(253, 251, 252);\">“어서 와.”</span></span><span class=\"row-tx\"><b>대사 배경</b><small>\"\" / “” / 「」 / ❝❞ 대사를 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"dialogueBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"dialogueBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#b29aa6\"><input type=\"color\" value=\"#b29aa6\" data-sgb-color-picker=\"dialogueBg\" aria-label=\"배경색\" data-def=\"#b29aa6\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#b29aa6\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"dialogueBg\" aria-label=\"배경색 코드\" data-def=\"#b29aa6\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"dialogueTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#fdfbfc\"><input type=\"color\" value=\"#fdfbfc\" data-sgb-color-picker=\"dialogueTextColor\" aria-label=\"글자색\" data-def=\"#fdfbfc\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fdfbfc\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"dialogueTextColor\" aria-label=\"글자색 코드\" data-def=\"#fdfbfc\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"thoughtBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"thought\" style=\"background: rgba(168, 154, 166, 0.3); color: rgb(244, 238, 241);\">‘글쎄…’</span></span><span class=\"row-tx\"><b>생각 배경</b><small>' ' / ‘ ’ 작은따옴표를 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"thoughtBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"thoughtBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#a89aa6\"><input type=\"color\" value=\"#a89aa6\" data-sgb-color-picker=\"thoughtBg\" aria-label=\"배경색\" data-def=\"#a89aa6\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#a89aa6\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"thoughtBg\" aria-label=\"배경색 코드\" data-def=\"#a89aa6\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"thoughtTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#f4eef1\"><input type=\"color\" value=\"#f4eef1\" data-sgb-color-picker=\"thoughtTextColor\" aria-label=\"글자색\" data-def=\"#f4eef1\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#f4eef1\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"thoughtTextColor\" aria-label=\"글자색 코드\" data-def=\"#f4eef1\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"italicBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"italic\" style=\"background: rgba(232, 224, 228, 0.26); color: rgb(132, 130, 126);\"><i>흔들렸다</i></span></span><span class=\"row-tx\"><b>이탤릭 배경</b><small>*이탤릭*으로 렌더된 부분만 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"italicBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"italicBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#e8e0e4\"><input type=\"color\" value=\"#e8e0e4\" data-sgb-color-picker=\"italicBg\" aria-label=\"배경색\" data-def=\"#e8e0e4\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#e8e0e4\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"italicBg\" aria-label=\"배경색 코드\" data-def=\"#e8e0e4\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"italicTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#84827e\"><input type=\"color\" value=\"#84827e\" data-sgb-color-picker=\"italicTextColor\" aria-label=\"글자색\" data-def=\"#84827e\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#84827e\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"italicTextColor\" aria-label=\"글자색 코드\" data-def=\"#84827e\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"strongBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"strong\" style=\"background: rgba(240, 224, 232, 0.62); color: rgb(250, 250, 250);\"><b>손상 없음</b></span></span><span class=\"row-tx\"><b>굵게 배경</b><small>**굵게**로 렌더된 부분만 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"strongBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"strongBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#f0e0e8\"><input type=\"color\" value=\"#f0e0e8\" data-sgb-color-picker=\"strongBg\" aria-label=\"배경색\" data-def=\"#f0e0e8\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#f0e0e8\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"strongBg\" aria-label=\"배경색 코드\" data-def=\"#f0e0e8\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"strongBgTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#fafafa\"><input type=\"color\" value=\"#fafafa\" data-sgb-color-picker=\"strongBgTextColor\" aria-label=\"글자색\" data-def=\"#fafafa\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fafafa\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"strongBgTextColor\" aria-label=\"글자색 코드\" data-def=\"#fafafa\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"codeBlockDecorEnabled\"><div class=\"hl-top\"><span class=\"demo\"><span class=\"code\">✧ INFO</span></span><span class=\"row-tx\"><b>코드블럭 꾸미기</b><small>추가테마의 테두리·헤더·작은 장식을 켜거나 꺼요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"codeBlockDecorEnabled\" data-def=\"true\"></button></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"codeBlockBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span class=\"code\" data-demo=\"code\" style=\"background: rgba(200, 166, 182, 0.24);\">zone: 7-B</span></span><span class=\"row-tx\"><b>코드블록 배경</b><small>코드블록 박스 배경을 켜거나 꺼요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"codeBlockBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"codeAccent\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#c8a6b6\"><input type=\"color\" value=\"#c8a6b6\" data-sgb-color-picker=\"codeAccent\" aria-label=\"배경색\" data-def=\"#c8a6b6\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#c8a6b6\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"codeAccent\" aria-label=\"배경색 코드\" data-def=\"#c8a6b6\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"markdownDecorEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span class=\"md\"><i>◆ 제목</i><u>인용문</u></span></span><span class=\"row-tx\"><b>마크다운 꾸미기</b><small>제목·인용문·목록·구분선·링크·표 등 렌더된 마크다운을 테마톤으로 꾸며요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"markdownDecorEnabled\" data-def=\"true\"></button></div></div>\n    </div>\n  </div>\n\n  <div class=\"selbar\" data-sgb-style-selbar=\"\" aria-live=\"polite\">\n    <span class=\"tsw\" data-sel-sw=\"\"></span>\n    <span class=\"sx\"><small>현재 테마</small><b data-sel-name=\"\"></b></span>\n    <span class=\"pals\" data-sel-pals=\"\" role=\"radiogroup\" aria-label=\"팔레트\"></span>\n  </div>\n  <footer class=\"ft\">\n    <button type=\"button\" class=\"btn btn-gl\" data-sgb-settings-reset=\"\" data-sgb-reset-state=\"idle\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 12a8 8 0 1 0 2.4-5.7M4 4v4.4h4.4\"></path></svg><span>전체 초기화</span></button>\n    <button type=\"button\" class=\"btn btn-pri\" data-sgb-settings-close=\"\" data-act=\"close\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle><path d=\"M8 12.3l2.8 2.8L16.3 9.5\"></path></svg>닫기</button>\n  </footer>\n</section>";
+    modal.innerHTML = "<section class=\"lg-panel sgb-settings-panel\" role=\"dialog\" aria-modal=\"true\" aria-label=\"배경·테마 설정\" data-sgb-settings-modal=\"\">\n  <header class=\"hd\" data-sgb-settings-drag-handle=\"\" title=\"드래그해서 이동\">\n    <div class=\"hd-tx\"><b>배경·테마 설정</b><span>방 이미지와 채팅 화면 스타일을 설정해요.</span></div>\n    <button type=\"button\" class=\"ibtn\" aria-label=\"닫기\" data-sgb-settings-close=\"\" data-act=\"close\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><path d=\"M6 6l12 12M18 6L6 18\"></path></svg></button>\n  </header>\n\n  <nav class=\"seg tabs\" role=\"tablist\" data-seg=\"tabs\" data-ready=\"true\">\n    <span class=\"seg-ind\" aria-hidden=\"true\"></span>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"true\" data-sgb-tab=\"theme\" tabindex=\"0\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2z\"></path><circle cx=\"7.5\" cy=\"11\" r=\"1.1\" fill=\"currentColor\"></circle><circle cx=\"10.5\" cy=\"7.2\" r=\"1.1\" fill=\"currentColor\"></circle><circle cx=\"15\" cy=\"7.6\" r=\"1.1\" fill=\"currentColor\"></circle></svg><span>테마</span></button>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"false\" data-sgb-tab=\"bg\" tabindex=\"-1\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><circle cx=\"9\" cy=\"9.5\" r=\"1.8\"></circle><path d=\"M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.3\"></path></svg><span>배경</span></button>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"false\" data-sgb-tab=\"text\" tabindex=\"-1\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19L9 5l5 14M5.8 14h6.4\"></path><path d=\"M20 19v-4.2a2.8 2.8 0 0 0-5.3-1.2M20 16.4c-1.6-.5-4.6-.4-4.6 1.4 0 1.9 3.2 1.8 4.6-.2\"></path></svg><span>글자</span></button>\n    <button type=\"button\" class=\"seg-btn\" role=\"tab\" aria-selected=\"false\" data-sgb-tab=\"hl\" tabindex=\"-1\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14.5 4.5l5 5L10 19H5v-5z\"></path><path d=\"M12.5 6.5l5 5M4 21h16\"></path></svg><span>강조</span></button>\n  </nav>\n\n  <div class=\"body\">\n    <!-- ── 테마 ── -->\n    <div class=\"pane on\" data-pane=\"theme\">\n      <div class=\"tools\">\n        <label class=\"search\" data-has=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"6.5\"></circle><path d=\"M16 16l4 4\"></path></svg><input type=\"search\" placeholder=\"테마 이름·설명 검색\" aria-label=\"테마 검색\" data-q=\"\"><button type=\"button\" class=\"clr\" aria-label=\"검색어 지우기\" data-clr=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><path d=\"M6 6l12 12M18 6L6 18\"></path></svg></button></label>\n        <div class=\"seg mini\" data-seg=\"filter\" data-ready=\"true\">\n          <span class=\"seg-ind\" aria-hidden=\"true\"></span>\n          <button type=\"button\" class=\"seg-btn\" aria-selected=\"true\" data-f=\"all\" tabindex=\"0\">전체 <em data-cnt-all=\"\">31</em></button>\n          <button type=\"button\" class=\"seg-btn\" aria-selected=\"false\" data-f=\"fav\" tabindex=\"-1\">★ <em data-cnt-fav=\"\">3</em></button>\n        </div>\n      </div>\n      <div class=\"card\" style=\"padding:0;margin-top:10px\"><div class=\"tlist sgb-style-options\" role=\"radiogroup\" aria-label=\"UI 스타일\" data-tlist=\"\"></div></div>\n      <div class=\"lab\">채팅 꾸미기</div>\n      <div class=\"card\">\n        <div class=\"row\"><span class=\"row-tx\"><b>대화형 하단 장식</b><small>추가 테마의 말풍선 아래에 무늬와 작은 장식을 표시해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"chatTrimEnabled\" data-def=\"true\"></button></div>\n        <div class=\"row\"><span class=\"row-tx\"><b>입력 버튼 변경</b><small>전송 버튼을 테마에 맞는 모양으로 바꿔요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"false\" data-sgb-bool-toggle=\"sendButtonShapeEnabled\" data-def=\"false\"></button></div>\n      </div>\n    </div>\n\n    <!-- ── 배경 ── -->\n    <div class=\"pane\" data-pane=\"bg\">\n      <div class=\"lab\">방 이미지</div>\n      <div class=\"card img-card\">\n        <div class=\"img-hd\">\n          <span class=\"row-tx\"><b>배경 이미지 보기</b><small>꺼도 UI 테마와 글자 설정은 유지돼요.</small></span>\n          <button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-modal-toggle=\"\" data-def=\"true\"></button>\n        </div>\n        <div data-sgb-room-image-card=\"\" data-off=\"false\">\n          <div class=\"thumb\" data-has=\"false\">\n            <span class=\"ph-img\" data-thumb=\"\"></span>\n            <span class=\"meta\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><circle cx=\"9\" cy=\"9.5\" r=\"1.8\"></circle><path d=\"M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.3\"></path></svg><b data-sgb-room-image-status=\"\">이 방에 선택된 이미지 없음</b></span>\n            <span class=\"empty\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><circle cx=\"9\" cy=\"9.5\" r=\"1.8\"></circle><path d=\"M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.3\"></path></svg>이 방에 선택된 이미지 없음</span>\n          </div>\n          <div class=\"img-act\">\n            <button type=\"button\" class=\"btn btn-pri\" data-sgb-image-pick=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"4\"></rect><path d=\"M12 9v6M9 12h6\"></path></svg>이미지 선택</button>\n            <button type=\"button\" class=\"btn btn-gl danger\" data-sgb-image-remove=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12\"></path></svg>제거</button>\n          </div>\n          <input type=\"file\" accept=\"image/*\" data-sgb-image-file=\"\" hidden=\"\">\n        </div>\n      </div>\n\n      <div data-sgb-image-adjust data-open=\"true\"><div><div class=\"lab\">이미지 조절</div>\n      <div class=\"card\">\n        <label class=\"sl\" data-sgb-background-dependent=\"\" data-off=\"false\"><span class=\"sl-hd\"><span>배경 흐림</span><output class=\"val\" data-sgb-setting-output=\"blurPx\">6px</output></span>\n<input class=\"rng\" type=\"range\" min=\"0\" max=\"22\" step=\"1\" value=\"6\" data-sgb-setting-input=\"blurPx\" data-def=\"6\" style=\"--p: 27.27272727272727%;\"></label>\n        <label class=\"sl\" data-sgb-background-dependent=\"\" data-off=\"false\"><span class=\"sl-hd\"><span>이미지 어둡게</span><output class=\"val\" data-sgb-setting-output=\"dim\">34%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0\" max=\"0.78\" step=\"0.01\" value=\"0.34\" data-sgb-setting-input=\"dim\" data-def=\"0.34\" style=\"--p: 43.58974358974359%;\"></label>\n        <label class=\"sl\" data-sgb-background-dependent=\"\" data-off=\"false\"><span class=\"sl-hd\"><span>이미지 확대/축소</span><output class=\"val\" data-sgb-setting-output=\"scale\">100%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.86\" max=\"1.28\" step=\"0.01\" value=\"1.0\" data-sgb-setting-input=\"scale\" data-def=\"1\" style=\"--p: 33.33333333333333%;\"></label>\n      </div>\n\n      </div></div><div class=\"lab\">채팅 UI</div>\n      <div class=\"card\">\n        <label class=\"sl\"><span class=\"sl-hd\"><span>UI 불투명도</span><output class=\"val\" data-sgb-setting-output=\"uiOpacity\">86%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.18\" max=\"1\" step=\"0.01\" value=\"0.86\" data-sgb-setting-input=\"uiOpacity\" data-def=\"0.86\" style=\"--p: 82.92682926829266%;\"></label>\n      </div>\n\n      <div class=\"lab\">소설형 가독성</div>\n      <div class=\"card\" data-sgb-novel-shade-controls=\"\">\n        <div class=\"row\"><span class=\"row-tx\"><b>소설 본문 가독성 배경</b><small>테마 밝기에 맞는 독서 영역을 본문 전체 뒤에 부드럽게 넣어요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"false\" data-sgb-bool-toggle=\"novelShadeEnabled\" data-def=\"false\"></button></div>\n        <div data-shade-body=\"\" data-off=\"true\"><label class=\"sl\"><span class=\"sl-hd\"><span>본문 배경 강도</span><output class=\"val\" data-sgb-setting-output=\"novelShadeOpacity\">45%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.05\" max=\"0.85\" step=\"0.01\" value=\"0.45\" data-sgb-setting-input=\"novelShadeOpacity\" data-def=\"0.45\" style=\"--p: 50.000000000000014%;\" disabled=\"\"></label></div>\n      </div>\n      <div class=\"status\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle><path d=\"M12 11v5M12 7.6v.1\"></path></svg><span data-sgb-novel-shade-status=\"\">검정 음영으로 이미지의 밝은 부분을 눌러 글씨를 또렷하게 보여요.</span></div>\n    </div>\n\n    <!-- ── 글자 ── -->\n    <div class=\"pane\" data-pane=\"text\">\n      <div class=\"lab\" style=\"margin-top:8px\">글자 색상</div>\n      <div class=\"card\" data-color-card=\"\" data-locked=\"true\">\n        <div class=\"row\" data-sgb-theme-color-toggle=\"\"><span class=\"row-tx\"><b>테마 색상 자동 적용<span class=\"lockpill\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2.5\"></rect><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"></path></svg>자동 색상 사용 중</span></b><small>색을 고르면 직접 설정으로 전환돼요. 다시 켜면 테마 색상으로 돌아가요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"themeRecommendedColorsEnabled\" data-def=\"true\"></button></div>\n        <div class=\"row\" style=\"min-height:0;padding:10px 0 4px\"><span class=\"row-tx\"><small style=\"margin:0\">직접 글자색</small></span></div>\n        <div class=\"lockable\" data-sgb-custom-color-controls=\"\" style=\"padding-bottom:6px\">\n          <div class=\"crow\"><span class=\"cl\">본문 글자색</span>\n<label class=\"cpick\" style=\"--c:#fafafa\"><input type=\"color\" value=\"#fafafa\" data-sgb-color-picker=\"textColor\" aria-label=\"본문 글자색\" data-def=\"#fafafa\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fafafa\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"textColor\" aria-label=\"본문 글자색 코드\" data-def=\"#fafafa\" disabled=\"\"></div>\n          <div class=\"crow\"><span class=\"cl\">묘사 글자색</span>\n<label class=\"cpick\" style=\"--c:#85837d\"><input type=\"color\" value=\"#85837d\" data-sgb-color-picker=\"emColor\" aria-label=\"묘사 글자색\" data-def=\"#85837d\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#85837d\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"emColor\" aria-label=\"묘사 글자색 코드\" data-def=\"#85837d\" disabled=\"\"></div>\n          <div class=\"crow\"><span class=\"cl\">강조 글자색</span>\n<label class=\"cpick\" style=\"--c:#fafafa\"><input type=\"color\" value=\"#fafafa\" data-sgb-color-picker=\"strongColor\" aria-label=\"강조 글자색\" data-def=\"#fafafa\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fafafa\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"strongColor\" aria-label=\"강조 글자색 코드\" data-def=\"#fafafa\" disabled=\"\"></div>\n        </div>\n      </div>\n\n      <div class=\"lab\">글자 모양</div>\n      \n<div class=\"card\">\n        <div class=\"grid2\">\n          <label class=\"sl\"><span class=\"sl-hd\"><span>글씨 크기</span><output class=\"val\" data-sgb-setting-output=\"textScale\">100%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.8\" max=\"1.2\" step=\"0.01\" value=\"1.0\" data-sgb-setting-input=\"textScale\" data-def=\"1\" style=\"--p: 50%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>코드블록 크기</span><output class=\"val\" data-sgb-setting-output=\"codeTextScale\">100%</output></span>\n<input class=\"rng\" type=\"range\" min=\"0.7\" max=\"1.2\" step=\"0.01\" value=\"1.0\" data-sgb-setting-input=\"codeTextScale\" data-def=\"1\" style=\"--p: 60.00000000000001%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>폰트 두께</span><output class=\"val\" data-sgb-setting-output=\"fontWeight\">400</output></span>\n<input class=\"rng\" type=\"range\" min=\"300\" max=\"900\" step=\"100\" value=\"400\" data-sgb-setting-input=\"fontWeight\" data-def=\"400\" style=\"--p: 16.666666666666664%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>행간</span><output class=\"val\" data-sgb-setting-output=\"lineHeight\">1.65배</output></span>\n<input class=\"rng\" type=\"range\" min=\"1.35\" max=\"2.1\" step=\"0.01\" value=\"1.65\" data-sgb-setting-input=\"lineHeight\" data-def=\"1.65\" style=\"--p: 39.99999999999997%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>자간</span><output class=\"val\" data-sgb-setting-output=\"letterSpacing\">0.00em</output></span>\n<input class=\"rng\" type=\"range\" min=\"-0.03\" max=\"0.08\" step=\"0.01\" value=\"0\" data-sgb-setting-input=\"letterSpacing\" data-def=\"0\" style=\"--p: 27.27272727272727%;\"></label>\n          <label class=\"sl\"><span class=\"sl-hd\"><span>문단 간격</span><output class=\"val\" data-sgb-setting-output=\"paragraphSpacing\">0.70rem</output></span>\n<input class=\"rng\" type=\"range\" min=\"0\" max=\"1.6\" step=\"0.01\" value=\"0.7\" data-sgb-setting-input=\"paragraphSpacing\" data-def=\"0.7\" style=\"--p: 43.74999999999999%;\"></label>\n        </div>\n      </div>\n\n      <div class=\"lab\">웹폰트</div>\n      <div class=\"acc\" data-open=\"false\">\n        <button type=\"button\" class=\"acc-h\" data-acc=\"\" aria-expanded=\"false\"><span class=\"row-tx\"><b>사용자 웹폰트</b><small>@font-face · 폰트 파일 URL · @import</small></span><span class=\"fontval\" data-sgb-font-output=\"\">없음</span><span class=\"chev\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 9l6 6 6-6\"></path></svg></span></button>\n        <div class=\"acc-b\"><div class=\"acc-in\"><div class=\"acc-pad\">\n          <label class=\"fld\"><span>웹폰트</span><textarea class=\"ta\" spellcheck=\"false\" rows=\"3\" data-sgb-font-input=\"customFontCssUrl\" placeholder=\"@font-face {...} / .woff2 URL / @import url(...)\"></textarea></label>\n          <label class=\"fld\"><span>폰트 종류</span><select class=\"sel\" data-sgb-font-input=\"customFontFamily\"><option value=\"\">자동 감지</option><option>Mona12</option><option>MonaS12</option><option>MonaS12 Text KR</option></select></label>\n          <p class=\"help\">@font-face·폰트 파일 URL은 자동 적용돼요. @import/CSS URL은 가능한 경우 이름까지 자동 추정하고, Mona 계열은 종류를 직접 고를 수 있어요.</p>\n        </div></div></div>\n      </div>\n\n      <div class=\"lab\">웹폰트 적용 범위</div><div class=\"card\"><div class=\"row\"><span class=\"row-tx\"><b>입력창</b><small data-sgb-input-font-hint=\"\">작성 중인 메시지도 설정한 웹폰트를 사용해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-label=\"입력창 웹폰트\" aria-checked=\"false\" data-sgb-bool-toggle=\"inputFontEnabled\" data-def=\"false\"></button></div><div class=\"row\"><span class=\"row-tx\"><b>사이트 전체</b><small>메뉴·목록·버튼까지 크랙 화면 전체에 적용해요. 설정창·코드·수식은 그대로예요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-label=\"사이트 전체 웹폰트\" aria-checked=\"false\" data-sgb-bool-toggle=\"siteFontEnabled\" data-def=\"false\"></button></div></div>\n<div class=\"lab\">가독성</div>\n      <div class=\"card\">\n        <div class=\"row\"><span class=\"row-tx\"><b>글자 그림자</b><small>본문에 은은한 검정 그림자를 넣어요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"false\" data-sgb-bool-toggle=\"textShadowEnabled\" data-def=\"false\"></button></div>\n      </div>\n    </div>\n\n    <!-- ── 강조 ── -->\n    <div class=\"pane\" data-pane=\"hl\">\n      <div class=\"note\" data-sgb-highlight-color-lock-hint=\"\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2.5\"></rect><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"></path></svg><span>색상칩이나 배경색·글자색을 누르면 팔레트가 열려요. 색을 고르면 직접 설정으로 전환돼요.</span><button type=\"button\" class=\"btn btn-gl\" data-goto=\"text\">글자 탭</button></div>\n      <div class=\"hl\" data-on=\"true\" data-hl=\"dialogueBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"dialogue\" style=\"background: rgba(178, 154, 166, 0.34); color: rgb(253, 251, 252);\">“어서 와.”</span></span><span class=\"row-tx\"><b>대사 배경</b><small>\"\" / “” / 「」 / ❝❞ 대사를 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"dialogueBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"dialogueBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#b29aa6\"><input type=\"color\" value=\"#b29aa6\" data-sgb-color-picker=\"dialogueBg\" aria-label=\"배경색\" data-def=\"#b29aa6\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#b29aa6\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"dialogueBg\" aria-label=\"배경색 코드\" data-def=\"#b29aa6\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"dialogueTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#fdfbfc\"><input type=\"color\" value=\"#fdfbfc\" data-sgb-color-picker=\"dialogueTextColor\" aria-label=\"글자색\" data-def=\"#fdfbfc\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fdfbfc\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"dialogueTextColor\" aria-label=\"글자색 코드\" data-def=\"#fdfbfc\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"thoughtBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"thought\" style=\"background: rgba(168, 154, 166, 0.3); color: rgb(244, 238, 241);\">‘글쎄…’</span></span><span class=\"row-tx\"><b>생각 배경</b><small>' ' / ‘ ’ 작은따옴표를 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"thoughtBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"thoughtBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#a89aa6\"><input type=\"color\" value=\"#a89aa6\" data-sgb-color-picker=\"thoughtBg\" aria-label=\"배경색\" data-def=\"#a89aa6\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#a89aa6\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"thoughtBg\" aria-label=\"배경색 코드\" data-def=\"#a89aa6\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"thoughtTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#f4eef1\"><input type=\"color\" value=\"#f4eef1\" data-sgb-color-picker=\"thoughtTextColor\" aria-label=\"글자색\" data-def=\"#f4eef1\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#f4eef1\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"thoughtTextColor\" aria-label=\"글자색 코드\" data-def=\"#f4eef1\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"italicBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"italic\" style=\"background: rgba(232, 224, 228, 0.26); color: rgb(132, 130, 126);\"><i>흔들렸다</i></span></span><span class=\"row-tx\"><b>이탤릭 배경</b><small>*이탤릭*으로 렌더된 부분만 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"italicBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"italicBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#e8e0e4\"><input type=\"color\" value=\"#e8e0e4\" data-sgb-color-picker=\"italicBg\" aria-label=\"배경색\" data-def=\"#e8e0e4\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#e8e0e4\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"italicBg\" aria-label=\"배경색 코드\" data-def=\"#e8e0e4\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"italicTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#84827e\"><input type=\"color\" value=\"#84827e\" data-sgb-color-picker=\"italicTextColor\" aria-label=\"글자색\" data-def=\"#84827e\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#84827e\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"italicTextColor\" aria-label=\"글자색 코드\" data-def=\"#84827e\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"strongBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span data-demo=\"strong\" style=\"background: rgba(240, 224, 232, 0.62); color: rgb(250, 250, 250);\"><b>손상 없음</b></span></span><span class=\"row-tx\"><b>굵게 배경</b><small>**굵게**로 렌더된 부분만 감지해요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"strongBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"strongBg\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#f0e0e8\"><input type=\"color\" value=\"#f0e0e8\" data-sgb-color-picker=\"strongBg\" aria-label=\"배경색\" data-def=\"#f0e0e8\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#f0e0e8\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"strongBg\" aria-label=\"배경색 코드\" data-def=\"#f0e0e8\" disabled=\"\"></div><div class=\"crow\" data-sgb-highlight-color-row=\"strongBgTextColor\"><span class=\"cl\">글자색</span>\n<label class=\"cpick\" style=\"--c:#fafafa\"><input type=\"color\" value=\"#fafafa\" data-sgb-color-picker=\"strongBgTextColor\" aria-label=\"글자색\" data-def=\"#fafafa\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#fafafa\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"strongBgTextColor\" aria-label=\"글자색 코드\" data-def=\"#fafafa\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"codeBlockDecorEnabled\"><div class=\"hl-top\"><span class=\"demo\"><span class=\"code\">✧ INFO</span></span><span class=\"row-tx\"><b>코드블럭 꾸미기</b><small>추가테마의 테두리·헤더·작은 장식을 켜거나 꺼요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"codeBlockDecorEnabled\" data-def=\"true\"></button></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"codeBlockBgEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span class=\"code\" data-demo=\"code\" style=\"background: rgba(200, 166, 182, 0.24);\">zone: 7-B</span></span><span class=\"row-tx\"><b>코드블록 배경</b><small>코드블록 박스 배경을 켜거나 꺼요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"codeBlockBgEnabled\" data-def=\"true\"></button></div><div class=\"hl-c\" data-locked=\"true\"><div><div class=\"inner lockable\" data-sgb-custom-color-controls=\"\"><div class=\"crow\" data-sgb-highlight-color-row=\"codeAccent\"><span class=\"cl\">배경색</span>\n<label class=\"cpick\" style=\"--c:#c8a6b6\"><input type=\"color\" value=\"#c8a6b6\" data-sgb-color-picker=\"codeAccent\" aria-label=\"배경색\" data-def=\"#c8a6b6\" disabled=\"\"></label>\n<input class=\"chex\" type=\"text\" value=\"#c8a6b6\" spellcheck=\"false\" maxlength=\"7\" data-sgb-color-code=\"codeAccent\" aria-label=\"배경색 코드\" data-def=\"#c8a6b6\" disabled=\"\"></div></div></div></div></div>\n<div class=\"hl\" data-on=\"true\" data-hl=\"markdownDecorEnabled\">\n<div class=\"hl-top\"><span class=\"demo\"><span class=\"md\"><i>◆ 제목</i><u>인용문</u></span></span><span class=\"row-tx\"><b>마크다운 꾸미기</b><small>제목·인용문·목록·구분선·링크·표 등 렌더된 마크다운을 테마톤으로 꾸며요.</small></span><button type=\"button\" class=\"sw\" role=\"switch\" aria-checked=\"true\" data-sgb-bool-toggle=\"markdownDecorEnabled\" data-def=\"true\"></button></div></div>\n    </div>\n  </div>\n\n  <div class=\"selbar\" data-sgb-style-selbar=\"\" aria-live=\"polite\">\n    <span class=\"tsw\" data-sel-sw=\"\"></span>\n    <span class=\"sx\"><small>현재 테마</small><b data-sel-name=\"\"></b></span>\n    <span class=\"pals\" data-sel-pals=\"\" role=\"radiogroup\" aria-label=\"팔레트\"></span>\n  </div>\n  <footer class=\"ft\">\n    <button type=\"button\" class=\"btn btn-gl\" data-sgb-settings-reset=\"\" data-sgb-reset-state=\"idle\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 12a8 8 0 1 0 2.4-5.7M4 4v4.4h4.4\"></path></svg><span>전체 초기화</span></button>\n    <button type=\"button\" class=\"btn btn-pri\" data-sgb-settings-close=\"\" data-act=\"close\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle><path d=\"M8 12.3l2.8 2.8L16.3 9.5\"></path></svg>닫기</button>\n  </footer>\n</section>";
     installInlineColorPalette(modal);
     installLiquidSettings(modal, true);
     installThemeArtControls(modal);
@@ -6990,7 +7140,7 @@ function createSettingsModal() {
         fontOutput.textContent = getChatFontLabel(settings);
       }
 
-      ['inputFontEnabled', 'siteFontEnabled', 'themeRecommendedColorsEnabled', 'textShadowEnabled', 'novelShadeEnabled', 'dialogueBgEnabled', 'thoughtBgEnabled', 'italicBgEnabled', 'strongBgEnabled', 'codeBlockBgEnabled', 'codeBlockDecorEnabled', 'markdownDecorEnabled', 'sendButtonShapeEnabled'].forEach(key => {
+      ['inputFontEnabled', 'siteFontEnabled', 'themeRecommendedColorsEnabled', 'textShadowEnabled', 'novelShadeEnabled', 'dialogueBgEnabled', 'thoughtBgEnabled', 'italicBgEnabled', 'strongBgEnabled', 'codeBlockBgEnabled', 'codeBlockDecorEnabled', 'markdownDecorEnabled', 'chatTrimEnabled', 'sendButtonShapeEnabled'].forEach(key => {
         syncSwitch(
           modal.querySelector(`[data-sgb-bool-toggle="${key}"]`),
           modal.querySelector(`[data-sgb-bool-thumb="${key}"]`),
@@ -9126,7 +9276,10 @@ function createSettingsModal() {
 
   function decorateLayout() {
     const now = Date.now();
-    if (now - Number(state.__sgbDecorateAt || 0) < 80) return;
+    // A quick change from a built-in theme must restore the first and last
+    // chat decorations even when the previous layout ran in the same frame.
+    if (state.decoratedStyle === CONFIG.uiStyle && now - Number(state.__sgbDecorateAt || 0) < 80) return;
+    state.decoratedStyle = CONFIG.uiStyle;
     state.__sgbDecorateAt = now;
 
     if (removeSettingsRowIfOutsideRoom()) {
