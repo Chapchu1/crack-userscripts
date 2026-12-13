@@ -1,13 +1,15 @@
 // ==UserScript==
-// @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
+// @name         Crack Custom Room · 내 이미지 배경
 // @namespace    crack-custom-room-background
-// @version      4.3.1.2
-// @description  4.3.1.1: 원작자 4.3.1 전송 버튼 모양 선택·렌더링 최적화 통합. 기존/추가 테마 분류·사용자 테마 44종·장식선·따옴표 강조·기존 UI 유지.
+// @version      4.3.2
+// @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
 // @grant        none
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js
 // @updateURL    https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.meta.js
+// @homepageURL  https://github.com/Chapchu1/crack-userscripts
+// @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
 // 2026-10-08: “…” 대사 배경의 Text 노드 필터 누락 수정. 설정 안내와 업데이트 버전을 함께 반영.
@@ -55,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.1.2';
+  const VERSION = '4.3.2';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -1602,11 +1604,11 @@
     textShadowEnabled: false,
     customFontCssUrl: '',
     customFontFamily: '',
-    inputFontEnabled: false,
+    inputFontEnabled: true,
     siteFontEnabled: false,
     textScale: 1.00,
     codeTextScale: 1.00,
-    fontWeight: 400,
+    fontWeight: 300,
     lineHeight: 1.65,
     letterSpacing: 0,
     paragraphSpacing: 0.70,
@@ -3631,6 +3633,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
   }
 
   function getEffectiveCustomFontFamily(settings = CONFIG) {
+    if (!String(settings.customFontCssUrl||'').trim()&&!String(settings.customFontFamily||'').trim())return 'GangwonEducationModuche';
     const explicit = normalizeCustomFontFamily(settings.customFontFamily);
     if (explicit) return explicit;
 
@@ -4060,7 +4063,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
       strongBgTextColor: normalizeHexColor(raw.strongBgTextColor, defaults.strongBgTextColor),
       textShadowEnabled: raw.textShadowEnabled === undefined ? defaults.textShadowEnabled : raw.textShadowEnabled !== false,
       customFontCssUrl: normalizeCustomFontCssUrl(raw.customFontCssUrl || ''),
-      inputFontEnabled: raw.inputFontEnabled === true,
+      inputFontEnabled: raw.inputFontEnabled !== false,
       siteFontEnabled: raw.siteFontEnabled === true,
       sendButtonShapeEnabled: raw.sendButtonShapeEnabled === true,
       customFontFamily: normalizeCustomFontFamily(raw.customFontFamily || ''),
@@ -4245,8 +4248,8 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     const patterns = [
       { kind: 'episode', re: /^\/stories\/([^/]+)\/episodes\/([^/?#]+)/i, roomIndex: 2 },
       { kind: 'episode', re: /^\/episodes\/([^/?#]+)/i, roomIndex: 1 },
-      { kind: 'chat', re: /^\/characters\/([^/]+)\/chats\/([^/?#]+)/i, roomIndex: 2 },
-      { kind: 'chat', re: /^\/chats\/([^/?#]+)/i, roomIndex: 1 },
+      { kind: 'chat', re: /^\/characters\/([^/]+)\/chats?\/([^/?#]+)/i, roomIndex: 2 },
+      { kind: 'chat', re: /^\/(?:chats?|character-chats)\/([^/?#]+)/i, roomIndex: 1 },
       { kind: 'chat', re: /^\/u\/([^/]+)\/c\/([^/?#]+)/i, roomIndex: 2 }
     ];
 
@@ -4666,7 +4669,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
   }
 
   function protectBackgroundNavigation() {
-    const main = document.querySelector('main'), sidebar = findNativeBackgroundSidebar();
+    const main = chuChatMain(), sidebar = findNativeBackgroundSidebar();
     if (!isRoomPath() || !main || !sidebar) { clearBackgroundNavigationProtection(); return; }
     let branch = sidebar;
     while (branch.parentElement && !branch.parentElement.contains(main)) branch = branch.parentElement;
@@ -4691,8 +4694,96 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     if (branch.style.getPropertyValue('--sgb-nav-z') !== String(level)) branch.style.setProperty('--sgb-nav-z', String(level));
   }
 
+  // A character chat may be a role=main panel. Prefer the mounted conversation
+  // over a hidden, previous SPA page or a second navigation landmark.
+  const chuMainSelector='main,[role="main"],[data-testid="chat-room"],[data-testid="character-chat"]';
+  const chuMessageSelector='[data-message-group-id],[data-message-id],.wrtn-markdown,[data-testid="message-list"],[data-testid="virtuoso-item-list"],.csp-generated-scene-image';
+  const chuExclude='aside,nav,[role="navigation"],[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper],.bg-sidebar,[data-crack-ui-chat-list-panel],#sgb-bg-settings-modal,#cmu-settings-panel,#wish-rp-root,[data-cmu-addon-ui],[hidden],[aria-hidden="true"]';
+  let chuHost=null, chuFrame=0, chuMarked=new Set(),chuSceneNodes=new WeakMap();
+  function chuChatMain() {
+    const hosts=document.querySelectorAll(chuMainSelector);
+    if(hosts.length===1 && !hosts[0].closest(chuExclude))return hosts[0];
+    let best=null,priority=-1;
+    for(const node of hosts){
+      if(node.closest(chuExclude)||node.getClientRects().length===0)continue;
+      const score=(node.querySelector('.__chat_input_textarea,textarea[placeholder*="메시지"],[contenteditable="true"].ProseMirror')?4:0)+(node.querySelector(chuMessageSelector)?2:0)+(node.matches('main')?1:0);
+      if(score>=priority){priority=score;best=node;}
+    }
+    if(!best&&isRoomPath()){
+      const text=document.querySelector('.__chat_input_textarea,textarea[placeholder*="메시지"]');
+      if(text&&!text.closest(chuExclude)){
+        for(let p=text.parentElement;p&&p!==document.body;p=p.parentElement){
+          if(p.querySelector(chuMessageSelector)){best=p;break;}
+        }
+      }
+    }
+    return best;
+  }
+  function chuResetLayers(){
+    if(chuFrame)cancelAnimationFrame(chuFrame);
+    chuFrame=0;
+    for(const el of chuMarked)el.removeAttribute('data-chu-chat-layer');
+    chuMarked.clear();
+    if(chuHost)chuHost.removeAttribute('data-chu-chat-host');
+    chuHost=null;
+  }
+  function chuSyncLayers(){
+    const main=chuChatMain(), room=getRoomId();
+    if(!main||!room||!CONFIG.enabled){chuResetLayers();return;}
+    if(chuHost!==main){
+      if(chuHost)chuHost.removeAttribute('data-sgb-main-host');
+      chuResetLayers();chuHost=main;
+    }
+    if(!main.hasAttribute('data-chu-chat-host'))main.setAttribute('data-chu-chat-host','');
+    const next=new Set();
+    // Only the containers between a real message and this main can cover the
+    // background. Do not clear the bubble, profile card, headers or composer.
+    const anchor=main.querySelector('[data-message-group-id], [data-message-id],.wrtn-markdown')||main.querySelector(chuMessageSelector);
+    if(anchor&&!anchor.closest(chuExclude)){
+      let branch=anchor.closest('[data-message-group-id],[data-message-id]')||anchor;
+      for(let n=branch.parentElement;n&&n!==main&&n!==document.body;n=n.parentElement){
+        if(n.matches('header,footer,form,button,[contenteditable],.wrtn-markdown,[data-sgb-bubble],[class*="break-all"],[data-sgb-bubble-parent],[data-sgb-input-box],#sgb-bg-root'))continue;
+        if(n.matches('.flex-col-reverse,[data-virtuoso-scroller],[data-testid*="scroller"],[data-testid*="message-list"],[role="log"]')||
+           n.clientWidth>=main.clientWidth*.68&&n.clientHeight>=Math.min(200,main.clientHeight*.32))next.add(n);
+      }
+    }
+    for(const n of chuMarked)if(!next.has(n))n.removeAttribute('data-chu-chat-layer');
+    for(const n of next)if(!n.hasAttribute('data-chu-chat-layer'))n.setAttribute('data-chu-chat-layer','');
+    chuMarked=next;
+    const img=document.getElementById(IDS.bg);
+    if(img && state.currentSrc && state.roomId===room && img.getAttribute('src')!==state.currentSrc)img.src=state.currentSrc;
+  }
+  function chuQueueLayers(){
+    if(chuFrame||!isRoomPath())return;
+    chuFrame=requestAnimationFrame(()=>{chuFrame=0;chuSyncLayers();});
+  }
+  function chuCheckMount(mutations) {
+    if(!isRoomPath())return;
+    const root=document.getElementById(IDS.root);
+    if(!root||!root.querySelector('img')||!chuHost?.isConnected||!root.isConnected){
+      if(!root?.querySelector('img')&&root)root.remove();
+      if(!root||!root.isConnected||!chuHost?.isConnected){
+        if(!state.__chuReattach) state.__chuReattach=setTimeout(()=>{
+          state.__chuReattach=0;if(!isRoomPath()||!CONFIG.enabled)return;
+          const main=chuChatMain();
+          if(main && (!main.contains(document.getElementById(IDS.root))||!main.querySelector('#sgb-bg-img'))){
+            ensureLayer();chuSyncLayers();scheduleRefresh('chat-remounted',40);
+          }
+        },100);
+      }
+    }
+    if(!CONFIG.enabled)return;
+    for(const m of mutations){
+      if(m.type!=='childList'||m.target?.closest?.('.wrtn-markdown,#sgb-bg-root,#sgb-bg-settings-modal'))continue;
+      if((chuMarked.size && [...chuMarked].some(n=>!n.isConnected))||[...m.addedNodes].some(n=>n.nodeType===1&&(n.matches(chuMainSelector+','+chuMessageSelector)||n.querySelector(chuMessageSelector)))){
+        chuQueueLayers();break;
+      }
+    }
+  }
+
+
   function getLayerBoundsRect() {
-    const main = document.querySelector('main');
+    const main = chuChatMain();
     if (!isRoomPath() || !(main instanceof HTMLElement)) return null;
     const rect = main.getBoundingClientRect();
     if (rect.width < 80 || rect.height < 120) return null;
@@ -4711,7 +4802,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
       chatListOpen = visible && sr.width > 64;
       // A fixed UI Lite drawer paints above the image. Keep the background
       // stationary throughout its transform animation (no per-frame clipping).
-      if (!overlay && visible && sr.left <= mainLeft + 2) clipLeft = Math.max(clipLeft, sr.right);
+      if (!overlay && visible && !sidebar.contains(main) && sr.right < right - 72 && sr.left <= mainLeft + 2) clipLeft = Math.max(clipLeft, sr.right);
     } else {
       chatListOpen = isChatListOpenNow();
     }
@@ -4722,7 +4813,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
 
   function installChatListClipWatcher() {
     const targets = new Set([document.documentElement, document.body]);
-    const main = document.querySelector('main'), sidebar = findNativeBackgroundSidebar();
+    const main = chuChatMain(), sidebar = findNativeBackgroundSidebar();
     const legacySearch = sidebar ? null : findVisibleChatListSearchInput();
     for (const start of [main, sidebar, legacySearch]) {
       for (let node = start; node instanceof HTMLElement; node = node.parentElement) targets.add(node);
@@ -4890,6 +4981,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
   }
 
   function shouldHoldLayerForEriRoute() {
+    if(chuEmbeddedLore())return false;
     if (!CONFIG.eriCompatibilityEnabled) return false;
     if (!isChatLikePathForEri()) return false;
     if (!state.routeHoldUntil || Date.now() > state.routeHoldUntil) return false;
@@ -4921,7 +5013,10 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
   }
 
   function ensureLayer() {
-    const main = document.querySelector('main');
+    const main = chuChatMain();
+    const oldLayer=document.getElementById(IDS.root);
+    if(oldLayer && !oldLayer.querySelector('#'+IDS.bg))oldLayer.remove();
+    chuQueueLayers();
     let root = document.getElementById(IDS.root);
 
     if (main instanceof HTMLElement) {
@@ -5281,7 +5376,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
       if (!(img instanceof HTMLImageElement)) return false;
 
       adoptCandidateObjectUrl(candidate, src);
-      if (state.currentSrc !== src) img.src = src;
+      if (img.getAttribute('src') !== src) img.src = src;
       state.currentSrc = src;
       state.currentSignature = candidate.signature || `${candidate.type}:${src.length}`;
 
@@ -5323,6 +5418,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
 
 
   function clearThemeSkin() {
+    chuResetLayers();
     clearBackgroundNavigationProtection();
     clearBackgroundImage();
     document.documentElement.classList.remove(CLS_ACTIVE, CLS_ROOM, CLS_IMAGE_ACTIVE);
@@ -5516,6 +5612,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
       if (
         signature === state.currentSignature
         && candidateSources.includes(state.currentSrc)
+        && document.getElementById(IDS.bg)?.getAttribute("src")===state.currentSrc
         && document.documentElement.classList.contains(CLS_IMAGE_ACTIVE)
       ) {
         discardCandidateObjectUrl(candidate);
@@ -9084,6 +9181,20 @@ const NYANG_COATS = ['milk', 'siamese', 'calico', 'cheese', 'mackerel'];
     const style = document.createElement('style');
     style.id = IDS.style;
     const fullThemeCss = `
+      @font-face{font-family:'GangwonEducationModuche';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2201-2@1.0/GangwonEdu_OTFLightA.woff') format('woff');font-weight:300;font-display:swap}
+@font-face{font-family:'GangwonEducationModuche';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2201-2@1.0/GangwonEdu_OTFBoldA.woff') format('woff');font-weight:700;font-display:swap}
+      html #sgb-bg-settings-modal, html #sgb-bg-settings-row,
+      html #sgb-bg-settings-modal :where(*:not(svg,path)), html #sgb-bg-settings-row * {font-family:'GangwonEducationModuche','Apple SD Gothic Neo','Noto Sans KR',system-ui,sans-serif !important}
+      html #sgb-bg-settings-modal :is(button,input,select,textarea){font-size:14px}
+      html.sgb-bg-image-active [data-chu-chat-host] {isolation:isolate;background:transparent!important}
+      html.sgb-bg-image-active [data-chu-chat-host] [data-chu-chat-layer] {
+        background-color:transparent!important;background-image:none!important;
+      }
+      html.sgb-bg-image-active [data-chu-chat-host]:not(main)>:not(#sgb-bg-root,header,aside,nav,[role="dialog"],[role="menu"],[data-radix-popper-content-wrapper]) {
+        position:relative;z-index:1;
+      }
+      html.sgb-bg-active [data-chu-chat-host] :is([data-message-id],.wrtn-markdown) :is(p,span,em,li) {font-family:var(--sgb-custom-chat-font-stack,'GangwonEducationModuche','Apple SD Gothic Neo','Noto Sans KR',system-ui,sans-serif)!important}
+
       html.${CLS_ROOM} {
         /* 부팅 직후 폴백. 실시간 값은 applyCssVars()의 인라인 setProperty가 담당. */
         --sgb-chat-dark-alpha: ${CONFIG.chatBubbleOpacityDark};
@@ -20498,7 +20609,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
 
   function themeRuntimeNeedsRecovery() {
     if (!isRoomPath()) return false;
-    const main = document.querySelector('main');
+    const main = chuChatMain();
     if (!(main instanceof HTMLElement)) return true;
     if (!main.hasAttribute('data-sgb-main-host')) return true;
     if (!(document.getElementById(IDS.root) instanceof HTMLElement)) return true;
@@ -20548,6 +20659,11 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
 
     const observerRoot = document.body || document.documentElement;
     const processMutations = mutations => {
+      if(state.routeHoldUntil && chuEmbeddedLore()){
+      clearTimeout(state.routeHoldTimer); state.routeHoldUntil=0;
+      ensureLayer();scheduleRefresh('wish-ready',30);
+    }
+    chuCheckMount(mutations);
       state.__sgbLastMutationAt = Date.now();
       const groups = new Set();
       let shouldDecorateStaticUi = false;
@@ -20591,7 +20707,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
 
       if (
         lateBootstrapAdded
-        || document.querySelector('main:not([data-sgb-main-host])')
+        || (!chuHost?.isConnected && chuChatMain() && !document.getElementById(IDS.root))
       ) {
         recoverThemeRuntime(lateBootstrapAdded ? 'late-bootstrap-added' : 'main-replaced');
       }
@@ -20727,7 +20843,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
     if (
       !CONFIG.eriCompatibilityEnabled
       || !isChatLikePathForEri()
-      || !isEriLoreInjectorDetected()
+      || chuEmbeddedLore() || !isEriLoreInjectorDetected()
     ) {
       state.routeHoldUntil = 0;
       return;
@@ -20755,6 +20871,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
     cancelPendingThemeWork();
 
     const refreshHauntRoomTitle = isHauntRuntimeActive();
+    chuResetLayers();
     state.path = location.pathname;
     stopHauntRuntime();
     if (refreshHauntRoomTitle) armHauntRoomTitleRouteRefresh();
@@ -20856,6 +20973,10 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
   }
 
 
+  function chuEmbeddedLore(){
+    // Wish Suite mounts its own menu. There is no stand-alone .burner-button to wait for.
+    return !!(document.getElementById('wish-pastel-ui')||document.getElementById('wish-rp-root')||document.getElementById('wish-rpcore-refiner-button')||window.__WishRPSuiteInstalled);
+  }
   function isEriLoreInjectorDetected() {
     try {
       return !!(window.__LoreInj || window.__LoreInjReady);
@@ -20864,11 +20985,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
     }
   }
 
-  function isChatLikePathForEri(pathname = location.pathname) {
-    return /\/stories\/[^/]+\/episodes\/[^/?#]+/i.test(pathname)
-      || /\/u\/[^/]+\/c\/[^/?#]+/i.test(pathname)
-      || /\/characters\/[^/]+\/chats\/[^/?#]+/i.test(pathname);
-  }
+  function isChatLikePathForEri(pathname = location.pathname) { return !!parseRoomRoute(pathname); }
 
   function hasEriVisibleMenuButton() {
     return Array.from(document.querySelectorAll('.burner-button')).some(button => {
@@ -20884,6 +21001,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
   }
 
   function isEriBootSettled() {
+    if(chuEmbeddedLore())return true;
     if (!isChatLikePathForEri()) return true;
     if (hasEriVisibleMenuButton()) return true;
     if (document.getElementById('lore-inj-boot-error')) return true;
@@ -20891,6 +21009,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
   }
 
   function waitForEriDetectionGrace() {
+    if(chuEmbeddedLore())return Promise.resolve(false);
     if (isEriLoreInjectorDetected()) return Promise.resolve(true);
 
     const graceMs = Math.max(300, Number(CONFIG.eriDetectGraceMs) || 1800);
@@ -21055,7 +21174,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
   if (!claimSharedRuntime()) return;
   installSettingsMenuRescue();
 
-  const START_DELAY_MS = 900; // 기본 짧은 지연 + 에리 확프 감지 시에도 유한 대기만 수행
+  const START_DELAY_MS = 140; // 기본 짧은 지연 + 에리 확프 감지 시에도 유한 대기만 수행
 
   function startDelayed() {
     window.setTimeout(async () => {

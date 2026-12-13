@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         📱 Crack Mobile Utility (모바일 유틸 합본)
+// @name         Crack Mobile Utility · 모바일 유틸
 // @namespace    crack-mobile-utility
-// @version      4.9.2.7
-// @description  4.9.2.7: 모델 빠른 선택에서 크랙의 더 보기 목록도 표시하고 선택할 수 있도록 수정.
+// @version      4.13.0
+// @description  채팅 목록 전환, 모델 빠른 선택, 상단바·스크롤·알림·프로필 관리와 모바일 입력 도구
 // @author       chu
-// @homepageURL https://github.com/Chapchu1/crack-userscripts
+// @homepageURL  https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
 // @updateURL    https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.meta.js
 // @match        *://crack.wrtn.ai/*
@@ -19,6 +19,11 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @noframes
+// @connect      127.0.0.1
+// @connect      generativelanguage.googleapis.com
+// @connect      content-firebaseappcheck.googleapis.com
+// @connect      firebasevertexai.googleapis.com
+// @connect      www.gstatic.com
 // @connect      old.rs.igx.kr
 // @connect      rs.igx.kr
 // @connect      igx-radiosonde-api-striker.b-cdn.net
@@ -39,4 +44,5 @@
 // @connect      wrtn-common-image.s3.ap-northeast-2.amazonaws.com
 // @connect      d1k8apdmymvh8f.cloudfront.net
 // @connect      p4m.uk
+// @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
