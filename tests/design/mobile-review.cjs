@@ -27,6 +27,13 @@ async function review(p) {
     const home=document.querySelector('#wish-rp-root .m3-main').innerText;
     return home.indexOf('자동 검수')>home.indexOf('기억 정리')&&home.includes('기억 정리');
   }));
+  const weights=await p.locator('#wish-rp-root').evaluate(root=>{
+    const weight=selector=>getComputedStyle(root.querySelector(selector)).fontWeight;
+    return [weight('.m3-head .m3-room-titlebar strong'),weight('.m3-brand'),weight('.m3-bottomnav button'),
+      ...new Set([...root.querySelectorAll('.m3-main :is(button,b,strong,h2,h3)')].map(el=>getComputedStyle(el).fontWeight))];
+  });
+  assert.deepEqual(weights.slice(0,3),['700','300','500']);
+  assert(weights.slice(3).every(w=>Number(w)<=500),JSON.stringify(weights));
   await p.getByText('설정',{exact:true}).last().click();
   await p.locator('[data-act=wishColorMode][data-arg=light]').first().click();
   await p.waitForFunction(()=>document.documentElement.dataset.wishAppearance==='light');
@@ -130,7 +137,9 @@ async function mobile(p) {
   assert.equal(await p.locator('[data-cmu-choice-part=row]').count(),4);
   for(const button of await p.locator('#choices [data-item]').all())await button.tap();
   assert.deepEqual(await p.evaluate(()=>chosen),['0','1','2','3']);
-  assert(await p.locator('#choices span').evaluateAll(tags=>tags.every(t=>t.scrollWidth<=t.clientWidth+1&&t.scrollHeight<=t.clientHeight+1)));
+  assert(!await p.locator('#choices h2').isVisible());
+  assert.deepEqual(await p.locator('#choices [data-item]').evaluateAll(tags=>tags.map(t=>t.dataset.cmuChoiceText)),['페이블챗 1.0','울트라챗 1.0','하이퍼챗 4.0','프로챗 1.0']);
+  assert(await p.locator('#choices [data-item]').evaluateAll(tags=>tags.every(t=>getComputedStyle(t,'::after').content.includes(t.dataset.cmuChoiceText)&&t.scrollWidth<=t.clientWidth+1&&t.scrollHeight<=t.clientHeight+1)));
   const radio=await p.evaluate(()=>{
     cmu.setSettingFromQ('radiosonde',true);
     return Boolean(document.querySelector('#igx-live-barline'));
@@ -141,7 +150,7 @@ async function mobile(p) {
     el.innerHTML='<span class="bitem"><span class="bname">ABC</span><b class="bscore">92</b></span>'.repeat(12);
     return [getComputedStyle(el.querySelector('.bscore')).fontSize,el.scrollWidth>el.clientWidth,getComputedStyle(document.querySelector('#igx-live-head')).backgroundColor];
   });
-  assert.equal(bar[0],'14px');
+  assert.equal(bar[0],'11.5px');
   assert(bar[1]);
   await p.evaluate(()=>{cmu.setSettingFromQ('modelUiSkin',false);cmu.setSettingFromQ('radiosondeSkin',false);});
   await p.waitForFunction(()=>!document.querySelector('[data-cmu-choice-ui]')&&document.documentElement.dataset.cmuRsSkin==='off');
@@ -155,6 +164,8 @@ async function mobile(p) {
   await p.locator('#depth.cmu-output-dialog').waitFor();
   await fit(p,'#depth');
   assert.equal(await p.locator('.cmu-output-card').count(),2);
+  assert.equal(await p.locator('#depth h2').evaluate(el=>getComputedStyle(el).fontWeight),'700');
+  assert.equal(await p.locator('#depth .cmu-output-trigger').first().evaluate(el=>getComputedStyle(el).fontWeight),'500');
   assert(await p.locator('.cmu-output-trigger').evaluateAll(buttons=>buttons.every(el=>el.offsetHeight<=92)));
   if(process.env.AD_SHOT)await p.screenshot({path:process.env.AD_SHOT+'-depth.png'});
 }
@@ -203,7 +214,7 @@ async function theme(p,kind) {
   const b=await browser();
   try {
     for (const kind of process.argv.length>2?process.argv.slice(2):['rp','m','csp','room']){
-      const p=await page(b,{width:378,height:740});
+      const p=await page(b,{width:378,height:740,path:kind==='m'?'/stories/111111111111111111111111/episodes/222222222222222222222222':undefined});
       p.setDefaultTimeout(4000);
       try {
         if(kind==='rp')await review(p);
