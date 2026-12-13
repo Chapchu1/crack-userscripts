@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
 // @namespace    crack-custom-room-background
-// @version      4.3.7
+// @version      4.3.8
 // @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.7';
+  const VERSION = '4.3.8';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -8352,6 +8352,14 @@ function createSettingsModal() {
     const main = chuChatMain();
     const inputs = Array.from(main?.querySelectorAll(chuComposerQuery)||[])
       .filter(input => input instanceof HTMLElement && !input.closest(chuExclude+', [data-message-group-id],[data-message-id],.wrtn-markdown'));
+
+    // Radix hides the chat from assistive technology behind a modal. The
+    // composer is still painted there, with its artwork and bottom padding.
+    if (!inputs.length) {
+      const mounted = document.querySelector('[data-sgb-input-box]');
+      if (mounted?.closest('[aria-hidden="true"]') && mounted.getClientRects().length
+        && mounted.querySelector(chuComposerQuery)) return;
+    }
 
     inputs.forEach(input => {
       const box = chuComposerBox(input, main);

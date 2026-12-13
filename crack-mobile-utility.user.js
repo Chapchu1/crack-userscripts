@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.16.2
+// @version      4.16.3
 // @description  채팅 목록 전환, 모델 빠른 선택, 상단바·스크롤·알림·프로필 관리와 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.16.2' || page.__CMU_4162_BOOT_PENDING__) return;
-    page.__CMU_4162_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.16.3' || page.__CMU_4163_BOOT_PENDING__) return;
+    page.__CMU_4163_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.16.2';
+    const VERSION = '4.16.3';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -10876,6 +10876,32 @@ function cmuMain() {
     }
     let cmuChoiceAnchor=null,cmuChoiceFrame=0,cmuCharacterMode=null,cmuChoiceUntil=0;
     const cmuQuickPress=new WeakMap();
+    let cmuChoiceSwap=null;
+    function cmuRestoreChoiceComposer(){
+        // React may replace the editor on a model change. Restore its two
+        // tool rows and counter space together, before the first paint.
+        if(!cmuChoiceSwap||cmuChoiceSwap.editor?.isConnected)return;
+        if(cmuChoiceSwap.room!==getChatId()||!shouldRun()){cmuChoiceSwap=null;return;}
+        const editor=findChatInput(true);
+        if(!editor)return;
+        // Keep the normal draft and input subscriptions eligible for rebinding.
+        flushCmuDomRouter._composerHealAt=0;
+        const previous=cmuChoiceSwap.editor;
+        cmuChoiceSwap=null;
+        if(themeSkinEnabled())decorateThemeInputAndRadiosondeBorderless();
+        else if(previous?.closest('[data-sgb-input-box]')&&isCmuExternalThemeActive()){
+            // Keep only the existing theme's layout markers until its next scan.
+            const box=editor.closest('[class*="rounded"][class*="border"],[data-testid="chat-input-box"],[data-testid="message-composer"]');
+            const host=editor.closest('div[class*="bg-bg_screen"]')||editor.closest('div[class*="pointer-events-auto"]');
+            if(box)setAttrIfMissing(box,'data-sgb-input-box');
+            if(box&&host&&box!==host&&host.contains(box))setAttrIfMissing(host,'data-sgb-input-host');
+        }
+        ensureToolbarButton();
+        CMU_ADDONS.modelHider?.sync();
+        cmuSyncModelMoved();
+        cancelAnimationFrame(CMU_INPUT_COUNTER.updateFrame);
+        renderCmuInputCounter();
+    }
     function cmuModeRecord(key){
         try {
             const v=JSON.parse(localStorage.getItem(key)||'{}');
@@ -10970,7 +10996,8 @@ function cmuMain() {
             if(!label||!token||label.length>48||!cmuNormalizeModelToken(token))return null;
             aliases=[...matches.map(m=>m.token),inferred].filter(Boolean);
         }
-        return {row,token,label,aliases,icon,selected:compactModelItemSelected(row)};
+        return {row,token,label,aliases,icon,selected:compactModelItemSelected(row),
+            recommended:compactModelRecommendedFromItem(row)};
     }
     function cmuReadChoiceRows(root,character,known){
         const candidates=new Set(root.querySelectorAll(cmuChoiceAction));
@@ -11022,12 +11049,12 @@ function cmuMain() {
         const w=Math.min(vv?.width||innerWidth,innerWidth-x),h=Math.min(vv?.height||innerHeight,innerHeight-y);
         const anchor=[document.getElementById('chud-model-btn'),cmuChoiceAnchor,cmuSideModelNative,findChatInput()].find(el=>el?.isConnected&&el.getBoundingClientRect().width>1);
         const a=anchor?.getBoundingClientRect();
-        const width=Math.max(1,Math.min(state.character?86:100,w-16));
+        const width=Math.max(1,Math.min(state.character?96:state.hasBadge?128:114,w-16));
         const above=a?Math.max(0,a.top-y-12):0,below=a?Math.max(0,y+h-a.bottom-12):0;
         const float=!a||Math.max(above,below)<Math.min(h*.45,110);
         const upwards=above>=below;
         // Six one-line rows, five 1px gaps, and the list's padding and border.
-        const maxH=Math.max(1,Math.min(175,h-16,float?h-16:Math.max(above,below)));
+        const maxH=Math.max(1,Math.min(199,h-16,float?h-16:Math.max(above,below)));
         const left=Math.max(x+8,Math.min(x+w-width-8,(a?.left??x+12)-6));
         const put=(prop,val)=>{
             const px=Math.round(val)+'px';
@@ -11045,7 +11072,18 @@ function cmuMain() {
             for(const [root,state] of cmuChoiceHosts)cmuPositionChoice(root,state);
         });
     }
+    function cmuMarkRecommendation(row,show){
+        row.toggleAttribute('data-cmu-choice-recommended',show);
+        if(show&&!row.hasAttribute('aria-description')){
+            row.setAttribute('aria-description','제작자 권장 모델');
+            row.dataset.cmuChoiceDescription='제작자 권장 모델';
+        }else if(!show&&row.hasAttribute('data-cmu-choice-description')){
+            if(row.getAttribute('aria-description')===row.dataset.cmuChoiceDescription)row.removeAttribute('aria-description');
+            delete row.dataset.cmuChoiceDescription;
+        }
+    }
     function cmuReleaseChoicePart(el){
+        cmuMarkRecommendation(el,false);
         for(const key of ['cmuChoicePart','cmuChoiceKey','cmuChoiceHidden','cmuChoiceText','cmuChoiceSymbol','cmuChoiceCurrent','cmuChoiceIcon'])delete el.dataset[key];
         el.style.removeProperty('--cmu-choice-image');
         if(el.hasAttribute('data-cmu-choice-aria')){
@@ -11075,12 +11113,20 @@ function cmuMain() {
                 const hit=state.rows.find(entry=>entry.row===event.target||entry.row.contains(event.target));
                 if(!hit||hit.row.hasAttribute('data-cmu-choice-hidden')||state.room!==getChatId()||hit.row.matches(':disabled,[aria-disabled=true],[data-disabled]'))return;
                 if(character)cmuRememberCharacterMode(hit);
+                if(state.compact){
+                    const swap={editor:findChatInput(),room:state.room};
+                    cmuChoiceSwap=swap;
+                    setTimeout(()=>{if(cmuChoiceSwap===swap)cmuChoiceSwap=null;},450);
+                }
                 // The real native row receives the user's only click, including when reordered.
                 setTimeout(()=>{if(shouldRun()){cmuSyncModelMoved();scheduleCmuOutputUi();}},120);
             };
             root.addEventListener('click',state.click,true);
             state.observer=new MutationObserver(scheduleCmuOutputUi);
-            state.observer.observe(root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['aria-checked','aria-selected','data-state','aria-expanded','aria-hidden','data-selected']});
+            state.observer.observe(root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:[
+                'aria-checked','aria-selected','data-state','aria-expanded','aria-hidden','data-selected',
+                'aria-label','title','data-tooltip','data-label','alt'
+            ]});
             if(typeof ResizeObserver==='function'){
                 state.resize=new ResizeObserver(cmuScheduleChoicePosition);state.resize.observe(root);
             }
@@ -11108,6 +11154,7 @@ function cmuMain() {
         const partSet=new Set();
         const mark=(el,key,value)=>{if(el.dataset[key]!==value)el.dataset[key]=value;};
         const shown=new Set();
+        state.hasBadge=false;
         for(const entry of rows){
             const {row,token,label}=entry;
             const off=visible[token]===false || (!(token in visible)&&entry.aliases.some(alias=>visible[alias]===false));
@@ -11123,6 +11170,10 @@ function cmuMain() {
             const current=!!(chosen?chosen===entry:currentMode===token);
             row.toggleAttribute('data-cmu-choice-current',current);
             mark(row,'cmuChoiceText',label);
+            cmuMarkRecommendation(row,entry.recommended);
+            if(entry.recommended&&!hidden)state.hasBadge=true;
+            if(row.hasAttribute('data-cmu-choice-aria')&&row.getAttribute('aria-label')!==row.dataset.cmuChoiceAria)
+                delete row.dataset.cmuChoiceAria;
             if(!row.hasAttribute('aria-label')||row.hasAttribute('data-cmu-choice-aria')){
                 if(row.getAttribute('aria-label')!==label)row.setAttribute('aria-label',label);
                 mark(row,'cmuChoiceAria',label);
@@ -11201,7 +11252,13 @@ function cmuMain() {
             const character=cmuIsCharacterChatPath();
             let known=null;
             for(const node of cmuChoiceRoots(character)){
-                if(node.getAttribute('data-state')==='closed'||node.closest(cmuChoiceSkip)||isOwnElement(node)||node.querySelector('[data-message-group-id]'))continue;
+                // Vaul may leave a dismissed drawer mounted through its exit.
+                // Keep the small layout until unmount so the full sheet can't flash.
+                if(node.getAttribute('data-state')==='closed'){
+                    if(cmuChoiceHosts.get(node)?.compact)alive.add(node);
+                    continue;
+                }
+                if(node.closest(cmuChoiceSkip)||isOwnElement(node)||node.querySelector('[data-message-group-id]'))continue;
                 if([...alive].some(container=>container.contains(node)))continue;
                 if(node.matches('[data-radix-popper-content-wrapper]')&&node.querySelector('[role="dialog"],[role="menu"],[role="listbox"],[data-radix-menu-content]'))continue;
                 if(node.querySelector('[role="slider"],input[type="range"],textarea,[contenteditable="true"]'))continue;
@@ -11280,7 +11337,9 @@ function cmuMain() {
             const room=getChatId();
             setTimeout(()=>{
                 if(!shouldRun()||getChatId()!==room||cmuChoiceAnchor!==nativeButton||!nativeButton.isConnected||
-                  nativeButton.getAttribute('aria-expanded')!=='false'||nativeButton.dataset.state==='open'||cmuChoiceHosts.size||compactModelPopupRoot(nativeButton)||chuStopButton(nativeButton))return;
+                  nativeButton.getAttribute('aria-expanded')!=='false'||nativeButton.dataset.state==='open'||
+                  [...cmuChoiceHosts.keys()].some(node=>node.isConnected&&node.dataset.state!=='closed')||
+                  compactModelPopupRoot(nativeButton)||chuStopButton(nativeButton))return;
                 nativeButton.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',code:'ArrowDown',bubbles:true,cancelable:true,composed:true}));
             },160);
         }
@@ -11308,6 +11367,7 @@ function cmuMain() {
         cmuListen(target,'scroll',cmuScheduleChoicePosition,{passive:true});
     }
     CMU_RESOURCES.cleanups.push(()=>{
+        cmuChoiceSwap=null;
         if(cmuChoiceFrame)cancelAnimationFrame(cmuChoiceFrame);
         for(const root of cmuChoiceHosts.keys())clearCmuModelSkin(root);
         delete document.documentElement.dataset.cmuModelSkin;
@@ -16750,28 +16810,20 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         return candidates.sort((a, b) => score(b) - score(a))[0] || item;
     }
     function compactModelRecommendedFromItem(item) {
-        if (!(item instanceof Element))
-            return false;
-        const parts = [
-            item.textContent,
-            item.getAttribute?.('aria-label'),
-            item.getAttribute?.('title'),
-            item.getAttribute?.('data-tooltip'),
-            item.getAttribute?.('data-label'),
-        ].filter(Boolean);
-        try {
-            item.querySelectorAll?.('[aria-label], [title], [data-tooltip], [data-label]').forEach(el => {
-                parts.push(
-                    el.getAttribute('aria-label'),
-                    el.getAttribute('title'),
-                    el.getAttribute('data-tooltip'),
-                    el.getAttribute('data-label')
-                );
-            });
+        if (!(item instanceof Element)) return false;
+        // A recommendation belongs to this room's native row. Never infer it
+        // from a checkmark, the model catalogue or generic marketing copy.
+        const label = value => /^(?:권장|recommended)(?:\s*모델)?$/i.test(value.trim())
+            || /(?:제작자|작가)\s*[의가]?\s*(?:권장|추천)(?:\s*(?:하는\s*)?모델|$|[\s·:()])/i.test(value);
+        const walker = document.createTreeWalker(item,NodeFilter.SHOW_TEXT);
+        while(walker.nextNode())if(label(walker.currentNode.nodeValue))return true;
+        for(const el of [item,...item.querySelectorAll('[aria-label],[title],[data-tooltip],[data-label],[alt]')]){
+            for(const key of ['aria-label','title','data-tooltip','data-label','alt']){
+                const value=el.getAttribute(key);
+                if(value && !(key==='aria-label' && value===el.dataset.cmuChoiceAria) && label(value))return true;
+            }
         }
-        catch (_) { }
-        const hay = parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-        return /제작자\s*(?:권장|추천)|(?:권장|추천)\s*(?:모델)?|\brecommended\b/i.test(hay);
+        return false;
     }
     function compactModelItemSelected(item) {
         const explicit = '[aria-checked="true"], [aria-selected="true"], [aria-pressed="true"], [data-state="checked"], [data-selected="true"], input:checked';
@@ -24104,6 +24156,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 dirty = true;
             }
             if(cmuSwipeModalWatchInstalled && mutations.some(x=>x.type==='childList'&&x.removedNodes.length&&document.documentElement.classList.contains('cmu-swipe-modal-shield')))cmuQueueSwipeModalShield();
+            if(CMU_DOM_ROUTER.composerDirty&&cmuChoiceSwap)cmuRestoreChoiceComposer();
             if (dirty || CMU_DOM_ROUTER.messageGroups.size || CMU_DOM_ROUTER.markdownNodes.size)
                 scheduleCmuDomRouterFlush();
         });
@@ -36505,8 +36558,8 @@ html body [data-cmu-choice-shade]{background:transparent!important;backdrop-filt
 html body [data-cmu-choice-ui][popover=manual]::backdrop{background:transparent!important;pointer-events:none!important}
 html[data-cmu-model-skin=on] body [data-cmu-choice-ui]{
  position:fixed!important;inset:auto!important;top:var(--cmu-quick-y,10px)!important;left:var(--cmu-quick-x,10px)!important;
- width:var(--cmu-quick-width,100px)!important;max-width:calc(100vw - 16px)!important;min-width:0!important;
- min-height:0!important;height:auto!important;max-height:var(--cmu-quick-height,175px)!important;
+ width:var(--cmu-quick-width,114px)!important;max-width:calc(100vw - 16px)!important;min-width:0!important;
+ min-height:0!important;height:auto!important;max-height:var(--cmu-quick-height,199px)!important;
  padding:3px!important;gap:1px!important;margin:0!important;transform:none!important;translate:none!important;scale:none!important;
  animation:none!important;transition:none!important;border-radius:9px!important;-webkit-text-size-adjust:100%;
  box-sizing:border-box!important;display:flex!important;flex-flow:column nowrap!important;justify-content:flex-start!important;
@@ -36515,6 +36568,9 @@ html[data-cmu-model-skin=on] body [data-cmu-choice-ui]{
  box-shadow:0 6px 22px #15051433!important;text-indent:0!important;font-size:0!important;line-height:0!important
 }
 html body [data-cmu-choice-ui]::before,html body [data-cmu-choice-ui]::after{display:none!important}
+html[data-cmu-model-skin=on] body [data-cmu-choice-ui][data-state=closed]{
+ display:none!important;pointer-events:none!important
+}
 html body [data-cmu-choice-ui] > :not([data-cmu-choice-part]),
 html body [data-cmu-choice-ui] [data-cmu-choice-part=branch] > :not([data-cmu-choice-part]),
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row] > *{display:none!important}
@@ -36522,26 +36578,40 @@ html body [data-cmu-choice-ui] [data-cmu-choice-part=branch]{
  display:contents!important;background:none!important;font-size:0!important;line-height:0!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row] {
- display:grid!important;grid-template:1fr / 13px minmax(0,1fr)!important;grid-auto-flow:column!important;
+ display:grid!important;grid-template:1fr / 14px minmax(0,1fr)!important;grid-auto-flow:column!important;
  position:relative!important;inset:auto!important;align-items:center!important;justify-items:stretch!important;
  pointer-events:auto!important;touch-action:manipulation!important;cursor:pointer!important;flex:0 0 auto!important;
  box-sizing:border-box!important;min-width:0!important;width:100%!important;max-width:100%!important;
- padding:0 3px!important;min-height:27px!important;height:27px!important;max-height:27px!important;margin:0!important;
+ padding:0 3px!important;min-height:31px!important;height:31px!important;max-height:31px!important;margin:0!important;
  background:transparent!important;border-radius:6px!important;border:0!important;color:var(--cu-ink)!important;
  font-size:0!important;line-height:0!important;gap:3px!important;text-indent:0!important;overflow:hidden!important;
  white-space:normal!important;letter-spacing:normal!important;transform:none!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row]::before{
  content:attr(data-cmu-choice-symbol)!important;position:static!important;
- grid-area:1/1!important;width:13px!important;height:13px!important;display:block!important;
- background:var(--cmu-choice-image,none) center/contain no-repeat!important;line-height:13px!important;font-size:13px!important;
+ grid-area:1/1!important;width:14px!important;height:14px!important;display:block!important;
+ background:var(--cmu-choice-image,none) center/contain no-repeat!important;line-height:14px!important;font-size:14px!important;
  color:var(--cu-sub)!important;text-align:center!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-key=pro]::before{color:#e25454!important}
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row]::after{
  content:attr(data-cmu-choice-text)!important;position:static!important;grid-area:1/2!important;display:block!important;
- min-width:0!important;font:500 11px/1.35 'GMarketSans',system-ui,sans-serif!important;letter-spacing:-.25px!important;
+ min-width:0!important;font:500 12px/1.35 'GMarketSans',system-ui,sans-serif!important;letter-spacing:-.25px!important;
  text-align:left!important;color:inherit!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important
+}
+/* Keep the original clickable row intact. Share the label's space with
+   its icon so the other pseudo-element can draw the creator's badge. */
+html body [data-cmu-choice-ui] [data-cmu-choice-part=row][data-cmu-choice-recommended]::before{
+ content:'권장'!important;grid-area:1/3!important;width:24px!important;height:16px!important;
+ font:500 9px/16px 'GMarketSans',system-ui,sans-serif!important;letter-spacing:-.25px!important;
+ background:#ffedb9!important;color:#734400!important;border-radius:5px!important;pointer-events:none!important
+}
+html body [data-cmu-choice-ui] [data-cmu-choice-part=row][data-cmu-choice-recommended]::after{
+ grid-area:1/1/2/3!important;background:var(--cmu-choice-image,none) left center/14px 14px no-repeat!important;
+ padding-left:17px!important
+}
+html body [data-cmu-choice-ui] [data-cmu-choice-part=row][data-cmu-choice-recommended][data-cmu-choice-icon=""]::after{
+ content:attr(data-cmu-choice-symbol) '  ' attr(data-cmu-choice-text)!important;padding-left:0!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row][data-cmu-choice-current]{box-shadow:inset 2px 0 var(--cu-edge)!important}
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row]:is([data-cmu-choice-current],:active,:focus-visible){
@@ -36774,7 +36844,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4162_BOOT_PENDING__;
+        delete page.__CMU_4163_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

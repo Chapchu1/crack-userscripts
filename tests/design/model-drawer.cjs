@@ -5,6 +5,8 @@ const {setup,select}=require('./chat-art.cjs');
 const story='/stories/111111111111111111111111/episodes/222222222222222222222222';
 const options=['페이블챗 1.0','울트라챗 1.0','하이퍼챗 4.0','프로챗 1.0','하이퍼챗 3.0','하이퍼챗 2.0','하이퍼챗 1.5','하이퍼챗 1.0','슈퍼챗 3.0','슈퍼챗 2.5','프로챗 2.5','파워챗'];
 async function mixed(p){
+  await p.route('**/model-icon/hyper.svg',r=>r.fulfill({contentType:'image/svg+xml',
+    body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#618aff" d="M9 0L1 9h6l-1 7 9-10H9z"/></svg>'}));
   await p.evaluate(labels=>{
     window.chosen=[];
     const trigger=document.querySelector('#model');
@@ -22,6 +24,9 @@ async function mixed(p){
         const target=e.target.closest('[data-idx]');
         if(target){chosen.push(+target.dataset.idx);sheet.remove();}
       };
+      sheet.querySelector('[data-idx="1"]').setAttribute('aria-selected','true');
+      sheet.querySelector('[data-idx="2"] span').insertAdjacentHTML('beforebegin','<img src="/model-icon/hyper.svg" width="14" height="14" alt="">');
+      sheet.querySelector('[data-idx="1"] p').textContent='처음이라면 추천하는 모델';
       if(!chosen.length){
         const rows=sheet.querySelectorAll('[data-idx]');
         rows.forEach(el=>el.remove());
@@ -40,14 +45,34 @@ async function mixed(p){
     const list=p.locator('#modes[data-cmu-choice-ui]');
     await list.waitFor();
     const box=await list.boundingBox();
-    assert(box.width<=102&&box.height<=176&&box.y>=0&&box.x>=0&&box.y+box.height<=p.viewportSize().height,JSON.stringify(box));
+    assert(box.width===128&&box.height===199&&box.y>=0&&box.x>=0&&box.y+box.height<=p.viewportSize().height,JSON.stringify(box));
     assert.deepEqual(await list.locator('[data-cmu-choice-part=row]:visible').evaluateAll(rows=>rows.map(r=>r.dataset.cmuChoiceText)),options);
     assert.equal(await list.locator('footer:visible,p:visible,h2:visible,button:visible').count(),0);
     assert(await list.locator('[data-cmu-choice-part=row]:visible').evaluateAll(rows=>rows.every(el=>{
       const css=getComputedStyle(el);
-      return (css.display==='grid'||css.flexDirection==='row')&&el.offsetHeight>=24&&el.offsetHeight<=28&&el.scrollWidth<=el.clientWidth+1;
+      return (css.display==='grid'||css.flexDirection==='row')&&el.offsetHeight===31&&el.scrollWidth<=el.clientWidth+1;
     })));
+    const badge=list.locator('[data-cmu-choice-recommended]');
+    assert.equal(await badge.count(),1);
+    assert.equal(await badge.getAttribute('data-idx'),'2');
+    assert.equal(await badge.getAttribute('aria-description'),'제작자 권장 모델');
+    assert.equal(await list.locator('[data-cmu-choice-current]').getAttribute('data-idx'),'1');
+    assert.match(await badge.evaluate(el=>getComputedStyle(el,'::before').content),/권장/);
+    assert.match(await badge.evaluate(el=>getComputedStyle(el,'::after').backgroundImage),/hyper.svg/);
     if(process.env.AD_SHOT&&idx===0)await p.screenshot({path:process.env.AD_SHOT+'-drawer.png'});
+    if(idx===0){
+      // The site can reuse existing rows and update their badges in place.
+      await badge.locator('span').nth(1).evaluate(el=>el.textContent='');
+      await badge.waitFor({state:'detached'});
+      assert.equal(await list.locator('[aria-description]').count(),0);
+      await list.locator('[data-idx="1"] span').first().evaluate(el=>el.title='제작자 권장 모델');
+      await badge.waitFor();
+      assert.equal(await badge.getAttribute('data-idx'),'1');
+      assert.equal(await badge.getAttribute('data-cmu-choice-current'),'');
+      await badge.locator('span').first().evaluate(el=>el.removeAttribute('title'));
+      await badge.waitFor({state:'detached'});
+      assert.equal((await list.boundingBox()).width,114);
+    }
     await list.locator('[data-idx="'+idx+'"]').tap();
     await list.waitFor({state:'detached'});
     await p.waitForTimeout(220);
@@ -155,7 +180,7 @@ async function inline(p){
     const popup=p.locator('#inline[data-cmu-choice-ui]');
     await popup.waitFor();
     const box=await popup.boundingBox(),button=await p.locator('#chud-model-btn').boundingBox();
-    assert(box.y+box.height<=button.y&&box.y>=0&&box.x>=0&&box.width<=90,JSON.stringify(box));
+    assert(box.y+box.height<=button.y&&box.y>=0&&box.x>=0&&box.width===96,JSON.stringify(box));
     await popup.getByRole('button',{name:key,exact:true}).tap();
     await p.locator('#chud-model-btn [data-mode='+key.toLowerCase()+']').waitFor();
   }

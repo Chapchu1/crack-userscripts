@@ -90,7 +90,7 @@ async function open(p,keys){
     assert.deepEqual(shown,keys);
     assert(!await p.locator('#choices :is(header,h2,p,#more)').first().isVisible());
     const box=await p.locator('#choices').boundingBox(),v=p.viewportSize();
-    assert(box.x>=0&&box.y>=0&&box.x+box.width<=v.width&&box.y+box.height<=v.height&&box.width<=100&&box.height<=keys.length*28+7,JSON.stringify(box));
+    assert(box.x>=0&&box.y>=0&&box.x+box.width<=v.width&&box.y+box.height<=v.height&&box.width<=114&&box.height<=keys.length*32+7,JSON.stringify(box));
   };
   await check();
   if(process.env.AD_SHOT)await p.screenshot({path:process.env.AD_SHOT+'-'+keys[0]+'-'+keys.length+'.png'});

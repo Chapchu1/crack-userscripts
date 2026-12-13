@@ -8,13 +8,13 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.16.2 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.16.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.127 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.2.18 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
-| Crack CSP · 생성 이미지 배경 | 4.3.45 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
-| Crack Custom Room · 내 이미지 배경 | 4.3.7 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
+| Crack CSP · 생성 이미지 배경 | 4.3.46 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
+| Crack Custom Room · 내 이미지 배경 | 4.3.8 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
 
@@ -25,7 +25,8 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 ## 2026년 12월 14일 모바일 유틸과 위시 RP 업데이트
 
 - 모바일 유틸의 **모델** 탭에서 **스토리 · 표시할 모델**과 **캐릭터챗 · 표시할 모델**을 따로 고를 수 있습니다. 캐릭터챗의 Pro와 Basic은 처음부터 목록에 있습니다.
-- **모델 빠른 선택 · 추론창 테마**를 켜면 아이콘과 모델명이 한 줄에 표시됩니다. 스토리 창은 너비 100px, 최대 높이 175px입니다. 여섯 개를 넘으면 위아래로 스크롤할 수 있습니다. 이 설정을 끄면 가격과 설명, 편집 메뉴가 있는 원래 창이 열립니다.
+- **모델 빠른 선택 · 추론창 테마**를 켜면 아이콘과 모델명이 한 줄에 표시됩니다. 스토리 창은 너비 114px, 한 줄 높이 31px입니다. 제작자 권장 모델이 보이면 너비가 128px로 늘어나고 이름 옆에 금색 **권장** 표시가 붙습니다. 현재 선택한 모델은 배경색으로 구분합니다. 여섯 개를 넘으면 위아래로 스크롤할 수 있습니다. 이 설정을 끄면 가격과 설명, 편집 메뉴가 있는 원래 창이 열립니다.
+- 모델을 고르는 동안 입력창이 아래로 움직이지 않도록 두 배경 테마의 입력창 여백과 그림을 유지합니다. 모바일 유틸과 사용 중인 배경 스크립트를 함께 업데이트하세요.
 - **답변 길이 · 생각 조절 → 모델 숨김 연동**을 켜면 스토리에서 고른 목록을 그대로 사용합니다. 연동을 끄면 조절창 전용 목록과 이전 선택이 다시 나타납니다.
 - 캐릭터챗의 모델 버튼은 스토리와 같은 도구 모음 첫 자리에 있습니다. Pro는 하트, Basic은 웃는 얼굴로 표시됩니다. 지원되는 브라우저에서는 이 위치에서 크랙의 원래 버튼을 직접 터치합니다.
 - 캐릭터챗 AI 답변 아래의 왼쪽 첫 아이콘으로도 모델 선택창을 열 수 있습니다. 생성 모델을 확인할 수 없는 답변에는 회색 번개가 표시됩니다.
