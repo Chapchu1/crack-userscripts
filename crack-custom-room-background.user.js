@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
 // @namespace    crack-custom-room-background
-// @version      4.3.4
+// @version      4.3.5
 // @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.4';
+  const VERSION = '4.3.5';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -1094,6 +1094,19 @@
     const t = getAddedThemeTones(CONFIG.uiStyle);
     if (!t) return;
     const a = colors.codeAccent, b = colors.thoughtBg;
+    // Use the art palette independently of text colour overrides.
+    const tint=(hex,power)=>{
+      const color=userPackMix(hex,light?'#fffefd':'#151827',power);
+      return [1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(',');
+    };
+    values.set('--sgb-chat-other',tint(t[0],light ? .65 : .76));
+    values.set('--sgb-chat-paper',tint(t[2],light ? .90 : .91));
+    values.set('--sgb-chat-self',tint(t[1],light ? .30 : .60));
+    values.set('--sgb-chat-self-shade',tint(t[0],light ? .56 : .74));
+    values.set('--sgb-chat-other-line',userPackMix(t[0],light?'#5d5362':'#192030',light ? .20 : .60));
+    values.set('--sgb-chat-self-line',userPackMix(t[1],light?'#5d5362':'#192030',light ? .25 : .52));
+    const mark=t.slice(0,3).map(c=>light?userPackMix(c,'#32243e',.44):c);
+    values.set('--sgb-chat-symbol',userPackSvgUrl(userPackMotif(t[3]||'softstar',...mark)));
     values.set('--sgb-added-code-surface', userPackMix(b, light ? '#fffdf8' : '#10151c', light ? .91 : .94));
     values.set('--sgb-added-code-head', userPackMix(a, light ? '#fffdf8' : '#202832', light ? .58 : .84));
     values.set('--sgb-added-code-line', userPackMix(a, light ? '#84909a' : '#343c48', light ? .20 : .63));
@@ -1106,6 +1119,51 @@
     const c = `${s}[data-sgb-code-decor="on"] main`;
     const filled = `${s}[data-sgb-code-decor="on"][data-sgb-code-bg="on"] main`;
     return `
+      /* Added themes share the chat roles of iMessage and NYANG. Keep native
+         width, profile position and grouping. Never paint the narration. */
+      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"],
+      ${s} main [data-sgb-message-group][data-sgb-bubble="chat"] {
+        --sgb-chat-edge:var(--sgb-chat-other-line);
+        --sgb-chat-from:var(--sgb-chat-other);
+        --sgb-chat-to:var(--sgb-chat-paper);
+        box-sizing:border-box!important; min-width:0!important; max-width:100%!important;
+        background:linear-gradient(135deg,rgba(var(--sgb-chat-from),var(--sgb-theme-surface-alpha,.86)),rgba(var(--sgb-chat-to),var(--sgb-theme-surface-alpha,.86)))!important;
+        border:1px solid var(--sgb-chat-edge)!important;
+        border-radius:5px 17px 17px 17px!important;
+        box-shadow:0 2px 7px rgba(21,16,40,.08)!important;
+        color:var(--sgb-readable-text)!important;
+        overflow-wrap:anywhere;
+      }
+      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"],
+      ${s} main [data-sgb-message-group][data-sgb-bubble="chat"][data-sgb-message-role="user"] {
+        --sgb-chat-edge:var(--sgb-chat-self-line);
+        --sgb-chat-from:var(--sgb-chat-self);
+        --sgb-chat-to:var(--sgb-chat-self-shade);
+        border-radius:17px 17px 5px 17px!important;
+      }
+      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role] {
+        position:relative!important;
+        padding:10px 14px!important;
+        padding-inline-start:19px!important;
+      }
+      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role]::after {
+        content:""!important;display:block!important;position:absolute!important;pointer-events:none!important;
+        inset:6px auto auto 4px!important;width:12px!important;height:12px!important;
+        background:var(--sgb-chat-symbol) center/contain no-repeat!important;opacity:.9!important;
+        box-shadow:none!important;transform:none!important;
+      }
+      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"] {
+        padding-inline:14px 19px!important;
+      }
+      ${s} main [data-sgb-message-group] [data-sgb-bubble="chat"][data-sgb-message-role="user"]::after {
+        inset:auto 4px 6px auto!important;
+      }
+      ${s} main [data-sgb-message-group] [data-sgb-bubble="novel"] {
+        background:none!important;border:0!important;box-shadow:none!important;
+      }
+      ${s} main [data-sgb-input-box] {
+        min-width:0!important;box-sizing:border-box!important;max-width:var(--sgb-radio-input-width,100%)!important;
+      }
       ${s} main [data-sgb-message-group] .wrtn-markdown {color:var(--sgb-readable-text)!important;}
       ${s} main [data-sgb-message-group] [data-sgb-quote="double"],
       ${s} main [data-sgb-message-group] [data-sgb-quote="double"] * {
@@ -2639,7 +2697,7 @@ const CRACK_USER_MESSAGE_BODY_SELECTOR = [
     'div[class*="break-all"]',
     'div[class*="break-words"]'
   ].join(',');
-const ROLE_AWARE_UI_STYLES = new Set(['imessage', 'nyang']);
+const ROLE_AWARE_UI_STYLES = new Set(['imessage', 'nyang', ...Object.keys(ADDED_THEME_TONES), ...USER_THEME_INDEX.keys()]);
 function getChatMessageRoleAttributeHint(nodes) {
     const attributeNames = [
       'data-message-author-role', 'data-author-role', 'data-message-role', 'data-role',
@@ -2755,6 +2813,10 @@ function syncChatMessageRole(group, bubble, markdown = null) {
     return role;
   }
 function isNovelRoleContext(group, bubble = null) {
+    if (getAddedThemeTones(CONFIG.uiStyle)) {
+      // A narrative paragraph in a chat turn must not suppress sibling speech.
+      return !!bubble && isProbablyNovelBubble(bubble);
+    }
     const html = document.documentElement;
     return html.getAttribute('data-sgb-layout') === 'novel'
       || html.getAttribute('data-sgb-novel-shade-layout') === 'novel'
@@ -2780,6 +2842,11 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
       if (!(node instanceof HTMLElement)) return;
       node.removeAttribute('data-sgb-role-user-bubble');
       node.removeAttribute('data-sgb-imessage-user-bubble');
+      if (isProbablyNovelBubble(node)) {
+        node.removeAttribute('data-sgb-message-role');
+        node.setAttribute('data-sgb-bubble','novel');
+        return;
+      }
       if (node.matches('.wrtn-markdown') || node.querySelector('.wrtn-markdown')) {
         node.setAttribute('data-sgb-bubble', 'chat');
         const markdown = node.matches('.wrtn-markdown') ? node : node.querySelector('.wrtn-markdown');
@@ -2808,7 +2875,10 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
       if (!(body instanceof HTMLElement)) return;
       if (!String(body.textContent || '').trim()) return;
 
-      const bubble = resolveConfirmedCrackUserBubble(group, body);
+      const resolved=resolveConfirmedCrackUserBubble(group,body);
+      // Reuse the decorated outer shell when the text lives in a nested break-words element.
+      const bubble=resolved?.closest('[data-sgb-bubble]') || resolved;
+      if(bubble && !group.contains(bubble))return;
       if (!(bubble instanceof HTMLElement) || decorated.has(bubble)) return;
       if (isNovelRoleContext(group, bubble)) return;
       if (bubble.querySelector('textarea, [contenteditable="true"]')) return;
@@ -4735,6 +4805,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     return best;
   }
   function chuResetLayers(){
+    state.chuLayoutObserver?.disconnect();
     if(chuFrame)cancelAnimationFrame(chuFrame);
     chuFrame=0;
     for(const el of chuMarked)el.removeAttribute('data-chu-chat-layer');
@@ -4748,6 +4819,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     if(chuHost!==main){
       if(chuHost)chuHost.removeAttribute('data-sgb-main-host');
       chuResetLayers();chuHost=main;
+      state.themeHydratedPath='';chuWatchLayout();
     }
     if(!main.hasAttribute('data-chu-chat-host'))main.setAttribute('data-chu-chat-host','');
     const next=new Set();
@@ -5078,12 +5150,14 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
   }
 
   function detectNovelShadeLayout() {
+    const liveLayout=chuChatLayout();
+    if (liveLayout) return liveLayout;
     const explicitLayout = document.documentElement.getAttribute('data-sgb-layout');
     if (explicitLayout === 'novel' || explicitLayout === 'chat') return explicitLayout;
 
     let novelCount = 0;
     let chatCount = 0;
-    document.querySelectorAll('main [data-message-group-id]').forEach(group => {
+    chuCollectGroups().forEach(group => {
       if (!(group instanceof HTMLElement)) return;
       if (group.hasAttribute('data-sgb-novel-group') || group.querySelector('[data-sgb-bubble="novel"]')) {
         novelCount += 1;
@@ -5153,7 +5227,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     );
     const nextSurfaces = new Set();
     if (layout === 'novel') {
-      document.querySelectorAll('main [data-message-group-id]').forEach(group => {
+      chuCollectGroups().forEach(group => {
         if (!(group instanceof HTMLElement)) return;
         // 최적화(4.3.1): 이미 넣은 surface면 건너뛴다. group 자신이 자식이라 children 검사는 늘 참이라 뺐다.
         const surface = group.parentElement;
@@ -6807,6 +6881,88 @@ function createSettingsModal() {
     }
   }
 
+  // A character room can mix transparent narration and actual speech in one
+  // message. Identify the local surface before deciding the overall layout.
+  const chuGroupQuery = '[data-message-group-id],[data-message-id]:not([data-message-group-id] *)';
+  const chuComposerQuery = '.__chat_input_textarea,textarea[placeholder*="메시지"],[contenteditable="true"].ProseMirror,[contenteditable="true"][data-placeholder*="메시지"]';
+  const chuRoundSurface = '[class*="bg-surface_chat"],[data-testid*="message-bubble"],[class*="rounded"]:not([class*="rounded-none"]):not([class*="rounded-full"])';
+  function chuBubbleFor(markdown) {
+    const group = getMessageGroupFromNode(markdown);
+    if (!group || markdown.closest(chuExclude + ',button,[contenteditable="true"],.csp-generated-scene-image,.not-wrtn-markdown')) return null;
+    let fallback = null;
+    for (let el = markdown; el && group.contains(el); el = el.parentElement) {
+      if (el !== markdown && el.querySelectorAll('.wrtn-markdown').length > 1) break;
+      if (el.matches(chuRoundSurface) || el.style.borderRadius && parseFloat(el.style.borderRadius)>0) return el;
+      if (el.matches('[class*="break-all"],[class*="break-words"],[class*="whitespace-pre-wrap"]')) {
+        if (isProbablyNovelBubble(el)) return el;
+        fallback ||= el;
+      }
+    }
+    return fallback;
+  }
+  function chuBubbleKind(el) {
+    if (isProbablyNovelBubble(el)) return 'novel';
+    return 'chat';
+  }
+  function chuComposerBox(input, main) {
+    let possible = null;
+    for (let el = input.parentElement; el && el!==main; el = el.parentElement) {
+      if (el.matches('header,aside,nav,[data-message-group-id],[data-message-id]') || el.querySelector('[data-message-group-id],[data-message-id]')) break;
+      const hasControls=el.querySelector('button,[role="button"]');
+      if (el.matches('[class*="rounded"][class*="border"],[data-testid="chat-input-box"],[data-testid="message-composer"]')) {
+        if (hasControls) return el;
+        possible ||= el;
+      } else if (hasControls && el.matches('form,[class*="rounded"],[class*="flex-col"][class*="border"]')) {
+        possible ||= el;
+      }
+    }
+    return possible;
+  }
+  function chuCollectGroups() {
+    const main = chuChatMain();
+    return main ? Array.from(main.querySelectorAll(chuGroupQuery)).filter(g => !g.closest(chuExclude)) : [];
+  }
+  function chuChatLayout() {
+    const main = chuChatMain();
+    if (!main) return '';
+    let novel=false, chat=false;
+    // Count surfaces, not paragraphs. One speech bubble can be surrounded by
+    // several narrative paragraphs. Transparent prose keeps its original style.
+    for (const md of main.querySelectorAll('.wrtn-markdown')) {
+      const el=chuBubbleFor(md);
+      if (!el) continue;
+      if (chuBubbleKind(el)==='novel') novel=true;
+      else if (el.matches(chuRoundSurface) || parseFloat(el.style.borderRadius)>0) return 'chat';
+      else chat=true;
+    }
+    if (main.querySelector('.bg-surface_chat_secondary,[data-message-group-id] [class*="bg-surface_chat_"]')) return 'chat';
+    return novel ? 'novel' : chat ? 'chat' : '';
+  }
+  function chuWatchLayout() {
+    // Crack also toggles presentation by changing classes on an existing row.
+    if (state.chuLayoutObserver) state.chuLayoutObserver.disconnect();
+    const main=chuChatMain();
+    if (!main || !isRoomPath()) return;
+    state.chuLayoutObserver = new MutationObserver(records => {
+      let changed=false;
+      for (const {target} of records) {
+        if (!target.matches('[data-sgb-bubble],[class*="break-"],[class*="bg-surface_chat"],[data-sgb-input-box]')) continue;
+        if (target.closest(chuExclude)) continue;
+        if (target.matches('[data-sgb-input-box]')) { if (!target.matches('[class*="rounded"]')) scheduleStaticUiDecorate('composer-layout',60); continue; }
+        const group=getMessageGroupFromNode(target);
+        if (!group || !group.isConnected) continue;
+        if (target.dataset.sgbBubble===chuBubbleKind(target)) continue;
+        changed=true;
+        queueMessageGroup(group,{final:false});
+      }
+      if (changed) {
+        state.novelShadeContextDirty=true;
+        if (typeof markConversationLayoutDirty==='function') markConversationLayoutDirty('layout-switch');
+      }
+    });
+    state.chuLayoutObserver.observe(main,{attributes:true,subtree:true,attributeFilter:['class','style']});
+  }
+
   function isProbablyNovelBubble(bubble) {
     const cls = String(bubble?.className || '').toLowerCase();
     const style = String(bubble?.getAttribute?.('style') || '').toLowerCase().replace(/\s+/g, '');
@@ -6814,6 +6970,7 @@ function createSettingsModal() {
     // 소설형/투명형 본문은 chat glass 배경을 칠하면 안 된다.
     // Crack 쪽 인라인 스타일이 background-color:transparent 처럼 공백 없이 들어오는 경우가 있어서
     // 기존 "background-color: transparent" 체크로는 못 잡던 문제를 수정.
+    if (cls.includes('bg-surface_chat') && !cls.includes('rounded-none')) return false;
     return cls.includes('rounded-none')
       || cls.includes('bg-transparent')
       || (cls.includes('px-0') && cls.includes('py-0'))
@@ -6838,10 +6995,8 @@ function createSettingsModal() {
     const el = node instanceof Element ? node : node?.parentElement;
     if (!(el instanceof Element)) return null;
 
-    const group = el.matches?.('[data-message-group-id]')
-      ? el
-      : el.closest?.('[data-message-group-id]');
-    return group instanceof HTMLElement && group.closest('main') ? group : null;
+    const group = el.closest('[data-message-group-id]') || el.closest('[data-message-id]');
+    return group instanceof HTMLElement && group.closest(chuMainSelector+', [data-sgb-main-host]') ? group : null;
   }
 
   function isVisibleMessageMarkdown(markdown) {
@@ -7651,7 +7806,7 @@ function createSettingsModal() {
   }
 
   function decorateMessageGroup(group, options = {}) {
-    if (!(group instanceof HTMLElement) || !group.isConnected || !group.closest('main')) return false;
+    if (!(group instanceof HTMLElement) || !group.isConnected || !group.closest(chuMainSelector+', [data-sgb-main-host]')) return false;
 
     const uiStyle = normalizeUiStyle(CONFIG.uiStyle);
     const final = options.final === true;
@@ -7667,14 +7822,13 @@ function createSettingsModal() {
     if (!group.hasAttribute('data-sgb-message-group')) group.setAttribute('data-sgb-message-group', '');
 
     markdowns.forEach(markdown => {
-      const bubble = markdown.closest('div[class*="break-all"]');
+      const bubble = chuBubbleFor(markdown);
       if (!(bubble instanceof HTMLElement) || !group.contains(bubble)) return;
       if (bubble.closest('.csp-generated-scene-image')) return;
 
       const kind = isProbablyNovelBubble(bubble) ? 'novel' : 'chat';
       if (bubble.getAttribute('data-sgb-bubble') !== kind) bubble.setAttribute('data-sgb-bubble', kind);
-      if (kind === 'novel') groupKind = 'novel';
-      else if (!groupKind) groupKind = 'chat';
+      if (kind === 'chat' || !groupKind) groupKind = kind;
 
       if (kind === 'chat' && !isNovelRoleContext(group, bubble) && ROLE_AWARE_UI_STYLES.has(uiStyle)) syncChatMessageRole(group, bubble, markdown);
       else bubble.removeAttribute('data-sgb-message-role');
@@ -7757,7 +7911,7 @@ function createSettingsModal() {
   // 메시지를 모아 "보이는 본문 찾기(레이아웃 1회) → 칠하기" 순서로 한꺼번에 처리한다.
   function scheduleGroupQuoteSettle(group, delay = 200) {
     if (isNormalUiStyle() || !isAnyQuoteHighlightEnabled()) return;
-    if (!(group instanceof HTMLElement) || !group.isConnected || !group.closest('main')) return;
+    if (!(group instanceof HTMLElement) || !group.isConnected || !group.closest(chuMainSelector+', [data-sgb-main-host]')) return;
 
     const due = state.quoteSettleDue || (state.quoteSettleDue = new Map());
     due.delete(group);
@@ -7836,7 +7990,7 @@ function createSettingsModal() {
       ) return;
 
       const bubble = editor.closest('div[class*="break-all"]');
-      if (!(bubble instanceof HTMLElement) || !bubble.closest('main')) return;
+      if (!(bubble instanceof HTMLElement) || !bubble.closest(chuMainSelector+', [data-sgb-main-host]')) return;
 
       const group = bubble.closest('[data-message-group-id]');
       const kind = (isProbablyNovelBubble(bubble) || group?.hasAttribute?.('data-sgb-novel-group')) ? 'novel' : 'chat';
@@ -7901,7 +8055,7 @@ function createSettingsModal() {
       return;
     }
 
-    const boxes = Array.from(document.querySelectorAll('main [data-sgb-input-box]'));
+    const boxes = Array.from(document.querySelectorAll('[data-sgb-input-box]'));
     Array.from(radioAlignedBoxes).forEach(box => {
       if (!boxes.includes(box)) resetRadioInputBox(box);
     });
@@ -7977,11 +8131,12 @@ function createSettingsModal() {
     const boxes = new Set();
     const hosts = new Set();
 
-    const inputs = Array.from(document.querySelectorAll('main .__chat_input_textarea'))
-      .filter(input => input instanceof HTMLElement);
+    const main = chuChatMain();
+    const inputs = Array.from(main?.querySelectorAll(chuComposerQuery)||[])
+      .filter(input => input instanceof HTMLElement && !input.closest(chuExclude+', [data-message-group-id],[data-message-id],.wrtn-markdown'));
 
     inputs.forEach(input => {
-      const box = input.closest('div[class*="rounded-lg"][class*="border"]');
+      const box = chuComposerBox(input, main);
       if (box instanceof HTMLElement) {
         boxes.add(box);
         if (!box.hasAttribute('data-sgb-input-box')) box.setAttribute('data-sgb-input-box', '');
@@ -7992,17 +8147,17 @@ function createSettingsModal() {
       const host = input.closest('div[class*="bg-bg_screen"]')
         || input.closest('div[class*="pointer-events-auto"]');
 
-      if (host instanceof HTMLElement) {
+      if (host instanceof HTMLElement && box && host!==box && host.contains(box)) {
         hosts.add(host);
         if (!host.hasAttribute('data-sgb-input-host')) host.setAttribute('data-sgb-input-host', '');
       }
     });
 
     // 2.2.5의 입력창 안정화: React 조립 중 임시 래퍼에 남은 표식만 제거한다.
-    document.querySelectorAll('main [data-sgb-input-box]').forEach(box => {
+    document.querySelectorAll('[data-sgb-input-box]').forEach(box => {
       if (box instanceof HTMLElement && !boxes.has(box)) box.removeAttribute('data-sgb-input-box');
     });
-    document.querySelectorAll('main [data-sgb-input-host]').forEach(host => {
+    document.querySelectorAll('[data-sgb-input-host]').forEach(host => {
       if (host instanceof HTMLElement && !hosts.has(host)) host.removeAttribute('data-sgb-input-host');
     });
 
@@ -8024,7 +8179,8 @@ function createSettingsModal() {
     // 위치·레이어·포인터 이벤트는 라디오존데가 전담한다.
     const livePopup = document.querySelector('#igx-live-popup');
     if (livePopup instanceof HTMLElement) {
-      if (!livePopup.hasAttribute('data-sgb-radiosonde-skin')) livePopup.setAttribute('data-sgb-radiosonde-skin', '');
+      // Newer CMU builds control their own optional Radiosonde palette.
+      livePopup.toggleAttribute('data-sgb-radiosonde-skin',!document.documentElement.hasAttribute('data-cmu-rs-skin'));
       livePopup.removeAttribute('data-sgb-top-glass-shell');
     }
 
@@ -8492,8 +8648,8 @@ function createSettingsModal() {
     if (!isAnyQuoteHighlightEnabled()) return;
     const groups = [];
     if (root instanceof HTMLElement && root.matches('[data-message-group-id]')) groups.push(root);
-    root.querySelectorAll?.('main [data-message-group-id], [data-message-group-id]').forEach(group => {
-      if (group instanceof HTMLElement && group.closest('main') && !groups.includes(group)) groups.push(group);
+    root.querySelectorAll?.(chuGroupQuery).forEach(group => {
+      if (group instanceof HTMLElement && group.closest(chuMainSelector+', [data-sgb-main-host]') && !groups.includes(group)) groups.push(group);
     });
     // 최적화(4.3.1): 먼저 다 읽고 나서 쓴다(강제 레이아웃 1번). 복구 중이면 decorateQuotesInRoot도 어차피 그냥 돌아간다.
     if (Date.now() < Number(state.quoteHealUntil || 0)) return;
@@ -8590,6 +8746,7 @@ function createSettingsModal() {
     state.hydrationGeneration += 1;
     const generation = state.hydrationGeneration;
     state.themeHydratedPath = location.pathname;
+    chuWatchLayout();
     // 최적화(4.3.1): 떨어져 나간 따옴표 기록을 바로 정리한다(이전 방 DOM을 붙잡지 않게).
     pruneQuoteWraps(true);
     // 최적화(4.3.1): 같은 방 재정리 때 서명을 지우지 않는다(바뀐 메시지만 다시 칠함).
@@ -8600,7 +8757,7 @@ function createSettingsModal() {
     clearTimeout(state.messageQueueTimer);
     state.messageQueueTimer = 0;
 
-    const groups = Array.from(document.querySelectorAll('main [data-message-group-id]'))
+    const groups = chuCollectGroups()
       .filter(group => group instanceof HTMLElement);
 
     decorateThemeGroupBatch(groups, generation, () => {
@@ -8628,7 +8785,7 @@ function createSettingsModal() {
   }
 
   function queueMessageGroup(group, options = {}) {
-    if (!(group instanceof HTMLElement) || !group.isConnected || !group.closest('main')) return;
+    if (!(group instanceof HTMLElement) || !group.isConnected || !group.closest(chuMainSelector+', [data-sgb-main-host]')) return;
     if (!shouldApplyThemeSkin() || isNormalUiStyle()) return;
 
     state.messageQueue.add(group);
@@ -8686,13 +8843,13 @@ function createSettingsModal() {
     if (
       touched instanceof HTMLElement
       && touched.isConnected
-      && touched.closest('main')
+      && touched.closest(chuMainSelector+', [data-sgb-main-host]')
       && Date.now() - Number(state.lastTouchedMessageAt || 0) < 120000
     ) {
       return touched;
     }
 
-    const groups = Array.from(document.querySelectorAll('main [data-message-group-id]'))
+    const groups = chuCollectGroups()
       .filter(group => group instanceof HTMLElement && group.isConnected);
     if (!groups.length) return null;
 
@@ -8963,7 +9120,9 @@ function createSettingsModal() {
         } else if (c0 === 64) {
           list.push({ text: css.slice(i, end + 1), themes: null });
         } else {
-          list.push({ text: css.slice(i, end + 1), themes: themesOf(prelude) });
+          // Match the active character-chat panel as well as main, without changing URL data.
+          const scoped=prelude.replace(/(^|[\s,(>~+])main(?=[\s.#[:>~+,)]|$)/g,'$1:is(main,:where([data-sgb-main-host]))');
+          list.push({ text: scoped + css.slice(j, end + 1), themes: themesOf(prelude) });
         }
         i = end + 1;
       }
@@ -9397,12 +9556,12 @@ const NYANG_COATS = ['milk', 'siamese', 'calico', 'cheese', 'mackerel'];
          이미지 보관함/플레이 가이드/대화 프로필/시작 설정은 main 안쪽 패널로 열릴 수 있고,
          이 패널까지 투명화하면 안 열린 것처럼 보이거나 클릭이 먹통처럼 느껴진다.
          최적화(4.3.1): :where(...)는 결과·우선순위가 같고 :has 재검사 범위만 줄인다(아래 규칙도 같음). */
-      html.${CLS_ACTIVE} main[data-sgb-main-host] > div:where(main[data-sgb-main-host] > div):not(#${IDS.root}):not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([id^="radix-"]):not([data-radix-popper-content-wrapper]):not(:is(:has(.ring-offset-sidebar), :has(.group\\/lnb-redesign), [class~="bg-sidebar"], [data-crack-ui-chat-list-panel])) {
+      html.${CLS_ACTIVE} main[data-sgb-main-host] > div:where(main[data-sgb-main-host] > div):not(#${IDS.root}):not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([id^="radix-"]):not([data-radix-popper-content-wrapper]):not(:is(:has(.ring-offset-sidebar), :has(.group\\/lnb-redesign), [class~="bg-sidebar"], [data-crack-ui-chat-list-panel])):not(:where([data-sgb-input-box],[data-sgb-bubble],[data-sgb-message-group],#igx-live-popup)) {
         background-color: transparent !important;
         background-image: none !important;
       }
 
-      html.${CLS_ACTIVE} main[data-sgb-main-host] > div:not(#${IDS.root}):not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([id^="radix-"]):not([data-radix-popper-content-wrapper]):not(:is(:has(.ring-offset-sidebar), :has(.group\\/lnb-redesign), [class~="bg-sidebar"], [data-crack-ui-chat-list-panel])) > div:where(main[data-sgb-main-host] > div > div):not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([id^="radix-"]):not([data-radix-popper-content-wrapper]):not(:is(:has(.ring-offset-sidebar), :has(.group\\/lnb-redesign), [class~="bg-sidebar"], [data-crack-ui-chat-list-panel])) {
+      html.${CLS_ACTIVE} main[data-sgb-main-host] > div:not(#${IDS.root}):not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([id^="radix-"]):not([data-radix-popper-content-wrapper]):not(:is(:has(.ring-offset-sidebar), :has(.group\\/lnb-redesign), [class~="bg-sidebar"], [data-crack-ui-chat-list-panel])) > div:where(main[data-sgb-main-host] > div > div):not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([id^="radix-"]):not([data-radix-popper-content-wrapper]):not(:is(:has(.ring-offset-sidebar), :has(.group\\/lnb-redesign), [class~="bg-sidebar"], [data-crack-ui-chat-list-panel])):not(:where([data-sgb-input-box],[data-sgb-bubble],[data-sgb-message-group],#igx-live-popup)) {
         background-color: transparent !important;
         background-image: none !important;
       }
@@ -20421,7 +20580,12 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
 
 
     // 최적화(4.2.0): 33개 테마 중 지금 테마 규칙만 원래 순서대로 남긴다(sgbThemeCss 참고)
-    style.textContent = sgbThemeCss.load(fullThemeCss + buildUserThemePackCss() + BOTANICAL_LETTER_CSS + NYANG_CSS + SEND_SHAPE_CSS + buildAddedCodeblockCss(), normalizeUiStyle(CONFIG.uiStyle), style);
+    const adaptiveSheet = `
+      #sgb-bg-settings-modal {max-width:100vw!important;max-height:100dvh!important;box-sizing:border-box!important}
+      #sgb-bg-settings-modal .sgb-settings-panel {box-sizing:border-box!important;min-width:0!important;max-width:calc(100vw - 16px)!important;max-height:calc(100dvh - 18px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important}
+      #sgb-bg-settings-modal .sgb-settings-panel :is(input,select,button) {min-width:0;max-width:100%;box-sizing:border-box}
+    `;
+    style.textContent = sgbThemeCss.load(adaptiveSheet + fullThemeCss + buildUserThemePackCss() + BOTANICAL_LETTER_CSS + NYANG_CSS + SEND_SHAPE_CSS + buildAddedCodeblockCss(), normalizeUiStyle(CONFIG.uiStyle), style);
     document.head.appendChild(style);
   }
 
@@ -20563,7 +20727,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
       ? el
       : el.closest?.('.__chat_input_textarea');
     return composer instanceof HTMLElement
-      && !!composer.closest('main')
+      && !!composer.closest(chuMainSelector+', [data-sgb-main-host]')
       && !composer.closest('[data-message-group-id]');
   }
 
@@ -20571,7 +20735,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
     const el = node instanceof Element ? node : node?.parentElement;
     if (!(el instanceof Element) || isThemeOwnedMutationNode(el)) return false;
 
-    const selector = '[data-message-group-id], .wrtn-markdown, .wrtn-codeblock, [contenteditable="true"], textarea, div[class*="break-all"]';
+    const selector = '[data-message-group-id], [data-message-id], .wrtn-markdown, .wrtn-codeblock, [contenteditable="true"], textarea, div[class*="break-all"]';
     return !!(el.matches?.(selector) || el.querySelector?.(selector));
   }
 
@@ -20579,7 +20743,7 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
     const el = node instanceof Element ? node : node?.parentElement;
     if (!(el instanceof Element) || isThemeOwnedMutationNode(el)) return false;
 
-    const selector = '.__chat_input_textarea, #igx-live-popup, .igx-inline-overlay-host';
+    const selector = chuComposerQuery + ', #igx-live-popup, .igx-inline-overlay-host';
     if (el.matches?.(selector) || el.querySelector?.(selector)) return true;
     if (el.matches?.('button, .wrtn-markdown') && !getMessageGroupFromNode(el)) return true;
     return false;
@@ -20591,8 +20755,8 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
 
     const own = getMessageGroupFromNode(el);
     if (own) out.add(own);
-    el.querySelectorAll?.('[data-message-group-id]').forEach(group => {
-      if (group instanceof HTMLElement && group.closest('main')) out.add(group);
+    el.querySelectorAll?.(chuGroupQuery).forEach(group => {
+      if (group instanceof HTMLElement && group.closest(chuMainSelector+', [data-sgb-main-host]')) out.add(group);
     });
   }
 
@@ -20610,8 +20774,8 @@ html.sgb-bg-active[data-sgb-ui-style][data-sgb-text-shadow="on"][data-sgb-ui-sty
     if (group.querySelector('[data-sgb-edit-bubble]') && editors.length === 0) return true;
 
     return getMessageMarkdowns(group).some(markdown => {
-      const bubble = markdown.closest('div[class*="break-all"]');
-      return bubble instanceof HTMLElement && !bubble.hasAttribute('data-sgb-bubble');
+      const bubble = chuBubbleFor(markdown);
+      return bubble instanceof HTMLElement && bubble.dataset.sgbBubble!==chuBubbleKind(bubble);
     });
   }
 

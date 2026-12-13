@@ -8,6 +8,7 @@ npx playwright install chromium
 node tests/design/release.cjs
 node tests/design/matrix.cjs
 node tests/design/behavior.cjs
+node tests/design/mobile-review.cjs
 node --test tests/design/review.cjs
 ```
 
@@ -28,6 +29,7 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `release.cjs`는 실행 문법과 버전 표기, 배포 주소, 메타데이터 일치를 확인한다. 기준 경로를 주면 버전을 제외한 헤더 전체도 비교한다.
 - `fixture.cjs`는 가상의 채팅방과 GM 저장소를 만든다. 시험용 참조는 메모리에 로드한 복사본에만 추가한다.
 - `matrix.cjs`는 합본의 설정 처리기, 배경의 실제 저장 함수, RP의 최종 설정 바인딩과 저장 함수를 사용한다. 시차가 있는 덮어쓰기를 재현한다. 동시에 두 쓰기가 실행되는 원자성 시험은 아니다.
+- `mobile-review.cjs`는 상단 손잡이의 탭과 드래그, 모델별 선택, 라존데, 폴드 화면 전환, 로어 설정, 선택 교정 예외와 두 배경 확장의 추가 테마 44개를 모의 화면에서 확인한다.
 - `behavior.cjs`는 편집 초안, 스토리 전환, 출석 표시, 색상·슬라이더 입력, 두 배경의 실행 순서, 저장 한도, 복원과 수동 재시도 시각 등을 확인한다.
 - `review.cjs`는 배포 코드에서 가져온 검수 함수에 모의 저장소, 시계, 서버를 연결한다. 실제 메시지를 수정하지 않고 교정 전후의 오류와 중복 전송 여부를 검사한다.
 
