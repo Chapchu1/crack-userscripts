@@ -8,6 +8,7 @@ npx playwright install chromium
 node tests/design/release.cjs
 node tests/design/matrix.cjs
 node tests/design/behavior.cjs
+node tests/design/wish-notices.cjs
 node tests/design/mobile-review.cjs
 node tests/design/model-modes.cjs
 node tests/design/model-drawer.cjs

@@ -9,7 +9,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
 | Crack Mobile Utility · 모바일 유틸 | 4.16.4 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.127 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.128 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.2.18 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -24,6 +24,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 ## 2026년 12월 14일 모바일 유틸과 위시 RP 업데이트
 
+- 위시 RP는 메시지 전송이나 답변 재생성 때 주입이 길어지면 사유와 예상 시간을 반투명 알림으로 한 번만 보여 줍니다. 정리 보류 중에는 확인 문구가 뜨고, 실제 오류는 별도로 알려 줍니다.
 - 모바일 유틸의 **모델** 탭에서 **스토리 · 표시할 모델**과 **캐릭터챗 · 표시할 모델**을 따로 고를 수 있습니다. 캐릭터챗의 Pro와 Basic은 처음부터 목록에 있습니다.
 - **모델 빠른 선택 · 추론창 테마**를 켜면 아이콘과 모델명이 한 줄에 표시됩니다. 스토리 창은 너비 114px, 한 줄 높이 31px입니다. 제작자 권장 모델이 보이면 너비가 128px로 늘어나고 이름 옆에 금색 **권장** 표시가 붙습니다. 현재 선택한 모델은 배경색으로 구분합니다. 여섯 개를 넘으면 위아래로 스크롤할 수 있습니다. 이 설정을 끄면 가격과 설명, 편집 메뉴가 있는 원래 창이 열립니다.
 - 모델을 고르는 동안 입력창이 아래로 움직이지 않도록 두 배경 테마의 입력창 여백과 그림을 유지합니다. 모바일 유틸과 사용 중인 배경 스크립트를 함께 업데이트하세요.
