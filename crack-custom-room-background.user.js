@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🖼️ Crack Custom Room Image Background (배경 이미지&테마)
 // @namespace    crack-custom-room-background
-// @version      4.3.3
+// @version      4.3.4
 // @description  스토리와 캐릭터 채팅의 방별 사용자 이미지 배경과 테마
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
   }
 
   const SCRIPT_NAME = 'Custom Room Image Background';
-  const VERSION = '4.3.3';
+  const VERSION = '4.3.4';
 
   // User artwork: original filenames are the visible theme names.
   const USER_THEME_PACK = Object.freeze([
@@ -2349,7 +2349,7 @@
   const LEGACY_ROOM_IMAGE_MAP_KEY = 'sgb_custom_room_images_v1';
   const MAX_ROOM_IMAGE_BYTES = 25 * 1024 * 1024;
   const SGB_SETTINGS_KEY = 'sgb_custom_background_settings_v2';
-  const SGB_TEXT_SHADOW_DEFAULT_OFF_MIGRATION_KEY = 'sgb_text_shadow_default_off_v3_2_25';
+  const SGB_TEXT_SHADOW_DEFAULT_OFF_MIGRATION_KEY = SGB_SETTINGS_KEY + ':shadow-v1';
   const SGB_UI_IDS = {
     row: 'sgb-bg-settings-row',
     modal: 'sgb-bg-settings-modal'
@@ -2397,8 +2397,9 @@
     if (action) action.textContent = open ? '접기' : '펼치기';
     grid.hidden = !open;
     grid.inert = !open;
-    const groups = modal.__sgbThemeGroups || (modal.__sgbThemeGroups = readUiStyleGroupState());
+    const groups = readUiStyleGroupState();
     groups[key] = open;
+    modal.__sgbThemeGroups = groups;
     try { localStorage.setItem(SGB_UI_STYLE_GROUPS_KEY, JSON.stringify(groups)); } catch (_) {}
   }
 
@@ -2491,7 +2492,8 @@
     routeHoldTimer: 0,
     routeWatchInstalled: false,
     volatileSettings: {},
-    lastCommittedSettingsText: '',
+    pendingSettings: new Map(),
+    settingsWriteFailed: false,
     themeObserverSignature: '',
     normalModeDecorationsCleared: false,
     themeHydratedPath: '',
@@ -3792,8 +3794,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
   ]);
 
   function getColorEditingContext() {
-    const profile = typeof getActiveAppearanceProfileKey === 'function'
-      ? getActiveAppearanceProfileKey() : document.documentElement.getAttribute('data-sgb-theme');
+    const profile = document.documentElement.getAttribute('data-sgb-theme');
     return [profile, CONFIG.uiStyle, CONFIG.uiPaletteIndex].join('|');
   }
 
@@ -3818,7 +3819,12 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
   function getManualColorPatch(settings, key, value) {
     if (!THEME_COLOR_SETTING_KEYS.includes(key) || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(String(value).trim())) return null;
     if (key === 'dialogueTextColor' && getAddedThemeTones(settings.uiStyle)) return null;
-    const colors = getEditableThemeColors(settings);
+    if (!settings.themeRecommendedColorsEnabled) {
+      return { [key]: normalizeHexColor(String(value).trim(), settings[key]) };
+    }
+    const matchesDisplayed = CONFIG.uiStyle === settings.uiStyle && CONFIG.uiPaletteIndex === settings.uiPaletteIndex
+      && CONFIG.themeRecommendedColorsEnabled;
+    const colors = matchesDisplayed ? getEditableThemeColors(settings) : getEffectiveThemeColors(settings);
     return { ...createCustomColorBackup(colors), [key]: normalizeHexColor(String(value).trim(), colors[key]), themeRecommendedColorsEnabled: false };
   }
 
@@ -3869,7 +3875,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     };
     const commit = value => {
       if (context !== getColorEditingContext()) { close(false); return; }
-      const patch = getManualColorPatch(CONFIG, key, value);
+      const patch = getManualColorPatch(normalizeBackgroundSettings(readSavedSettings()), key, value);
       if (!patch) { error.textContent = '#abc 또는 #aabbcc 형식으로 입력해 주세요.'; return; }
       clearPendingColorEdits();
       saveBackgroundSettings(patch, { skipRefresh: true });
@@ -3958,18 +3964,18 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     };
   }
 
-  function getThemeColorTogglePatch(nextEnabled) {
+  function getThemeColorTogglePatch(nextEnabled, settings) {
     if (!nextEnabled) {
-      const backup = normalizeCustomColorBackup(CONFIG.customColorBackup);
+      const backup = normalizeCustomColorBackup(settings.customColorBackup);
       return backup
         ? { themeRecommendedColorsEnabled: false, ...backup }
         : { themeRecommendedColorsEnabled: false };
     }
 
-    const style = normalizeUiStyle(CONFIG.uiStyle);
-    const palettePatch = getPalettePatchForStyle(style, CONFIG.uiPaletteIndex);
+    const style = normalizeUiStyle(settings.uiStyle);
+    const palettePatch = getPalettePatchForStyle(style, settings.uiPaletteIndex);
     return {
-      customColorBackup: createCustomColorBackup(CONFIG),
+      customColorBackup: createCustomColorBackup(settings),
       ...palettePatch,
       themeRecommendedColorsEnabled: true
     };
@@ -3979,53 +3985,53 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     return !!(value && typeof value === 'object' && Object.keys(value).length > 0);
   }
 
-  function readStorageJson(key) {
+  function readSettingsRecord() {
     try {
-      const parsed = safeJsonParse(localStorage.getItem(key), {});
-      return isNonEmptySettingsObject(parsed) ? parsed : {};
-    } catch (err) {
-      console.warn(`[${SCRIPT_NAME}] settings storage read failed:`, err);
-      return {};
+      const saved = safeJsonParse(localStorage.getItem(SGB_SETTINGS_KEY), {});
+      return isNonEmptySettingsObject(saved) ? saved : {};
+    } catch (error) {
+      console.warn('Background settings unavailable', error);
+      return { ...state.volatileSettings };
     }
   }
-
-
-
 
   function writeSavedSettings(settings) {
     const current = normalizeBackgroundSettings(settings || {});
     const serialized = JSON.stringify(current);
     state.volatileSettings = { ...current };
-    if (state.lastCommittedSettingsText === serialized) return current;
-
     try {
-      localStorage.setItem(SGB_SETTINGS_KEY, serialized);
-      state.lastCommittedSettingsText = serialized;
+      if (localStorage.getItem(SGB_SETTINGS_KEY) !== serialized) localStorage.setItem(SGB_SETTINGS_KEY, serialized);
+      state.settingsWriteFailed = false;
+      state.pendingSettings.clear();
     } catch (error) {
+      state.settingsWriteFailed = true;
       console.warn(`[${SCRIPT_NAME}] settings storage write failed; using memory fallback:`, error);
     }
     return current;
   }
 
-  function persistCurrentSettings(reason = 'persist') {
-    try {
-      return writeSavedSettings(CONFIG);
-    } catch (err) {
-      console.warn(`[${SCRIPT_NAME}] settings persist failed:`, reason, err);
-      return normalizeBackgroundSettings(CONFIG);
-    }
+  // Input previews live in CONFIG. Page lifecycle events retry committed changes
+  // only, never the visible preview or the rest of a stale tab's snapshot.
+  function persistCurrentSettings() {
+    if (state.pendingSettings.size) writeSavedSettings(readSavedSettings());
   }
-
 
   function readSavedSettings() {
-    const saved = readStorageJson(SGB_SETTINGS_KEY);
-    if (isNonEmptySettingsObject(saved)) {
-      state.volatileSettings = { ...saved };
-      return saved;
+    let saved = readSettingsRecord();
+    for (const [profile, patch] of state.pendingSettings) {
+      saved = mergeSettingsEdit(saved, patch, profile);
     }
-    return isNonEmptySettingsObject(state.volatileSettings) ? { ...state.volatileSettings } : {};
+    state.volatileSettings = { ...saved };
+    return saved;
   }
 
+  function rememberFailedEdit(profile, patch) {
+    if (!state.settingsWriteFailed) return;
+    const edits = state.pendingSettings;
+    const combined = { ...edits.get(profile), ...patch };
+    edits.delete(profile);
+    edits.set(profile, combined);
+  }
 
   function normalizeBackgroundSettings(raw = {}) {
     // Migrate the withdrawn 4.0.7.4 standalone entries without losing the chosen paper.
@@ -4096,7 +4102,9 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     const saved = normalizeBackgroundSettings(readSavedSettings());
     let shouldDisableOldDefault = false;
     try {
-      shouldDisableOldDefault = localStorage.getItem(SGB_TEXT_SHADOW_DEFAULT_OFF_MIGRATION_KEY) !== '1';
+      // A legacy shared marker cannot tell which engine ran. Preserve explicit choices in that case.
+      shouldDisableOldDefault = localStorage.getItem(SGB_TEXT_SHADOW_DEFAULT_OFF_MIGRATION_KEY) !== '1'
+        && localStorage.getItem('sgb_text_shadow_default_off_v3_2_25') !== '1';
     } catch (_) {}
 
     // 3.2.25: 과거 기본값으로 자동 활성화된 그림자만 한 번 끈다.
@@ -4104,7 +4112,7 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     if (shouldDisableOldDefault) {
       saved.textShadowEnabled = false;
       writeSavedSettings(saved);
-      try { localStorage.setItem(SGB_TEXT_SHADOW_DEFAULT_OFF_MIGRATION_KEY, '1'); } catch (_) {}
+      if (!state.settingsWriteFailed) try { localStorage.setItem(SGB_TEXT_SHADOW_DEFAULT_OFF_MIGRATION_KEY, '1'); } catch (_) {}
     }
 
     Object.assign(CONFIG, saved);
@@ -4152,10 +4160,14 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     }, Math.max(0, Number(delay) || 0));
   }
 
+  function mergeSettingsEdit(stored, patch) {
+    return { ...stored, ...patch };
+  }
+
   function saveBackgroundSettings(patch = {}, options = {}) {
     const shouldReapplyDecorations = shouldReapplyDecorationsForPatch(patch);
-    const current = normalizeBackgroundSettings({ ...readSavedSettings(), ...CONFIG, ...patch });
-    writeSavedSettings(current);
+    const current = writeSavedSettings(mergeSettingsEdit(readSavedSettings(), patch));
+    rememberFailedEdit('', patch);
     Object.assign(CONFIG, current);
     applyCssVars();
     syncSettingsUi();
@@ -4184,7 +4196,10 @@ function decorateRoleAwareUserBubbles(group, uiStyle = normalizeUiStyle(CONFIG.u
     const defaults = getDefaultBackgroundSettings();
     try { localStorage.removeItem(SGB_SETTINGS_KEY); } catch (_) {}
     state.volatileSettings = {};
-    state.lastCommittedSettingsText = '';
+    state.pendingSettings.clear();
+    state.settingsWriteFailed = false;
+    clearPendingColorEdits();
+    clearTimeout(state.fontApplyTimer);
     Object.assign(CONFIG, defaults);
     state.__sgbCssVarsKey = '';
     applyCssVars();
@@ -6359,7 +6374,7 @@ function createSettingsModal() {
       timers.set(key, window.setTimeout(() => {
         timers.delete(key);
         if (context !== getColorEditingContext()) return;
-        const patch = getManualColorPatch(CONFIG, key, value);
+        const patch = getManualColorPatch(normalizeBackgroundSettings(readSavedSettings()), key, value);
         if (patch) saveBackgroundSettings(patch, { skipRefresh: true });
       }, delay));
     };
@@ -6396,7 +6411,7 @@ function createSettingsModal() {
       const context = colorEditContexts.get(input);
       colorEditContexts.delete(input);
       const patch = (!context || context === getColorEditingContext())
-        ? getManualColorPatch(CONFIG, key, input.value) : null;
+        ? getManualColorPatch(normalizeBackgroundSettings(readSavedSettings()), key, input.value) : null;
       const color = patch?.[key] || getEditableThemeColors(CONFIG)[key];
       syncColorControls(key, color, input);
       input.value = color;
@@ -6449,8 +6464,9 @@ function createSettingsModal() {
         const paletteIndex = Math.max(0, Number(paletteOption.getAttribute('data-sgb-palette-index')) || 0);
         const palettePatch = getPalettePatchForStyle(nextStyle, paletteIndex);
 
+        const editingSettings = normalizeBackgroundSettings(readSavedSettings());
         saveBackgroundSettings({
-          ...(!CONFIG.themeRecommendedColorsEnabled ? { customColorBackup: createCustomColorBackup(CONFIG) } : {}),
+          ...(!editingSettings.themeRecommendedColorsEnabled ? { customColorBackup: createCustomColorBackup(editingSettings) } : {}),
           ...palettePatch,
           themeRecommendedColorsEnabled: true
         }, { skipRefresh: true });
@@ -6465,8 +6481,9 @@ function createSettingsModal() {
         const nextStyle = styleOption.getAttribute('data-sgb-ui-style-option') || 'borderless';
         const palettePatch = getPalettePatchForStyle(nextStyle, 0);
 
+        const editingSettings = normalizeBackgroundSettings(readSavedSettings());
         saveBackgroundSettings({
-          ...(!CONFIG.themeRecommendedColorsEnabled ? { customColorBackup: createCustomColorBackup(CONFIG) } : {}),
+          ...(!editingSettings.themeRecommendedColorsEnabled ? { customColorBackup: createCustomColorBackup(editingSettings) } : {}),
           ...palettePatch,
           themeRecommendedColorsEnabled: true
         }, { skipRefresh: true });
@@ -6488,7 +6505,8 @@ function createSettingsModal() {
           event.stopPropagation();
 
           if (key === 'themeRecommendedColorsEnabled') {
-            saveBackgroundSettings(getThemeColorTogglePatch(!CONFIG.themeRecommendedColorsEnabled), { skipRefresh: true });
+            const editingSettings = normalizeBackgroundSettings(readSavedSettings());
+            saveBackgroundSettings(getThemeColorTogglePatch(!editingSettings.themeRecommendedColorsEnabled, editingSettings), { skipRefresh: true });
           } else {
             saveBackgroundSettings({ [key]: !CONFIG[key] }, { skipRefresh: true });
           }
@@ -6533,8 +6551,9 @@ function createSettingsModal() {
         const nextStyle = styleOption.getAttribute('data-sgb-ui-style-option') || 'borderless';
         const palettePatch = getPalettePatchForStyle(nextStyle, 0);
 
+        const editingSettings = normalizeBackgroundSettings(readSavedSettings());
         saveBackgroundSettings({
-          ...(!CONFIG.themeRecommendedColorsEnabled ? { customColorBackup: createCustomColorBackup(CONFIG) } : {}),
+          ...(!editingSettings.themeRecommendedColorsEnabled ? { customColorBackup: createCustomColorBackup(editingSettings) } : {}),
           ...palettePatch,
           themeRecommendedColorsEnabled: true
         }, { skipRefresh: true });

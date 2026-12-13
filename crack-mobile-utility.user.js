@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.13.1
+// @version      4.14.0
 // @description  채팅 목록 전환, 모델 빠른 선택, 상단바·스크롤·알림·프로필 관리와 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.13.1' || page.__CMU_4131_BOOT_PENDING__) return;
-    page.__CMU_4131_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.14.0' || page.__CMU_4140_BOOT_PENDING__) return;
+    page.__CMU_4140_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -70,7 +70,7 @@
 // Integrated from Crack Shortcut Sorter 1.0.0 (author: 혀노).
 // Lazy editor; no pollers, body observers, auto network requests or extra floating button.
 function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, onStateChange = () => {},
-  pageWindow = typeof getPublicWindow === 'function' ? getPublicWindow() : (typeof unsafeWindow !== 'undefined' ? unsafeWindow : globalThis.window) } = {}) {
+  pageWindow = page } = {}) {
   const window = pageWindow;
   const document = window.document;
   const AbortController = window.AbortController;
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.13.1';
+    const VERSION = '4.14.0';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1800,10 +1800,15 @@ function cmuMain() {
             return normalizeCmuSettings(backup);
         return normalizeCmuSettings({});
     }
-    function saveSettings() {
+    // Persist only the originating control. A different tab can have a newer
+    // value, and this tab may still be editing an unsaved capture rule.
+    function saveSettings(...keys) {
+        if (!keys.length) return;
         try {
-            const normalized = normalizeCmuSettings(settings);
-            settings = normalized;
+            const latest = loadSettings();
+            for (const key of keys) latest[key] = settings[key];
+            const normalized = normalizeCmuSettings(latest);
+            for (const key of keys) settings[key] = normalized[key];
             const serialized = JSON.stringify(normalized);
             localStorage.setItem(LS.settings, serialized);
             localStorage.setItem(LS.settingsBackup, serialized);
@@ -7338,7 +7343,7 @@ function cmuMain() {
         }
         else if (act === 'nouser') {
             settings.logCaptureNoUser = !settings.logCaptureNoUser;
-            saveSettings();
+            saveSettings('logCaptureNoUser');
             cmuLogCaptureRefresh();
         }
         else if (act === 'last1' || act === 'last3') {
@@ -8230,7 +8235,7 @@ function cmuMain() {
         lcBindTap(root, lcOnUiTap);
         ui.select.addEventListener('change', () => {
             settings.logCaptureTheme = normalizeLogCaptureTheme(ui.select.value);
-            saveSettings();
+            saveSettings('logCaptureTheme');
             lcRenderPreview(false);
         });
         lcSyncFormatButtons();
@@ -8446,12 +8451,12 @@ function cmuMain() {
                 return true;
             }
             settings.logCaptureImageFormat = f;
-            saveSettings();
+            saveSettings('logCaptureImageFormat');
             lcSyncFormatButtons();
         }
         else if (act === 'split') {
             settings.logCaptureOneImage = btn.dataset.v === '1';
-            saveSettings();
+            saveSettings('logCaptureOneImage');
             lcRenderPreview(true);
         }
         else if (act === 'make') {
@@ -9130,6 +9135,7 @@ function cmuMain() {
             sw.disabled = off;
             sw.classList.toggle('disabled', off);
             sw.setAttribute('aria-disabled', off ? 'true' : 'false');
+            if (key === 'notifyAttendAuto') syncQToggleElement(sw, !off && settings.notifyAttendAuto);
             sw.closest('.subrow')?.classList.toggle('cmu-dep-off', !depOn);
         });
         panel.querySelectorAll('[data-cmu-dep-box]').forEach(box => {
@@ -10539,7 +10545,7 @@ function cmuMain() {
         try {
             if (!isCmuFullscreenSupported()) {
                 settings.fullscreenButton = false;
-                saveSettings();
+                saveSettings('fullscreenButton');
                 ensureToolbarButton();
                 syncCmuFullscreenControls();
                 return;
@@ -10588,7 +10594,7 @@ function cmuMain() {
             document.querySelectorAll('.cac-answer-cost').forEach(el => el.remove());
             document.querySelectorAll('.cmi-model-slot:empty').forEach(el => el.remove());
         }
-        saveSettings();
+        saveSettings(key);
         applyState();
         if (key === 'profileManager')
             cmuProfileManagerSetEnabled(value);
@@ -10638,7 +10644,7 @@ function cmuMain() {
         if (key === 'fullscreenButton') {
             if (settings.fullscreenButton && !isCmuFullscreenSupported()) {
                 settings.fullscreenButton = false;
-                saveSettings();
+                saveSettings('fullscreenButton');
             }
             ensureToolbarButton();
             syncCmuFullscreenControls(document);
@@ -11936,7 +11942,7 @@ function cmuMain() {
             }
             if (action === 'tab-label-toggle') {
                 settings.settingsTabLabels = settings.settingsTabLabels === false;
-                saveSettings();
+                saveSettings('settingsTabLabels');
                 const showLabelNow = settings.settingsTabLabels !== false;
                 panel.querySelector('.cmu-tabs')?.classList.toggle('icon-only', !showLabelNow);
                 target.innerHTML = showLabelNow ? CMU_TAB_LABEL_ICON : CMU_TAB_ICONONLY_ICON;
@@ -12008,7 +12014,7 @@ function cmuMain() {
                 const next = !target.classList.contains('ck');
                 visible[key] = next;
                 target.classList.toggle('ck', next);
-                sideSaveVisible();
+                sideSaveVisible(key);
                 applySideVisible();
                 syncSideMenu();
                 return true;
@@ -12017,7 +12023,7 @@ function cmuMain() {
                 const selected = CMU_RS_SHAPES.find(([id]) => id === key);
                 if (!selected) return true;
                 settings.radiosondeShape = key;
-                saveSettings();
+                saveSettings('radiosondeShape');
                 const row = target.closest('.cmu-rs-shape-row');
                 row?.querySelectorAll('[data-action="q-rs-shape"]').forEach(chip => {
                     const on = chip.dataset.key === key;
@@ -12067,28 +12073,30 @@ function cmuMain() {
             if (action === 'q-lc-webp' && key) {
                 const value = Number(String(key).split('::').slice(1).join('::') || 90) || 90;
                 settings.logCaptureWebpQuality = value;
-                saveSettings();
+                saveSettings('logCaptureWebpQuality');
                 target.parentElement?.querySelectorAll?.('[data-action="q-lc-webp"]').forEach(el => el.classList.toggle('ck', el === target));
                 return true;
             }
             if (action === 'q-lc-page' && key) {
                 const value = String(key).split('::').slice(1).join('::');
                 settings.logCapturePageLength = ['short', 'normal', 'long'].includes(value) ? value : 'normal';
-                saveSettings();
+                saveSettings('logCapturePageLength');
                 target.parentElement?.querySelectorAll?.('[data-action="q-lc-page"]').forEach(el => el.classList.toggle('ck', el === target));
                 return true;
             }
             if (action === 'q-lc-width' && key) {
                 const value = String(key).split('::').slice(1).join('::');
                 settings.logCaptureWidth = ['narrow', 'normal', 'wide'].includes(value) ? value : 'normal';
-                saveSettings();
+                saveSettings('logCaptureWidth');
                 target.parentElement?.querySelectorAll?.('[data-action="q-lc-width"]').forEach(el => el.classList.toggle('ck', el === target));
                 return true;
             }
             if (action === 'lc-rule-add') {
-                clearTimeout(cmuLcRuleSaveTimer);
-                cmuLcRuleSaveTimer = 0;
-                saveSettings();
+                if (cmuLcRuleSaveTimer) {
+                    clearTimeout(cmuLcRuleSaveTimer);
+                    cmuLcRuleSaveTimer = 0;
+                    saveSettings('logCaptureRules');
+                }
                 const rules = normalizeLogCaptureRules(settings.logCaptureRules);
                 rules.push({ from: '', to: '' });
                 settings.logCaptureRules = rules;
@@ -12104,8 +12112,10 @@ function cmuMain() {
                 const rules = normalizeLogCaptureRules(settings.logCaptureRules);
                 if (index >= 0 && index < rules.length) {
                     rules.splice(index, 1);
+                    clearTimeout(cmuLcRuleSaveTimer);
+                    cmuLcRuleSaveTimer = 0;
                     settings.logCaptureRules = rules;
-                    saveSettings();
+                    saveSettings('logCaptureRules');
                     renderSettingsPanel();
                 }
                 return true;
@@ -12119,7 +12129,7 @@ function cmuMain() {
                 const base = Number(settings[key]);
                 const next = clamp((Number.isFinite(base) ? base : 0) + delta, min, max);
                 settings[key] = next;
-                saveSettings();
+                saveSettings(key);
                 applyState();
                 const val = wrap?.querySelector(`[data-step-value="${CSS.escape(key)}"]`);
                 if (val) {
@@ -12222,7 +12232,10 @@ function cmuMain() {
                     rules[index][field] = ruleInput.value || '';
                     settings.logCaptureRules = rules;
                     clearTimeout(cmuLcRuleSaveTimer);
-                    cmuLcRuleSaveTimer = setTimeout(saveSettings, 300);
+                    cmuLcRuleSaveTimer = setTimeout(() => {
+                        cmuLcRuleSaveTimer = 0;
+                        saveSettings('logCaptureRules');
+                    }, 300);
                 }
                 return;
             }
@@ -14856,9 +14869,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         return DASH_SIDE.visible;
     }
-    function sideSaveVisible() {
+    function sideSaveVisible(key) {
         try {
-            localStorage.setItem(LS.sidebarVisible, JSON.stringify(sideLoadVisible()));
+            const previous = readSettingsFromKey(LS.sidebarVisible);
+            const next = { ...previous, [key]: sideLoadVisible()[key] };
+            localStorage.setItem(LS.sidebarVisible, JSON.stringify(next));
         }
         catch (_) { }
     }
@@ -16250,7 +16265,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     } else watch();
   }
   function resetManual() {
-    stopPicker(); manual = null; settings.inputModelButtonFingerprint = null; saveSettings(); sync();
+    stopPicker(); manual = null; settings.inputModelButtonFingerprint = null; saveSettings('inputModelButtonFingerprint'); sync();
   }
 
   function pickerButton(event) {
@@ -16276,7 +16291,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
       return;
     }
     manual = saved; enabled = true;
-    settings.inputModelButtonFingerprint = manual; settings.hideInputModelButton = true; saveSettings();
+    settings.inputModelButtonFingerprint = manual; settings.hideInputModelButton = true; saveSettings('inputModelButtonFingerprint', 'hideInputModelButton');
     stopPicker(); sync(); cmuSyncModelMoved();
   }
 
@@ -21854,11 +21869,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const outputChanged = JSON.stringify(beforeOutputSeen) !== JSON.stringify(nextNames);
         if (outputChanged)
             omfSaveSeen(nextNames);
-        const hidden = new Set(omfLoadHidden());
-        const nextNameSet = new Set(nextNames);
-        const nextHidden = Array.from(hidden).filter(name => nextNameSet.has(name));
-        if (nextHidden.length !== hidden.size)
-            omfSaveHidden(nextHidden);
+        // The catalogue belongs to this story. Hidden choices also belong to other stories.
 
         if (metaChanged || seenChanged || storesChanged || outputChanged) {
             const panel = document.getElementById(ID.panel);
@@ -30508,10 +30519,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
       loaded.showOnSelection = false;
       loaded.selectionModeVersion = DEFAULT_SETTINGS.selectionModeVersion;
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(loaded)); } catch (_) {}
-      // Make the new explicit entry point reachable even when the old settings
-      // shortcut was hidden. User changes after this one-time migration stick.
-      sideLoadVisible().inputWrapperButton = true;
-      sideSaveVisible();
+      // Missing sidebar keys already default to visible. Keep explicit user choices.
     }
     return loaded;
   }
@@ -31037,7 +31045,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     const optSelection = overlay.querySelector('#ciw-opt-selection');
     const optKeepSelected = overlay.querySelector('#ciw-opt-keep-selected');
 
-    optToolbar.checked = sideLoadVisible().inputWrapperButton !== false;
+    const initialToolbar = sideLoadVisible().inputWrapperButton !== false;
+    optToolbar.checked = initialToolbar;
     optSelection.checked = settings.showOnSelection !== false;
     optKeepSelected.checked = settings.keepInnerSelected === true;
 
@@ -31153,8 +31162,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             enabled: tool.enabled !== false
           }));
 
-        sideLoadVisible().inputWrapperButton = optToolbar.checked;
-        sideSaveVisible();
+        if (optToolbar.checked !== initialToolbar) {
+          sideLoadVisible().inputWrapperButton = optToolbar.checked;
+          sideSaveVisible('inputWrapperButton');
+        }
         settings.showOnSelection = optSelection.checked;
         settings.selectionModeVersion = DEFAULT_SETTINGS.selectionModeVersion;
         settings.keepInnerSelected = optKeepSelected.checked;
@@ -36843,7 +36854,7 @@ ${CCL_COLORS.map(([key,,color])=>'[data-cmu-room-color="'+key+'"]{border-left:5p
             const started = cmuProfileManagerController.start();
             if (started === false) {
                 settings.profileManager = false;
-                saveSettings();
+                saveSettings('profileManager');
                 showToast('독립형 프로필 매니저를 먼저 끈 뒤 통합판을 켜 주세요.');
                 return false;
             }
@@ -36858,7 +36869,7 @@ ${CCL_COLORS.map(([key,,color])=>'[data-cmu-room-color="'+key+'"]{border-left:5p
         const ok = cmuProfileManagerController?.sync();
         if (ok === false) {
             settings.profileManager = false;
-            saveSettings();
+            saveSettings('profileManager');
             showToast('다른 프로필 매니저와 충돌이 감지되어 통합판을 껐어요.');
         }
     }
@@ -37377,7 +37388,7 @@ html #cmu-settings-panel .chu-intro>span {padding-right:4px}
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4131_BOOT_PENDING__;
+        delete page.__CMU_4140_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

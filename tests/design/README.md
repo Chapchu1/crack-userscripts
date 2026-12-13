@@ -1,0 +1,34 @@
+# 독립성 시험 다시 실행하기
+
+Node.js 22 이상, Playwright와 Chromium, Dexie, fflate가 필요하다. 저장소 루트에서 아래 명령을 실행한다. 테스트 중 브라우저의 HTTP 요청은 모의 페이지와 응답으로 처리하며 실제 대화나 AI 계정을 쓰지 않는다.
+
+```sh
+npm install --no-save --no-package-lock playwright@1.62.1 dexie@4.2.1 fflate@0.8.2
+npx playwright install chromium
+node tests/design/release.cjs
+node tests/design/matrix.cjs
+node tests/design/behavior.cjs
+node --test tests/design/review.cjs
+```
+
+Chromium을 이미 설치했다면 환경 변수 `AD_CHROME`에 실행 파일의 절대 경로를 지정해도 된다. 제공된 시험 결과는 Node.js 24와 Chromium 138 환경에서 얻었다.
+
+## 이전 버전과 비교
+
+```sh
+base=$(mktemp -d)
+git archive ed3b9b8d495cac86c89f5c780e56cf214b0874d9 -- '*.user.js' | tar -x -C "$base"
+AD_BASE="$base" node tests/design/release.cjs
+AD_SOURCE="$base" AD_RESULT="$base/before.json" node tests/design/matrix.cjs
+AD_RESULT="$base/after.json" node tests/design/matrix.cjs
+```
+
+이전 버전은 결과 JSON을 만든 뒤 독립성 검사에서 실패하는 것이 정상이다. 현재 버전의 기대 결과는 각 묶음에서 `success=28`, `spill=0`, `missed=[]`이다. `matrix.cjs m`이나 `matrix.cjs csp room`처럼 묶음을 고를 수 있다.
+
+- `release.cjs`는 실행 문법과 버전 표기, 배포 주소, 메타데이터 일치를 확인한다. 기준 경로를 주면 버전을 제외한 헤더 전체도 비교한다.
+- `fixture.cjs`는 가상의 채팅방과 GM 저장소를 만든다. 시험용 참조는 메모리에 로드한 복사본에만 추가한다.
+- `matrix.cjs`는 합본의 설정 처리기, 배경의 실제 저장 함수, RP의 최종 설정 바인딩과 저장 함수를 사용한다. 시차가 있는 덮어쓰기를 재현한다. 동시에 두 쓰기가 실행되는 원자성 시험은 아니다.
+- `behavior.cjs`는 편집 초안, 스토리 전환, 출석 표시, 색상·슬라이더 입력, 두 배경의 실행 순서, 저장 한도, 복원과 수동 재시도 시각 등을 확인한다.
+- `review.cjs`는 배포 코드에서 가져온 검수 함수에 모의 저장소, 시계, 서버를 연결한다. 실제 메시지를 수정하지 않고 교정 전후의 오류와 중복 전송 여부를 검사한다.
+
+[전체 실측 결과](../../docs/design/matrix.md)

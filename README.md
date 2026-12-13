@@ -8,15 +8,24 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.13.1 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.124 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.14.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.125 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.2.18 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
-| Crack CSP · 생성 이미지 배경 | 4.3.41 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
-| Crack Custom Room · 내 이미지 배경 | 4.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
+| Crack CSP · 생성 이미지 배경 | 4.3.42 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
+| Crack Custom Room · 내 이미지 배경 | 4.3.4 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 총 78개 테마를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 13일 업데이트
+
+- 모바일 유틸은 다른 탭에서 바꾼 설정, 편집 중인 캡처 규칙과 스토리별 모델 숨김 선택을 보호합니다.
+- 위시 RP에서 정리 주기를 바꿔도 제외한 항목과 일시정지 상태가 유지됩니다. 두 묶음을 모두 끈 상태에서는 **두 묶음 모두 켜기**로 한꺼번에 시작할 수 있습니다. 자동 검수를 꺼도 직접 요청한 검수는 계속됩니다.
+- 교정이 서버에 저장된 후 휴대폰 기록 저장에 실패하면 별도 안내가 나옵니다. 완료 표시를 저장하지 못하면 현재 탭에 임시 보관하며 자동 새로고침을 보류합니다. 이 경우 탭을 닫기 전에 저장 공간을 확인하세요.
+- 두 배경 스크립트는 미리보기와 확정된 값을 분리합니다. 창을 닫을 때 다른 탭에서 고른 글꼴이나 색을 이전 값으로 되돌리지 않습니다.
+
+[기능 요구사항과 설계 분석](docs/design/crack-independence.md) · [수정 전후 행렬](docs/design/matrix.md) · [패치 계획과 검토 내역](docs/superpowers/plans/2026-12-13-crack-independence.md) · [검증 방법](tests/design/README.md)
 
 ## 처음 설정할 때
 

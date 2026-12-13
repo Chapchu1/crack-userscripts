@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.124
+// @version      0.5.125
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -851,7 +851,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.124'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.125'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50127,7 +50127,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.124-suite';
+  const SCRIPT_VERSION = '0.5.125-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -62856,14 +62856,20 @@ function view(room) {
     counts.delete(room);checked.delete(room);observed.delete(room);
   }
   async function saveSettings(room,values,{quiet=false}={}) {
-    for(const key of ['memoryEvery','observeEvery'])if(!Number.isInteger(Number(values[key]))||Number(values[key])<1||Number(values[key])>100)throw Error('정리 주기는 1~100턴입니다.');
     if(ExternalReplay.pending(apiChatIdOf(room))||aiUpdateRunning||memoryImportRunning||localRestoreInProgress())throw Error('정리 작업이 끝난 뒤 주기를 저장해 주세요.');
-    const shared={enabled:!!values.enabled,memoryEnabled:!!values.memoryEnabled,observeEnabled:!!values.observeEnabled,memoryEvery:Number(values.memoryEvery),observeEvery:Number(values.observeEvery)};
+    // Normalize the latest preferences, not the effective area locks or a stale UI snapshot.
+    const shared=normalizeUnifiedAutomation({...settings(room),...values});
+    if(!shared)throw Error('정리 주기는 1~100턴입니다.');
     // Resolve shared settings at execution time; do not rewrite other rooms or their cursors.
     saveAiWorkflowSettings({unifiedAutomation:shared});
     checked.delete(room);observed.delete(room);
-    const timer=timers.get(room.chatId);if(timer){clearTimeout(timer.timer);timers.delete(room.chatId);}
-    wake(room,'settings');schedule(room);renderModalIfIdle();
+    const timer=timers.get(room.chatId);
+    // A pending manual retry owns its deadline and reads the latest policy when it runs.
+    if(!timer?.force&&!timer?.scope){
+      if(timer){clearTimeout(timer.timer);timers.delete(room.chatId);}
+      wake(room,'settings');schedule(room);
+    }
+    renderModalIfIdle();
     if(!quiet)notify('자동 정리 설정을 모든 방에 적용했습니다.','success');
   }
 async function runManual(room,force='',scheduled=false,carry=null,manual=null) {
@@ -77731,7 +77737,9 @@ const ta = (k, v, ph = '', h = '', x = '') => `<textarea data-bind="${esc(k)}" p
       value.who?.length?'관련 인물: '+value.who.join(', '):'',value.due?'기한·조건: '+value.due:'',value.closed?.how?'종료 내용: '+value.closed.how:'',value.closed?.date?.display?'종료 시점: '+value.closed.date.display:'',side==='after'&&change.update?.type==='keep_open'?'진행 중 유지 근거: '+change.update.how:''].filter(Boolean).join('\n');
   }
   function homeMemoryCard(u,s,isSuite,ready){
-    const autoOn=isSuite?s.enabled:u.enabled&&(u.memoryEnabled||u.observeEnabled);
+    const noBundles=!isSuite&&!u.memoryEnabled&&!u.observeEnabled;
+    const masterOn=isSuite?s.enabled:u.enabled;
+    const autoOn=masterOn&&!noBundles;
     if(isManualAiProvider())return `<section class="m3-panel m3-focus"><b>외부 AI로 기억·인물 정리</b><p class="m3-muted">요청문을 외부 AI에 보내고 답을 붙여 넣으면, 같은 방과 원문인지 확인한 뒤 적용합니다.</p><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업">${btn('함께 정리','unifiedAll',{cls:'primary',icon:'copy',dis:!!V.job})}${btn('답 붙여넣기','manualPaste',{cls:'mini',dis:!manualJobView()||!!V.job})}${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}</div></section>`;
     const suiteBusy=!!(isSuite&&WSUITE.suite?.busy?.()),cleanupBusy=!!(u.running||suiteBusy),otherAiBusy=!!V.job&&!V.job.quiet&&!cleanupBusy,busy=cleanupBusy||otherAiBusy;
     const restartRequired=!!(u.draft&&(u.draft.restartRequired||u.draft.phase==='waiting'||u.errorCode==='WISH_DRAFT_CHANGED'));
@@ -77744,14 +77752,14 @@ const ta = (k, v, ph = '', h = '', x = '') => `<textarea data-bind="${esc(k)}" p
     else if(restartRequired){label='임시 정리 다시 시작';action='draftRestart';}
     else if(!isSuite&&u.draft){label=u.errorCode==='WISH_DRAFT_REVIEW_HELD'?'정리 이어서 반영':'이어서 정리·검증';action='unifiedRetry';}
     else if(!isSuite&&u.error){label=u.serverWaiting?'서버 확인 후 정리':'다시 정리';action='unifiedRetry';}
-    const status=isSuite?(modeMismatch?'⚠️ 이전 방식의 임시 정리가 남아 있어요. 정리 방식을 확인해 이어가세요.':cleanupBusy?'카드별 기억 정리 진행 중':autoOn?'자동 정리 켜짐':'자동 정리 꺼짐'):retryStatusText(u)||(autoOn?'자동 정리 켜짐':'자동 정리 꺼짐');
+    const status=isSuite?(modeMismatch?'⚠️ 이전 방식의 임시 정리가 남아 있어요. 정리 방식을 확인해 이어가세요.':cleanupBusy?'카드별 기억 정리 진행 중':autoOn?'자동 정리 켜짐':'자동 정리 꺼짐'):retryStatusText(u)||(noBundles?'선택한 묶음이 없어 자동 정리가 대기 중이에요.':autoOn?'자동 정리 켜짐':'자동 정리 꺼짐');
     const draftProgress=!isSuite?homeDraftProgress(u):null;
     const cadenceRow=(label,pending,every,enabled,progress)=>`<div class="m3-memory-cadence-row"><span>${label} ${progress?`<b>${fmt(progress.processed)}/${fmt(progress.total)}턴</b> 임시 정리`:`<b>${fmt(pending)}턴</b> 미처리`}</span><details data-key="cadence-${label}" data-open="cadence-${label}" class="m3-cadence-edit"${S.openSet.has('cadence-'+label)?' open':''}><summary class="m3-cadence-target" style="cursor:pointer">${fmt(every)}턴${enabled?'마다 자동 정리':' 주기 · 자동 꺼짐'}</summary><label style="display:block;margin-top:8px;font-size:12px">정리 주기 <input type="number" min="1" max="100" step="1" inputmode="numeric" data-bind="unified.${label==='기억'?'memoryEvery':'observeEvery'}" value="${Number(every)}" aria-label="${label} 자동 정리 주기" style="width:64px;padding:6px;border:1px solid var(--m3-line);border-radius:6px;background:var(--m3-card);color:var(--m3-fg)">턴</label><small>자동 저장 · 작업 중이면 종료 후 적용</small></details></div>`;
     const cadence=isSuite?`<p class="m3-muted">카드별 갱신 · 기억 ${fmt(s.memoryEvery||10)}턴 / 인물 ${fmt(s.peopleEvery||1)}턴 주기</p>`:
       `<div class="m3-memory-cadence">${cadenceRow('기억',u.memoryPending??V.memory.committed,u.memoryEvery||V.memory.target||10,u.enabled&&u.memoryEnabled,draftProgress?.memory)}${cadenceRow('인물',u.observePending||0,u.observeEvery||V.cog.every||1,u.enabled&&u.observeEnabled,draftProgress?.observe)}</div>`;
     const cadenceHelp=!isSuite&&u.serverWaiting&&!u.draft?`<p class="m3-memory-note">미처리 턴수는 마지막 확인 값입니다. 서버 조회가 성공하면 최신 값으로 갱신합니다.</p>`:!isSuite&&ready&&autoOn&&!busy&&!u.error&&!u.draft?`<p class="m3-memory-note">자동 정리가 켜진 항목은 설정한 턴수가 쌓이면 처리돼요. 미리 정리할 때만 ‘지금 정리’를 누르세요.</p>`:'';
     const draftNote=u.draft?`<p class="m3-memory-note">위 숫자는 ‘임시 처리 / 이번 목표’예요. 최종 검증 후 기억에 반영합니다.${u.error?' 정리 주기는 시작 기준이에요. 오류로 완료가 지연되면 미처리 턴이 쌓여요.':''}${draftProgress&&(draftProgress.memory.next||draftProgress.observe.next)?` 이후 새 대화: 기억 ${fmt(draftProgress.memory.next)}턴·인물 ${fmt(draftProgress.observe.next)}턴은 다음 정리에서 처리합니다.`:''}${V.inj.armed?' 정리 중에도 마지막으로 저장된 기억으로 대화할 수 있어요.':''}<br>화면을 닫으면 처리가 늦어질 수 있어요. 다시 열면 저장된 단계부터 이어갑니다.</p>`:'';
-    const controls=`<div class="m3-card-actions">${btn(autoOn?'자동 정리 일시정지':'자동 정리 켜기','autoToggle',{cls:'quiet mini',dis:busy||!ready||modeMismatch,icon:autoOn?'pause':'play'})}${btn('주기·항목 설정','unifiedRoute',{arg:'ai:automation',cls:'quiet mini',icon:'set'})}</div>`;
+    const controls=`<div class="m3-card-actions">${btn(masterOn?'자동 정리 일시정지':'자동 정리 켜기','autoToggle',{cls:'quiet mini',dis:busy||!ready||modeMismatch,icon:masterOn?'pause':'play'})}${noBundles?btn('두 묶음 모두 켜기','unifiedEnableBoth',{cls:'quiet mini',dis:busy||!ready,icon:'play'}):''}${btn('주기·항목 설정','unifiedRoute',{arg:'ai:automation',cls:'quiet mini',icon:'set'})}</div>`;
     const errorText=u.errorCode==='WISH_RELATION_FIELDS'||/^관계 변경 (?:current|milestone|unresolved) 길이\/형식 오류/.test(u.error||'')?'관계 정리 결과의 길이·형식이 맞지 않아 적용을 보류했어요. 기존 기억과 완료된 정리는 유지됩니다.':/^WISH_RESPONSE_SHAPE/.test(u.errorCode||'')||/응답(?:\.|\[).*알 수 없는 필드/.test(u.error||'')?'AI 정리 응답의 항목 형식이 맞지 않아 보류했어요. 기존 기억은 유지됩니다. '+(u.draft?'위의 ‘이어서 정리·검증’을 눌러 주세요.':'위의 ‘다시 정리’를 눌러 주세요.'):WSUITE.crackTransport.display({code:u.errorCode,message:u.error});
     const error=!isSuite&&u.error?`<p class="m3-error-detail">마지막 정리 오류: ${esc(errorText)}</p>`:'';
     const recovery=!isSuite&&u.draft&&!restartRequired?`<p class="m3-muted">임시 결과를 버리고 원문부터 다시 처리해야 할 때만 사용하세요. 현재 적용된 기억은 유지됩니다.</p>${btn('임시 결과를 버리고 다시 시작','draftRestart',{cls:'quiet mini',dis:busy||!ready,icon:'refresh'})}`:'';
@@ -77759,7 +77767,7 @@ const ta = (k, v, ph = '', h = '', x = '') => `<textarea data-bind="${esc(k)}" p
     const rulingDetails=rulings?.length?fold('home-memory-rulings','저장된 AI 원문 판정 '+rulings.length+'건',rulings.map(row=>'<p>'+esc(row.note)+'</p>').join('')):'';
     const details=fold('home-memory-details','설정·작업 상세',controls+rulingDetails+(!u.serverWaiting?cadenceHelp:'')+error+`<div class="m3-card-actions">${btn('교체 기록','repairRecords',{cls:'quiet mini',icon:'edit'})}</div>`+recovery);
     const refinerRetry=btn('응답 교정','suiteRefinerRetry',{cls:'mini',icon:'edit',dis:busy||!!WSUITE.coreRefiner?.getState?.().busy||typeof window.__WISH_RP_MANAGER_REFINER__?.reviewLatest!=='function'});
-    return `<section class="m3-panel m3-home-auto m3-memory-work${!isSuite&&(u.error||u.draft)?' m3-alert':''}" data-key="home-automation"><div class="m3-row m3-sp"><b>기억 정리</b>${tag(cleanupBusy?'정리 중':!isSuite&&u.error?'정리 보류':autoOn?'자동 켜짐':'자동 꺼짐',!isSuite&&u.error&&!cleanupBusy?'warn':autoOn?'ok':'')}</div>${cadence}${u.serverWaiting?cadenceHelp:''}<p class="m3-compact-status"${isSuite?'':' data-unified-retry-status'}>${esc(status)}</p>${draftNote}${requestStatusCard(true)}<h3 class="m3-section-label">자주 쓰는 작업</h3><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업"><div class="m3-memory-primary-row">${btn(label,action,{arg,cls:'mini m3-memory-primary',dis:busy,icon})}<small>기억·인물 업데이트</small></div><div class="m3-action-tile">${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}<small>저장된 기억에 질문</small></div><div class="m3-action-tile">${refinerRetry}<small>최근 답변 한 번 검수</small></div></div>${details}<small class="m3-muted">${isSuite?'최신 턴 처리 범위는 자동 정리 설정을 따릅니다.':'최신 1턴은 다음 답변 뒤 확정됩니다.'}</small></section>`;
+    return `<section class="m3-panel m3-home-auto m3-memory-work${!isSuite&&(u.error||u.draft)?' m3-alert':''}" data-key="home-automation"><div class="m3-row m3-sp"><b>기억 정리</b>${tag(cleanupBusy?'정리 중':!isSuite&&u.error?'정리 보류':noBundles&&masterOn?'항목 선택 대기':autoOn?'자동 켜짐':'자동 꺼짐',!isSuite&&u.error&&!cleanupBusy?'warn':autoOn?'ok':'')}</div>${cadence}${u.serverWaiting?cadenceHelp:''}<p class="m3-compact-status"${isSuite?'':' data-unified-retry-status'}>${esc(status)}</p>${draftNote}${requestStatusCard(true)}<h3 class="m3-section-label">자주 쓰는 작업</h3><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업"><div class="m3-memory-primary-row">${btn(label,action,{arg,cls:'mini m3-memory-primary',dis:busy,icon})}<small>기억·인물 업데이트</small></div><div class="m3-action-tile">${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}<small>저장된 기억에 질문</small></div><div class="m3-action-tile">${refinerRetry}<small>최근 답변 한 번 검수</small></div></div>${details}<small class="m3-muted">${isSuite?'최신 턴 처리 범위는 자동 정리 설정을 따릅니다.':'최신 1턴은 다음 답변 뒤 확정됩니다.'}</small></section>`;
   }
   const manualJobPanel=()=>{
     const j=V.ai.job;
@@ -79298,9 +79306,6 @@ const TXT_BATCH = 10;
 const editorDrafts=new Map();
 const isDraftEditor=type=>/^e(Slot|State|Log|Speech|Pack|Entry|Actor|Fact|Relationship|Thread|ThreadClose|Timeline|Con)$/.test(type)||['promptGuide','presets','loreConvert'].includes(type);
 function editorKey(type,p){const key=[location.pathname,type,p.ref??'',p.kind??'',p.pack??'',p.group??'',p.parent??'',p.idx??'',p.wishSpeechParent??''];if(type==='presets')key.push(p.presetKind||'extra',p.groupId||'',!!p.fromRoom,p.fromRoom?p.roomStamp||'':'');return JSON.stringify(key);}
-function discardPanelDrafts(){
-    for(const [key,d] of editorDrafts)if(d.editPath===location.pathname&&!d.busy&&!d.draft?.busy){editorDrafts.delete(key);closeSheet(d,true);}
-  }
   const nativeBundlePreviewCache=new WeakMap();
 
 function nativeBundlePreviewHtml(j,d){
@@ -80766,7 +80771,7 @@ function model(r){
  S={tab:({check:'home',cognition:'cog'})[state.v2Tab]||state.v2Tab||'home',mem:state.v2MemoryView==='character'?'char':['state','log','speech','extra'].includes(state.v2MemoryView)?state.v2MemoryView:'state',cog:state.v2MemoryView==='cog-reviews'?'review':'people',open:opened,job:automaticMemoryJob?{label:'현재상태·날짜별 사건 정리 중'}:automaticLoreJob?{label:'자료 카드 정리 중'}:aiUpdateRunning&&!U3.checking()?{label:'기억 작업 마무리 중'}:null};
 }
 if(!state.currentRoom||!WUICache.ai)return {};model(state.currentRoom);const r=state.currentRoom;const injection=WUIInjectionView(r,items),plan=injection.items;
-const rebuild=R31.get(r);D.pol.threads=Number(r.injectionPolicy?.threadsEvery??1)>0;D.pol.timeline=Number(r.injectionPolicy?.timelineEvery??1)>0;const vm={held:WishHeldUI.view(r),threads:WishThreads.view(r),timeline:{...WishTimeline.view(r),people:(state.v2Cognition?.actors||[]).map(a=>({id:a.id,name:a.name,aliases:a.aliases||[],archived:!!a.archived}))},apiEconomy:{...WishEconomy.settings(r),status:WishEconomy.describe(r)},cogInclude:Number(r.injectionPolicy?.cognitionEvery)>0,recall:recallSelectionSettings(r),rpMemo:rpMemoSettings(),rebuild:rebuild?{status:rebuild.status,message:rebuild.message,segments:rebuild.segments,ready:!!rebuild.draft}:null,rebuildRunning:R31.busy(),unified:U3.view(r),room:{...WishRoomNames.describe(r),name:D.room},version:SCRIPT_VERSION,save:{saving:state.saveStatus==='saving',at:state.lastSavedAt?new Date(state.lastSavedAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):''},job:S.job,features:{autoDefault:false,semantic:false,density:false},inj:injection,defaults:{enabled:WUICache.ai.autoMemoryEnabled!==false,every:WUICache.ai.memoryMaxTurns},memory:D.memory,cog:{selectMode:cgMode(r),...D.cog,actors:D.actors,facts:D.facts.map(f=>({...f,included:f.sel}))},reviews:D.reviews.map(rv=>({...rv,acceptLabel:rv.accept})),state:{inject:D.pol.state,sections:D.state,raw:String(r.slots?.find(s=>s.id==='currentState')?.content||'')},logs:{inject:D.pol.log,blocks:D.logs.map(b=>({...b,undated:b.date==='날짜 미상',included:D.pol.log&&plan.some(i=>i.kind==='log'&&!i.off&&(i.sourceKey===b.key||i.key==='log:'+b.key))})),dupDates:logView.duplicateDates},relationships:{held:Array.isArray(r.relationshipHeld)?r.relationshipHeld:[],on:r.relationshipConfig?.enabled!==false,rows:WishRelationships.normalize(r.relationships)},speech:{on:D.speechOn,rows:D.speech},chars:{autoDetect:D.autoChar,includeUnchecked:!!r.autoCharacterIncludeUnchecked,rows:D.chars},extras:{rows:D.extras},presets:D.presets.map(p=>({...p,ret:p.retentionTurns})),lore:D.lore,ai:{providerLabel:getAiProviderLabel(D.ai.provider),model:D.ai.model,manual:isManualAiProvider(D.ai),pendingManual:manualJobView(r)},pol:D.pol,autoChar:D.autoChar,quickCog:D.facts.map(f=>({id:f.id,label:f.label,mode:f.mode,included:state.quickCognitionDesired.has(f.id)?state.quickCognitionDesired.get(f.id):f.sel})),recent:[D.memory.last,D.lore.auto.last].filter(Boolean),labels:{resetDesc:'현재 방의 기억·인지·이 방 전용 자동 자료를 초기화합니다. 일반 자료집은 유지됩니다.'}};
+const rebuild=R31.get(r);D.pol.threads=Number(r.injectionPolicy?.threadsEvery??1)>0;D.pol.timeline=Number(r.injectionPolicy?.timelineEvery??1)>0;const vm={held:WishHeldUI.view(r),threads:WishThreads.view(r),timeline:{...WishTimeline.view(r),people:(state.v2Cognition?.actors||[]).map(a=>({id:a.id,name:a.name,aliases:a.aliases||[],archived:!!a.archived}))},apiEconomy:{...WishEconomy.settings(r),status:WishEconomy.describe(r)},cogInclude:Number(r.injectionPolicy?.cognitionEvery)>0,recall:recallSelectionSettings(r),rpMemo:rpMemoSettings(),rebuild:rebuild?{status:rebuild.status,message:rebuild.message,segments:rebuild.segments,ready:!!rebuild.draft}:null,rebuildRunning:R31.busy(),unified:WUIAutomationView(r),room:{...WishRoomNames.describe(r),name:D.room},version:SCRIPT_VERSION,save:{saving:state.saveStatus==='saving',at:state.lastSavedAt?new Date(state.lastSavedAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):''},job:S.job,features:{autoDefault:false,semantic:false,density:false},inj:injection,defaults:{enabled:WUICache.ai.autoMemoryEnabled!==false,every:WUICache.ai.memoryMaxTurns},memory:D.memory,cog:{selectMode:cgMode(r),...D.cog,actors:D.actors,facts:D.facts.map(f=>({...f,included:f.sel}))},reviews:D.reviews.map(rv=>({...rv,acceptLabel:rv.accept})),state:{inject:D.pol.state,sections:D.state,raw:String(r.slots?.find(s=>s.id==='currentState')?.content||'')},logs:{inject:D.pol.log,blocks:D.logs.map(b=>({...b,undated:b.date==='날짜 미상',included:D.pol.log&&plan.some(i=>i.kind==='log'&&!i.off&&(i.sourceKey===b.key||i.key==='log:'+b.key))})),dupDates:logView.duplicateDates},relationships:{held:Array.isArray(r.relationshipHeld)?r.relationshipHeld:[],on:r.relationshipConfig?.enabled!==false,rows:WishRelationships.normalize(r.relationships)},speech:{on:D.speechOn,rows:D.speech},chars:{autoDetect:D.autoChar,includeUnchecked:!!r.autoCharacterIncludeUnchecked,rows:D.chars},extras:{rows:D.extras},presets:D.presets.map(p=>({...p,ret:p.retentionTurns})),lore:D.lore,ai:{providerLabel:getAiProviderLabel(D.ai.provider),model:D.ai.model,manual:isManualAiProvider(D.ai),pendingManual:manualJobView(r)},pol:D.pol,autoChar:D.autoChar,quickCog:D.facts.map(f=>({id:f.id,label:f.label,mode:f.mode,included:state.quickCognitionDesired.has(f.id)?state.quickCognitionDesired.get(f.id):f.sel})),recent:[D.memory.last,D.lore.auto.last].filter(Boolean),labels:{resetDesc:'현재 방의 기억·인지·이 방 전용 자동 자료를 초기화합니다. 일반 자료집은 유지됩니다.'}};
 Object.assign(vm.memory,{error:U3.monitor(r).error,enabled:vm.unified.enabled&&vm.unified.memoryEnabled,committed:vm.unified.memoryPending,target:vm.unified.memoryEvery,fixed:vm.unified.memoryEvery,running:vm.unified.running,status:vm.unified.error||vm.unified.status});Object.assign(vm.cog,{auto:vm.unified.enabled&&vm.unified.observeEnabled,every:vm.unified.observeEvery});vm.job=vm.unified.running?{label:vm.unified.jobLabel||'통합 결과 확인 중'}:vm.job;
 if(R31.busy())vm.job={label:rebuild?.message||'재구축 자료 준비 중'};
 const eligibility=sessionSetupEligibilityFor(r);vm.fresh=eligibility?.fresh&&!r.pending&&!WishNewChatInjection.wanted(r)&&!r.sessionSetup?.verified&&WUICache.freshDismissed!==String(state.currentChatId)?{show:true,title:'새 방 시작 설정',desc:'켜진 기억·자료·인물 정보를 첫 AI 메시지에 적용합니다.'}:null;for(const [path,value] of Object.entries(WUISettingsDraft()))WUISetPath(vm,path,value);vm.diagnostics=WLOG.list();{const shown=WLOG.view();if(shown)vm.job={...shown,quiet:!vm.job&&!WLOG.current()};}return vm;}
@@ -81315,30 +81320,35 @@ WUI_ADAPTER.bind['quick.item']=(v,key)=>{if(!state.currentRoom?.pending){notify(
 
 
 // Debounce ordinary edits, and defer saving while an AI commit is protected.
-const WUIAutomationSave={timer:null,room:null,changes:{},error:''};
+const WUIAutomationSave={timer:null,room:null,changes:{},epoch:localRestoreEpoch,error:''};
+function WUIAutomationView(room){
+ const a=WUIAutomationSave;
+ return {...U3.view(room),...(a.epoch===localRestoreEpoch?a.changes:{})};
+}
 function WUIQueueAutomationSetting(path,value){
  const a=WUIAutomationSave,r=state.currentRoom;if(!r)return;
- a.room=r;a.error='';a.changes[path]=value;WUISettingsDraft()[path]=value;
- if(value===true&&['unified.memoryEnabled','unified.observeEnabled'].includes(path)){
-  a.changes['unified.enabled']=true;WUISettingsDraft()['unified.enabled']=true;
- }
+ if(a.epoch!==localRestoreEpoch)a.changes={};
+ a.room=r;a.epoch=localRestoreEpoch;a.error='';
+ a.changes[path.slice('unified.'.length)]=value;
  clearTimeout(a.timer);a.timer=setTimeout(()=>void WUIFlushAutomation(),250);
 }
 async function WUIFlushAutomation(){
  const a=WUIAutomationSave;clearTimeout(a.timer);a.timer=null;
  if(!a.room||!Object.keys(a.changes).length)return;
+ if(a.epoch!==localRestoreEpoch){
+  a.room=null;a.changes={};a.error='복원 전 변경은 저장하지 않았어요. 복원된 설정을 확인해 주세요.';
+  WUI.paint();return;
+ }
  const room=a.room;
  if(aiUpdateRunning||SuiteIntegration.busy||memoryImportRunning||localRestoreInProgress()||ExternalReplay.pending(apiChatIdOf(room))){
   a.timer=setTimeout(()=>void WUIFlushAutomation(),1000);return;
  }
- const changes={...a.changes},values={...U3.view(room)};
- for(const [path,value] of Object.entries(changes))values[path.slice('unified.'.length)]=value;
+ const changes={...a.changes},epoch=a.epoch;
  try{
-  await U3.saveSettings(room,values,{quiet:true});
-  for(const [path,value] of Object.entries(changes)){
-   if(a.changes[path]===value)delete a.changes[path];
-   for(const draft of WUICache.settings.values())if(draft[path]===value)delete draft[path];
-  }
+  await U3.saveSettings(room,changes,{quiet:true});
+  if(a.epoch!==epoch)return;
+  for(const [key,value] of Object.entries(changes))if(a.changes[key]===value)delete a.changes[key];
+  if(!Object.keys(a.changes).length)a.room=null;
   a.error='';WUIRefreshSettings();WUI.paint();
  }catch(e){a.error='자동 저장 실패 · '+String(e.message||e);notify(a.error,'error');WUI.paint();}
 }
@@ -81346,8 +81356,15 @@ for(const path of ['unified.enabled','unified.memoryEnabled','unified.observeEna
 Object.assign(WUI_ADAPTER.act,{
  roomReconnect:()=>WUIOnOpen(),
  npcPresenceAll:mode=>WUISetNpcPresenceMode(mode),
- unifiedToggle:async()=>{const r=state.currentRoom,u=WUI_ADAPTER.vm().unified,on=u.enabled&&(u.memoryEnabled||u.observeEnabled);if(!on&&!u.memoryEnabled&&!u.observeEnabled){WUIQueueAutomationSetting('unified.memoryEnabled',true);WUIQueueAutomationSetting('unified.observeEnabled',true);}WUIQueueAutomationSetting('unified.enabled',!on);await WUIFlushAutomation();WUI.paint();},
- unifiedSave:async()=>{const u=WUI_ADAPTER.vm().unified;for(const key of ['enabled','memoryEnabled','observeEnabled','memoryEvery','observeEvery',...U3.AREAS.map(r=>r[2])])WUIQueueAutomationSetting('unified.'+key,u[key]);await WUIFlushAutomation();WUI.paint();},
+ unifiedToggle:async()=>{
+  WUIQueueAutomationSetting('unified.enabled',!WUI_ADAPTER.vm().unified.enabled);
+  await WUIFlushAutomation();WUI.paint();
+ },
+ unifiedEnableBoth:async()=>{
+  for(const key of ['memoryEnabled','observeEnabled','enabled'])WUIQueueAutomationSetting('unified.'+key,true);
+  await WUIFlushAutomation();WUI.paint();
+ },
+ unifiedSave:async()=>{await WUIFlushAutomation();WUIRefreshSettings();WUI.paint();},
  unifiedMemory:()=>U3.run(state.currentRoom,'memory'),cogRe:()=>U3.run(state.currentRoom,'observe'),
  memoryBase:()=>U3.baseline(state.currentRoom),unifiedRetry:()=>U3.run(state.currentRoom,'retry'),
 });
@@ -81831,10 +81848,14 @@ Object.assign(WSUITE.host, {
       let pendingSaveError='';
       if(parts?.found&&String(room.pending?.messageId)===String(target.id)){
         const p=room.pending;p.originalText=String(newText);p.originalChars=String(newText).length;p.carrierChars=nextRaw.length;p.serverChars=nextRaw.length;p.verified=true;p.verifiedAt=Date.now();
-        savePendingBackup(room.chatId,p);try{await saveRoom(room);}catch(e){pendingSaveError=String(e.message||e);}
+        try{savePendingBackup(room.chatId,p);}catch(e){pendingSaveError=String(e.message||e);}
+        try{await saveRoom(room);}catch(e){pendingSaveError=String(e.message||e);}
       }
-      sanitizeRenderedContextSoon();scheduleMessageInjectionMagnifier(40);
-      return {ok:true,id:target.id,content:String(newText),rawContent:nextRaw,pendingSaveError};
+      let refreshFailed=false;
+      if(state.currentRoom===room){
+        try{sanitizeRenderedContextSoon();scheduleMessageInjectionMagnifier(40);}catch(_){refreshFailed=true;}
+      }
+      return {ok:true,id:target.id,content:String(newText),rawContent:nextRaw,pendingSaveError,refreshFailed};
     });
   },
 });
@@ -83753,28 +83774,39 @@ A correction requires a supported contradiction, a materially relevant persisten
   }
 
   function getProcessedSet() {
-    const key = PROCESSED_PREFIX + chatStateKey();
-    try {
-      return new Set(JSON.parse(localStorage.getItem(key) || '[]'));
-    } catch (_) {
-      return new Set();
+    const key=PROCESSED_PREFIX+chatStateKey();
+    try{return new Set(JSON.parse(readReviewRecord(key)||'[]'));}catch(_){return new Set();}
+  }
+
+  // Keep bounded, room-scoped state if the local quota is exhausted. This lets
+  // the current session recognize a verified correction without auto-reloading.
+  const pendingReviewRecords=new Map();
+  function readReviewRecord(key){
+    return pendingReviewRecords.get(key)??localStorage.getItem(key);
+  }
+  function writeReviewRecord(key,value){
+    try{
+      localStorage.setItem(key,value);
+      pendingReviewRecords.delete(key);
+      return true;
+    }catch(_){
+      pendingReviewRecords.delete(key);
+      pendingReviewRecords.set(key,value);
+      if(pendingReviewRecords.size>8)pendingReviewRecords.delete(pendingReviewRecords.keys().next().value);
+      return false;
     }
   }
-
   function saveProcessedSet(set) {
-    const key = PROCESSED_PREFIX + chatStateKey();
-    const arr = Array.from(set).slice(-60);
-    try { localStorage.setItem(key, JSON.stringify(arr)); } catch (_) {}
+    return writeReviewRecord(PROCESSED_PREFIX+chatStateKey(),JSON.stringify(Array.from(set).slice(-60)));
   }
-
   function reviewGateRows() {
-    try{const rows=JSON.parse(localStorage.getItem('RPCM_response_review_gate_visible_v2:'+chatStateKey())||'{}');return rows&&typeof rows==='object'&&!Array.isArray(rows)?rows:{};}catch(_){return {};}
+    try{const rows=JSON.parse(readReviewRecord('RPCM_response_review_gate_visible_v2:'+chatStateKey())||'{}');return rows&&typeof rows==='object'&&!Array.isArray(rows)?rows:{};}catch(_){return {};}
   }
   function setReviewGate(msg,status) {
-    if(!msg?.id)return;
+    if(!msg?.id)return false;
     const rows=reviewGateRows();rows[String(msg.id)]={fingerprint:messageFingerprint(msg),status,at:Date.now()};
     const recent=Object.entries(rows).sort((a,b)=>b[1].at-a[1].at).slice(0,300);
-    try{localStorage.setItem('RPCM_response_review_gate_visible_v2:'+chatStateKey(),JSON.stringify(Object.fromEntries(recent)));}catch(_){}
+    return writeReviewRecord('RPCM_response_review_gate_visible_v2:'+chatStateKey(),JSON.stringify(Object.fromEntries(recent)));
   }
   function readReviewSource() {
     if(!settings.enabled||!enabledReviewTopics().length)return null;
@@ -83848,9 +83880,10 @@ A correction requires a supported contradiction, a materially relevant persisten
     if (msg?.id) set.add(String(msg.id));
     const fp = messageFingerprint(msg);
     if (fp) set.add(fp);
-    saveProcessedSet(set);
-    setReviewGate(msg,'settled');
+    const processed=saveProcessedSet(set);
+    const settled=setReviewGate(msg,'settled');
     window.__WISH_RP_MANAGER_AI_BRIDGE__?.resolveRefiner(msg?.id);
+    return processed&&settled;
   }
 
   function isProcessed(msg) {
@@ -85877,22 +85910,83 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     const safeText = normalizeCrackLinebreaks(correctedText);
     saveCorrectionArchive(target,safeText,reason,'적용 대기');
     let result;
-    try{await guardNativeEdit();result=await patchMessage(target,safeText);}catch(error){saveCorrectionArchive(target,safeText,reason+' · '+String(error.message||error),'적용 확인 실패');throw error;}
-    if(!scopeIsCurrent(target.suiteScope)){saveCorrectionArchive(target,safeText,reason,'서버 저장 확인 · 화면 이동됨');return {...target,id:result.id,content:result.content};}
-    baselineFingerprint = messageFingerprint(result);
-    markProcessed({ id: result.id, content: result.content });
-    if (result.pendingSaveError) { window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue('error','응답 교정은 저장됐지만 주입 복구 정보의 로컬 저장을 확인해 주세요: '+result.pendingSaveError,target.id); toast('교정 저장 완료 · 로컬 주입 정보 확인 필요','error'); }
-    const domNode=findVisibleMessageMarkdown(target);
-    let domOk=patchVisibleMessage(target,result.content,parsed);
-    if(domOk&&domNode){const expected=domNode.textContent;await sleep(180);domOk=domNode.isConnected&&domNode.textContent===expected;}
-    if(!scopeIsCurrent(target.suiteScope)){saveCorrectionArchive(target,safeText,reason,'서버 저장 확인 · 화면 이동됨');return {...target,id:result.id,content:result.content};}
-    saveCorrectionArchive(target,safeText,reason,domOk?'서버 저장·화면 반영 확인':'서버 저장 확인 · 화면 새로고침 필요');
-    try{await window.__WISH_RP_MANAGER_AI_BRIDGE__?.sourceMutated(target.id,messageFingerprint(target),messageFingerprint({id:result.id,content:result.content}),getRoomScopeKey(getChatId()));}catch(error){window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue('error','교정은 서버에 저장됐지만 관련 초안 상태 저장에 실패했습니다. 원문을 다시 검증해 주세요.',target.id);toast('교정 저장 완료 · 관련 초안 상태 확인 필요','error');}
-    addProcessHistory('교정 적용',reason,{target,corrected:{id:result.id,content:result.content},verdict:parsed?.verdict||''});
-    setStatus(options.reloadAfter === false ? (domOk?'교정 완료':'서버 저장 완료 · 화면 갱신 필요') : '교정 완료 · 새로고침 준비', 'ok');
-    if (options.reloadAfter === false) showReviewNotice(domOk?'교정 완료':'교정 저장 완료 · 화면 갱신 필요', domOk ? String(reason||'응답의 오류를 수정했습니다.') : '서버 저장은 확인됐지만 화면 갱신은 확인하지 못했습니다. 남은 교정 확인이 끝나면 자동으로 새로고침합니다.', 'ok', domOk ? 3400 : 5000);
-    else scheduleRefinerReload(domOk ? 650 : 350);
-    return {...target,id:result.id,content:result.content};
+    try {
+      await guardNativeEdit();
+      result=await patchMessage(target,safeText);
+    } catch(error) {
+      // Keep the original rejection even if writing its diagnostic fails too.
+      try { saveCorrectionArchive(target,safeText,reason+' · '+String(error.message||error),'적용 확인 실패'); }
+      catch (_) { console.warn('[Wish RP] 적용 실패 기록을 갱신하지 못했습니다.'); }
+      throw error;
+    }
+
+    // The host has already verified the write. Local effects must never turn
+    // that outcome into another PATCH, or update the newly selected room.
+    const saved={...target,id:result.id,content:result.content};
+    const current=()=>scopeIsCurrent(target.suiteScope);
+    const warnings=new Set();
+    const attempt=(label,fn)=>{
+      try { return fn(); } catch (_) { warnings.add(label); }
+    };
+    const archive=status=>attempt('교정 기록',()=>saveCorrectionArchive(target,safeText,reason,status));
+    const moved=()=>{
+      archive('서버 저장 확인 · 화면 이동됨');
+      if(warnings.size)console.warn('[Wish RP] 이전 방 교정은 저장됐지만 로컬 기록을 확인할 수 없습니다.');
+      return saved;
+    };
+    if(!current())return moved();
+    const durable=attempt('검수 상태',()=>{
+      baselineFingerprint=messageFingerprint(result);
+      return markProcessed({id:result.id,content:result.content});
+    });
+    if(!durable)warnings.add('검수 상태');
+    if(result.refreshFailed)warnings.add('화면 갱신');
+    if(result.pendingSaveError)warnings.add('주입 복구 정보');
+    let domOk=false;
+    try {
+      const node=findVisibleMessageMarkdown(target);
+      domOk=patchVisibleMessage(target,result.content,parsed);
+      if(domOk&&node){
+        const expected=node.textContent;
+        await sleep(180);
+        domOk=node.isConnected&&node.textContent===expected;
+      }
+    } catch (_) { domOk=false;warnings.add('화면 갱신'); }
+    if(!current())return moved();
+    archive(domOk?'서버 저장·화면 반영 확인':'서버 저장 확인 · 화면 새로고침 필요');
+    try {
+      await window.__WISH_RP_MANAGER_AI_BRIDGE__?.sourceMutated(target.id,messageFingerprint(target),
+        messageFingerprint({id:result.id,content:result.content}),getRoomScopeKey(getChatId()));
+    } catch (_) { warnings.add('관련 초안 상태'); }
+    if(!current())return saved;
+    attempt('처리 기록',()=>addProcessHistory('교정 적용',reason,{target,corrected:{id:result.id,content:result.content},verdict:parsed?.verdict||''}));
+    const reload=options.reloadAfter!==false&&durable;
+    attempt('상태 표시',()=>setStatus(reload?'교정 완료 · 새로고침 준비':domOk?'교정 완료':'서버 저장 완료 · 화면 갱신 필요','ok'));
+    if(reload)attempt('새로고침',()=>scheduleRefinerReload(warnings.size?2200:domOk?650:350));
+    else if(durable)attempt('완료 안내',()=>showReviewNotice(domOk?'교정 완료':'교정 저장 완료 · 화면 갱신 필요',
+      domOk?String(reason||'응답의 오류를 수정했습니다.'):'서버 저장은 확인됐지만 화면 갱신은 확인하지 못했습니다. 남은 교정 확인이 끝나면 자동으로 새로고침합니다.',
+      'ok',domOk?3400:5000));
+    if(warnings.size&&current()){
+      const message='교정은 서버에 저장됐어요. '+[...warnings].join(' · ')+' 확인이 필요해요. 다시 적용할 필요는 없어요.'+
+        (!durable?' 자동 새로고침을 보류했어요. 저장 공간을 확인해 주세요.':'');
+      try { window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue('warning',message,target.id,{screen:false}); } catch (_) {}
+      try { toast(message,'info'); } catch (_) {}
+    }
+    return saved;
+  }
+
+  async function presentRemainingCorrections(target,parsed,reason){
+    try{
+      const corrected=applyCorrectionUnits(target.content,validateReviewUnits(target.content,parsed));
+      await showCorrectionConfirm({target,corrected,reason:reason+' · 확정된 오류는 반영했고 나머지 제안은 확인을 기다립니다.',parsed});
+    }catch(_){
+      if(!scopeIsCurrent(target.suiteScope))return;
+      try{clearRefinerConfirmation();}catch(_){}
+      try{setReviewGate(target,'settled');}catch(_){}
+      const message='확정된 교정은 저장됐어요. 남은 제안을 열지 못했어요. 최신 응답을 수동 검수해 주세요.';
+      try{window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue('warning',message,target.id,{screen:false});}catch(_){}
+      try{showReviewNotice('일부 교정 저장 완료',message,'info',6500);}catch(_){}
+    }
   }
 
   function refinerGenerationVisible() {
@@ -85953,14 +86047,18 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     if(waitingReview)clearTimeout(waitingReview.timer);
     waitingReview=null;
   }
+  function hasManualReviewWait(){
+    return !!waitingReview?.force&&scopeIsCurrent(waitingReview.scope);
+  }
   function deferBridgeReview(wait,target,scope,epoch,options){
+    if(!options.force&&hasManualReviewWait())return;
     clearWaitingReview();
-    const entry={timer:null};
+    const entry={timer:null,force:!!options.force,scope};
     waitingReview=entry;
     const valid=()=>waitingReview===entry&&scopeIsCurrent(scope)&&(options.force||settings.enabled&&epoch===autoPrimeEpoch);
     const later=delay=>{entry.timer=setTimeout(check,delay);};
     async function check(){
-      if(!valid())return;
+      if(!valid()){if(waitingReview===entry)clearWaitingReview();return;}
       if(document.hidden||workerBusy||confirmOverlay){later(10000);return;}
       try{
         const ready=await WSUITE.host.refinerBridgeReady(wait);
@@ -85991,10 +86089,10 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       if (force) toast('이미 교정 작업이 진행 중이야.');
       return;
     }
-    if (!force && !settings.enabled) return;
+    if (!force && (!settings.enabled||hasManualReviewWait())) return;
     if(!force){
       const candidate=typeof targetOverride?.openingGreeting==='boolean'?targetOverride:await findLastAssistant();
-      if(candidate?.openingGreeting||workerBusy||!settings.enabled)return;
+      if(candidate?.openingGreeting||workerBusy||!settings.enabled||hasManualReviewWait())return;
       if(targetOverride&&String(candidate?.id)!==String(targetOverride.id))return;
     }
     if(!enabledReviewTopics().length){setStatus('검사 항목 OFF');showReviewNotice('응답을 유지했어요','검사 항목이 모두 꺼져 있습니다. 검사할 항목을 선택해 주세요.','info',5000);return;}
@@ -86181,11 +86279,11 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
           const objectiveResult={...parsed,verdict:'RESPONSE_ERROR',replacements:objectivePack.replacements,issues:objectivePack.issues};
           const objectiveSet=new Set(objectiveGroups.flatMap(group=>group.units)),remainingGroups=issueGroups.filter(group=>group.units.some(unit=>!objectiveSet.has(unit))),remainingPack=reindexCorrectionGroups(remainingGroups),remaining=remainingPack.replacements;
           const appliedTarget=await applyCorrection(target,applyCorrectionUnits(target.content,validateReviewUnits(target.content,objectiveResult)),reason,objectiveResult,{reloadAfter:!remaining.length});
+          if(!scopeIsCurrent(requestScope))return;
           if(remaining.length){
             const remainingResult={...parsed,replacements:remainingPack.replacements,issues:remainingPack.issues,verdict:remaining.some(unit=>unit.verdict==='CONTINUITY_DRIFT')?'CONTINUITY_DRIFT':'RESPONSE_ERROR'};
             activeReviewTarget=appliedTarget;
-            const proposed=applyCorrectionUnits(appliedTarget.content,validateReviewUnits(appliedTarget.content,remainingResult));
-            await showCorrectionConfirm({target:appliedTarget,corrected:proposed,reason:reason+' · 확정된 오류는 반영했고 나머지 제안은 확인을 기다립니다.',parsed:remainingResult});
+            await presentRemainingCorrections(appliedTarget,remainingResult,reason);
           }
         }else await showCorrectionConfirm({target,corrected,reason,parsed});
       }else await showCorrectionConfirm({target,corrected,reason,parsed});
@@ -86344,13 +86442,18 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
         else renderSelection();
         updateApplyState();
       }
-      renderSelection();if(generatedText!==target.content)saveCorrectionArchive(target,generatedText,reason,'검토 제안');
+      renderSelection();
+      if(generatedText!==target.content){
+        try{saveCorrectionArchive(target,generatedText,reason,'검토 제안');}
+        catch(_){try{toast('제안을 기록하지 못했어요. 적용 전 원문 보관은 다시 확인해요.','info');}catch(_){}}
+      }
       box.querySelector('[data-act="copy"]').onclick=()=>{const value=currentFinalText();saveCorrectionArchive(target,value,editMode?reason+' · 사용자 직접 수정':selectionReason(),'복사용 교정본');copyCorrectionText(value,ta);};
       ta.oninput=()=>{if(!editMode)return;box.querySelector('[data-selection-count]').textContent='직접 편집한 응답 · 교정 항목 선택 잠금';updateApplyState();};
       manualBtn.onclick=()=>setEditMode(!editMode);
       const exception=box.querySelector('[data-exception]'),policy=box.querySelector('[data-policy]');exception.onchange=()=>{policy.hidden=!exception.checked;};
       const previousFocus=document.activeElement;
       const onEscape=event=>{if(event.key==='Escape'&&!busy){event.preventDefault();event.stopPropagation();dismiss();}};
+      let stopSourceWatch=()=>{};
       const close=value=>{stopSourceWatch();document.removeEventListener('keydown',onEscape,true);overlay.remove();if(confirmOverlay===overlay){confirmOverlay=null;cancelConfirmation=null;}if(previousFocus?.isConnected)previousFocus.focus?.({preventScroll:true});resolve(value);};
       const dismiss=()=>{if(busy)return;close(false);setStatus('검토 보류');showReviewNotice('교정 검토를 보류했어요','원본은 유지됩니다. 응답 교정에서 다시 검수할 수 있어요.','info');};
       box.querySelector('[data-close]').onclick=dismiss;document.addEventListener('keydown',onEscape,true);
@@ -86384,7 +86487,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
         }
       };
       overlay.append(box);document.body.append(overlay);
-      const stopSourceWatch=startReviewSourceWatch(target,reviewChatId,overlay,markStale);
+      stopSourceWatch=startReviewSourceWatch(target,reviewChatId,overlay,markStale);
       resizeRefinerOverlays();setStatus('사용자 확인 대기');
       hideReviewNotice();box.querySelector('[data-close]').focus({preventScroll:true});
     });
@@ -86415,6 +86518,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     debounceTimer = setTimeout(async () => {
       debounceTimer=null;
       if(!settings.enabled||!autoBaselineReady||document.hidden)return;
+      if(hasManualReviewWait())return;
       if(workerBusy||confirmOverlay||autoScanBusy){scheduleAutoCheck(1200);return;}
       autoScanBusy=true;autoCheckQueued=false;
       const epoch=autoPrimeEpoch,roomKey=chatStateKey();let retry=false;
@@ -86525,7 +86629,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
   async function setAutoReviewEnabled(enabled){
     settings.enabled=enabled===true;saveSettings();
-    if(!settings.enabled)clearWaitingReview();
+    if(!settings.enabled&&!hasManualReviewWait())clearWaitingReview();
     await primeBaseline();
     toast(settings.enabled?'자동 응답교정을 켰어.':'자동 응답교정을 껐어.',settings.enabled?'ok':'info');
   }
@@ -87043,7 +87147,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.124',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.125',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});
