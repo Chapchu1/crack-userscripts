@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.16.3
+// @version      4.16.4
 // @description  채팅 목록 전환, 모델 빠른 선택, 상단바·스크롤·알림·프로필 관리와 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.16.3' || page.__CMU_4163_BOOT_PENDING__) return;
-    page.__CMU_4163_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.16.4' || page.__CMU_4164_BOOT_PENDING__) return;
+    page.__CMU_4164_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.16.3';
+    const VERSION = '4.16.4';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -10901,6 +10901,10 @@ function cmuMain() {
         cmuSyncModelMoved();
         cancelAnimationFrame(CMU_INPUT_COUNTER.updateFrame);
         renderCmuInputCounter();
+        if(settings.radiosonde&&rsTrackedPopup){
+            const box=cmuRsBox();
+            if(box)trackCmuRsLine(box,rsTrackedPopup);
+        }
     }
     function cmuModeRecord(key){
         try {
@@ -11043,7 +11047,7 @@ function cmuMain() {
         if(panel?.classList.contains('open'))renderSettingsPanel();
     }
     function cmuPositionChoice(root,state){
-        if(!state.compact||!root.isConnected)return;
+        if(!state.compact||state.waiting||!root.isConnected)return;
         const vv=window.visualViewport;
         const x=vv?.offsetLeft||0,y=vv?.offsetTop||0;
         const w=Math.min(vv?.width||innerWidth,innerWidth-x),h=Math.min(vv?.height||innerHeight,innerHeight-y);
@@ -11091,9 +11095,30 @@ function cmuMain() {
             delete el.dataset.cmuChoiceAria;
         }
     }
+    function cmuEndChoiceWait(root,state){
+        clearTimeout(state.waitTimer);
+        state.waiting=null;
+        root.removeAttribute('data-cmu-choice-pending');
+    }
+    // The site can mount the drawer title, the short list and the extra
+    // rows in separate renders. Reveal the native controls at their final
+    // coordinates, with a bounded fallback if "more" adds nothing.
+    function cmuWaitForChoiceRows(root,state,rows,timeout){
+        clearTimeout(state.waitTimer);
+        state.waiting=new Set(rows.map(entry=>entry.token));
+        root.setAttribute('data-cmu-choice-pending','');
+        state.waitTimer=setTimeout(()=>{
+            if(!state.waiting)return;
+            // Only an open menu can reveal its fallback. The native sheet
+            // may still be mounted after a tap outside during loading.
+            state.waitTimer=0;
+            if(root.isConnected)syncCmuModelSurfaces();
+        },timeout);
+    }
     function clearCmuModelSkin(root){
         const state=cmuChoiceHosts.get(root);
         if(!state)return;
+        cmuEndChoiceWait(root,state);
         for(const part of state.parts)cmuReleaseChoicePart(part);
         state.host?.removeAttribute('data-cmu-choice-host');
         for(const overlay of state.shades)overlay.removeAttribute('data-cmu-choice-shade');
@@ -11132,8 +11157,18 @@ function cmuMain() {
             }
             cmuChoiceHosts.set(root,state);
         }
+        const firstList=!state.rows.length;
         state.rows=rows;
         const skin=settings.modelUiSkin!==false;
+        state.compact=skin;
+        if(!rows.length){
+            if(!state.waiting)cmuWaitForChoiceRows(root,state,rows,1400);
+            return;
+        }
+        if(state.waiting){
+            if(state.waitTimer&&!rows.some(entry=>!state.waiting.has(entry.token)))return;
+            cmuEndChoiceWait(root,state);
+        }
         const visible=character?(settings.characterModelFilter!==false?cmuModeRecord(LS.characterModelVis):{}):(settings.nativeModelFilter?nmfLoadVis():{});
         // A site checkmark may be an SVG without aria-checked. Its own
         // wrapped element is hidden after the initial compact layout.
@@ -11148,8 +11183,18 @@ function cmuMain() {
         if(character&&chosen)cmuRememberCharacterMode(chosen);
         const currentMode=character&&(cmuCharacterButtonKey(native)||(cmuCharacterMode?.room===state.room&&cmuCharacterMode.token));
         if(skin && compactModelExpandList(root,state.expanded,true)){
+            cmuWaitForChoiceRows(root,state,rows,400);
             scheduleCmuOutputUi();
-            if(rows.some(entry=>!root.contains(entry.row)))return;
+            return;
+        }
+        // Some story drawers append the rest automatically. Only wait if
+        // a model enabled in the saved list is still missing on first render.
+        if(firstList&&skin&&!character&&settings.nativeModelFilter&&Date.now()<cmuChoiceUntil){
+            const present=new Set(rows.flatMap(entry=>[entry.token,...entry.aliases]));
+            if(nmfModelEntries().some(({token})=>visible[token]!==false&&!present.has(token))){
+                cmuWaitForChoiceRows(root,state,rows,220);
+                return;
+            }
         }
         const partSet=new Set();
         const mark=(el,key,value)=>{if(el.dataset[key]!==value)el.dataset[key]=value;};
@@ -11187,7 +11232,7 @@ function cmuMain() {
             mark(row,'cmuChoiceSymbol',src?'':token==='pro'?'♥':token==='basic'?'☻':'◆');
         }
         for(const part of state.parts)if(!partSet.has(part))cmuReleaseChoicePart(part);
-        state.parts=partSet;state.compact=skin;
+        state.parts=partSet;
         if(skin){
             const host=root.closest('[data-radix-popper-content-wrapper]');
             if(host&&host!==root){state.host=host;mark(host,'cmuChoiceHost','');}
@@ -11276,7 +11321,7 @@ function cmuMain() {
                 known ||= compactModelKnownEntries();
                 const rows=cmuReadChoiceRows(node,character,known);
                 if(character&&basic && !rows.some(row=>row.token==='pro'||row.token==='basic'))continue;
-                if(!rows.length)continue;
+                if(!rows.length&&!(heading&&settings.modelUiSkin!==false&&Date.now()<cmuChoiceUntil))continue;
                 if(basic&&!heading&&!linked&&!/캐릭터|채팅|크래커/.test(text)&&!node.matches('[data-radix-menu-content],[role=menu],[role=listbox]')&&!cmuInlineModeList(node))continue;
                 alive.add(node);cmuRememberChoiceRows(rows,character);
                 cmuMarkChoiceMenu(node,rows,character);
@@ -24053,7 +24098,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     continue;
                 const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
                 if (mutation.type === 'attributes') {
-                        if (cmuNodeTouchesProfileDialog(target)) { CMU_DOM_ROUTER.profileManagerDirty = true; dirty = true; }
+                    if(mutation.attributeName==='aria-hidden'&&rsInlineHost&&target?.contains(rsInlineHost))scheduleRsPlacement();
+                    if (cmuNodeTouchesProfileDialog(target)) { CMU_DOM_ROUTER.profileManagerDirty = true; dirty = true; }
                     if (target?.matches('[role="dialog"], [aria-modal="true"], textarea') || target?.closest('[role="dialog"], [aria-modal="true"]')) {
                         CMU_DOM_ROUTER.popupDirty = true; dirty = true;
                     }
@@ -24157,6 +24203,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             if(cmuSwipeModalWatchInstalled && mutations.some(x=>x.type==='childList'&&x.removedNodes.length&&document.documentElement.classList.contains('cmu-swipe-modal-shield')))cmuQueueSwipeModalShield();
             if(CMU_DOM_ROUTER.composerDirty&&cmuChoiceSwap)cmuRestoreChoiceComposer();
+            // Don't paint a full-size native drawer while the normal router
+            // is waiting for its next two animation frames.
+            if(CMU_DOM_ROUTER.popupDirty&&settings.modelUiSkin!==false&&Date.now()<cmuChoiceUntil&&!cmuChoiceHosts.size)
+                syncCmuModelSurfaces();
             if (dirty || CMU_DOM_ROUTER.messageGroups.size || CMU_DOM_ROUTER.markdownNodes.size)
                 scheduleCmuDomRouterFlush();
         });
@@ -24774,7 +24824,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const right=Math.min(innerWidth,x+(vv?.width||innerWidth)),bottom=Math.min(innerHeight,y+(vv?.height||innerHeight));
         const left=Math.max(x+2,rect.left),width=Math.min(right-2,rect.right)-left;
         const height=popup.offsetHeight||20,top=rect.top-4-height;
-        const hide=!isChatRoomPath()||!box.isConnected||width<100||rect.top>bottom||top<y||!!box.closest('[hidden],[inert],[aria-hidden=true]');
+        // Radix temporarily hides the conversation from assistive technology.
+        // Keep the line painted behind the picker, without accepting touches.
+        const covered=!!box.closest('[aria-hidden=true]');
+        const behindPicker=covered&&([...cmuChoiceHosts].some(([root,state])=>root.isConnected&&state.compact)||!!cmuChoiceSwap);
+        popup.toggleAttribute('inert',behindPicker);
+        const hide=!isChatRoomPath()||!box.isConnected||width<100||rect.top>bottom||top<y||!!box.closest('[hidden],[inert]')||(covered&&!behindPicker);
         popup.toggleAttribute('data-cmu-rs-away',hide);
         if(hide)return;
         let clipped=isEpisodePath()||width<rect.width-1;
@@ -31335,6 +31390,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
       :is(#cmu-settings-panel, #ciw-settings-overlay, #cerc-panel) button[data-cmu-pressed] { filter:brightness(.94); }
       :is(#chud-sidebar, #cmu-settings-panel, #ciw-settings-overlay, #cerc-panel) button.cmu-control-tap { animation:cmuControlTap 220ms cubic-bezier(.2,.8,.2,1); }
       #chud-sidebar button.cmu-control-tap::before { animation:cmuControlGlow 240ms ease-out; }
+      /* Keep this anchor stationary while the tap glow plays. */
+      html[data-cmu-model-skin=on] #chud-sidebar #chud-model-btn { scale:1!important; }
       @keyframes cmuControlTap { from { scale:.94; } to { scale:1; } }
       @keyframes cmuControlGlow { from { opacity:.22; } to { opacity:0; } }
       /* One page fades in as a unit; no staggered cards, horizontal sweep or layout resize. */
@@ -36555,6 +36612,10 @@ html body [data-cmu-choice-host]{
  width:auto!important;height:auto!important;min-width:0!important;pointer-events:none!important;z-index:2147483040!important
 }
 html body [data-cmu-choice-shade]{background:transparent!important;backdrop-filter:none!important;opacity:0!important}
+html[data-cmu-model-skin=on] body [data-cmu-choice-pending]{
+ opacity:0!important;pointer-events:none!important;transition:none!important;animation:none!important
+}
+html[data-cmu-model-skin=on] body [data-cmu-choice-pending] *{pointer-events:none!important}
 html body [data-cmu-choice-ui][popover=manual]::backdrop{background:transparent!important;pointer-events:none!important}
 html[data-cmu-model-skin=on] body [data-cmu-choice-ui]{
  position:fixed!important;inset:auto!important;top:var(--cmu-quick-y,10px)!important;left:var(--cmu-quick-x,10px)!important;
@@ -36585,7 +36646,7 @@ html body [data-cmu-choice-ui] [data-cmu-choice-part=row] {
  padding:0 3px!important;min-height:31px!important;height:31px!important;max-height:31px!important;margin:0!important;
  background:transparent!important;border-radius:6px!important;border:0!important;color:var(--cu-ink)!important;
  font-size:0!important;line-height:0!important;gap:3px!important;text-indent:0!important;overflow:hidden!important;
- white-space:normal!important;letter-spacing:normal!important;transform:none!important
+ white-space:normal!important;letter-spacing:normal!important;transform:none!important;scale:none!important;translate:none!important;transition:none!important;animation:none!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row]::before{
  content:attr(data-cmu-choice-symbol)!important;position:static!important;
@@ -36844,7 +36905,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4163_BOOT_PENDING__;
+        delete page.__CMU_4164_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
