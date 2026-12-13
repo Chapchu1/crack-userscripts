@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.16.1
+// @version      4.16.2
 // @description  채팅 목록 전환, 모델 빠른 선택, 상단바·스크롤·알림·프로필 관리와 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.16.1' || page.__CMU_4161_BOOT_PENDING__) return;
-    page.__CMU_4161_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.16.2' || page.__CMU_4162_BOOT_PENDING__) return;
+    page.__CMU_4162_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.16.1';
+    const VERSION = '4.16.2';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -10400,8 +10400,14 @@ function cmuMain() {
             else
                 nmfResetMenuVisibilityRuntime();
         }
-        if (key === 'outputModelFilter') {
-            omfScanOpenDialogs();
+        if (key === 'outputModelSync' && noteControl) {
+            const panel = noteControl.closest(`#${ID.panel}`);
+            const options = panel?.querySelector('[data-cmu-output-model-options]');
+            if (options) {
+                options.innerHTML = renderOutputModelOptions();
+                cmuIndexSettingsSearch(options);
+                if (cmuSettingsQuery) cmuApplySettingsSearch(panel);
+            }
         }
     }
     function syncQToggleElement(el, value) {
@@ -10894,7 +10900,12 @@ function cmuMain() {
             const key=cmuCharacterKey((button.getAttribute(attr)||'').replace(/^(?:모델|현재|대화 모드|채팅 모드)[ :·]+/,''));
             if(key)return key;
         }
-        return cmuCharacterKey(button.querySelector('img[alt]')?.alt)||cmuCharacterKey(button.textContent);
+        return cmuCharacterKey(button.querySelector('img[alt]')?.alt)||cmuCharacterKey(cmuChoiceText(button));
+    }
+    function cmuCharacterControl(button){
+        if(!button || !cmuIsCharacterChatPath())return false;
+        const label=[button.getAttribute('aria-label'),button.title,button.dataset.testid,button.dataset.tooltip].join(' ');
+        return !!cmuCharacterButtonKey(button) || /(?:대화|채팅|캐릭터)\s*(?:모드|모델)|chat[-_ ]?mode/i.test(label);
     }
     function cmuCharacterButtonFace(mb,native){
         if(!cmuIsCharacterChatPath())return false;
@@ -10965,7 +10976,7 @@ function cmuMain() {
         const candidates=new Set(root.querySelectorAll(cmuChoiceAction));
         // Some character popovers use unlabelled div rows instead of buttons.
         for(const el of root.querySelectorAll('span,p,b,strong,div,img[alt*="챗"]')){
-            if(el.childElementCount || el.closest(cmuChoiceAction))continue;
+            if(el.childElementCount || root.contains(el.closest(cmuChoiceAction)))continue;
             const t=(el.alt||el.textContent||'').trim();
             if(!cmuStoryLabel(t)&&!(character&&/^(Pro|Basic)$/i.test(t)))continue;
             let row=el;
@@ -10982,7 +10993,7 @@ function cmuMain() {
         for(const node of candidates){
             if(node.closest('[hidden],[aria-hidden="true"],[data-state=closed][role=tabpanel]')||node.closest(cmuChoiceSkip))continue;
             if(node.querySelector('button,[role="option"],[role^="menuitem"],[role="radio"]'))continue;
-            if(node.parentElement?.closest('button,[role="option"],[role^="menuitem"],[role="radio"]'))continue;
+            if(root.contains(node.parentElement?.closest('button,[role="option"],[role^="menuitem"],[role="radio"]')))continue;
             const entry=cmuChoiceIdentify(node,character,known);
             if(!entry)continue;
             if(rows.some(other=>other.row.contains(node)||node.contains(other.row)))continue;
@@ -11011,11 +11022,12 @@ function cmuMain() {
         const w=Math.min(vv?.width||innerWidth,innerWidth-x),h=Math.min(vv?.height||innerHeight,innerHeight-y);
         const anchor=[document.getElementById('chud-model-btn'),cmuChoiceAnchor,cmuSideModelNative,findChatInput()].find(el=>el?.isConnected&&el.getBoundingClientRect().width>1);
         const a=anchor?.getBoundingClientRect();
-        const width=Math.max(1,Math.min(190,w-16));
+        const width=Math.max(1,Math.min(state.character?86:100,w-16));
         const above=a?Math.max(0,a.top-y-12):0,below=a?Math.max(0,y+h-a.bottom-12):0;
         const float=!a||Math.max(above,below)<Math.min(h*.45,110);
         const upwards=above>=below;
-        const maxH=Math.max(1,Math.min(330,h-16,float?h-16:Math.max(above,below)));
+        // Six one-line rows, five 1px gaps, and the list's padding and border.
+        const maxH=Math.max(1,Math.min(175,h-16,float?h-16:Math.max(above,below)));
         const left=Math.max(x+8,Math.min(x+w-width-8,(a?.left??x+12)-6));
         const put=(prop,val)=>{
             const px=Math.round(val)+'px';
@@ -11050,6 +11062,7 @@ function cmuMain() {
         root.removeEventListener('click',state.click,true);
         state.resize?.disconnect();state.observer?.disconnect();
         if(state.noDrag)root.removeAttribute('data-vaul-no-drag');
+        if(state.lifted && root.getAttribute('popover')==='manual')root.removeAttribute('popover');
         delete root.dataset.cmuChoiceUi;delete root.dataset.cmuChoiceBlank;
         for(const key of ['x','y','width','height'])root.style.removeProperty('--cmu-quick-'+key);
         cmuChoiceHosts.delete(root);
@@ -11057,7 +11070,7 @@ function cmuMain() {
     function cmuMarkChoiceMenu(root,rows,character){
         let state=cmuChoiceHosts.get(root);
         if(!state){
-            state={parts:new Set(),expanded:new Set(),shades:[],room:getChatId(),rows:[]};
+            state={parts:new Set(),expanded:new Set(),shades:[],room:getChatId(),rows:[],character};
             state.click=event=>{
                 const hit=state.rows.find(entry=>entry.row===event.target||entry.row.contains(event.target));
                 if(!hit||hit.row.hasAttribute('data-cmu-choice-hidden')||state.room!==getChatId()||hit.row.matches(':disabled,[aria-disabled=true],[data-disabled]'))return;
@@ -11087,6 +11100,7 @@ function cmuMain() {
             e.row.querySelector('svg,[data-icon*=check]')) ||
             (currentToken ? rows.find(e=>e.token===currentToken) : null);
         if(character&&chosen)cmuRememberCharacterMode(chosen);
+        const currentMode=character&&(cmuCharacterButtonKey(native)||(cmuCharacterMode?.room===state.room&&cmuCharacterMode.token));
         if(skin && compactModelExpandList(root,state.expanded,true)){
             scheduleCmuOutputUi();
             if(rows.some(entry=>!root.contains(entry.row)))return;
@@ -11106,9 +11120,9 @@ function cmuMain() {
                 mark(node,'cmuChoicePart','branch');partSet.add(node);
             }
             mark(row,'cmuChoicePart','row');mark(row,'cmuChoiceKey',token);
-            const current=!!(chosen?chosen===entry:character&&cmuCharacterMode?.room===state.room&&cmuCharacterMode.token===token);
+            const current=!!(chosen?chosen===entry:currentMode===token);
             row.toggleAttribute('data-cmu-choice-current',current);
-            mark(row,'cmuChoiceText',label+(current?'  ✓':''));
+            mark(row,'cmuChoiceText',label);
             if(!row.hasAttribute('aria-label')||row.hasAttribute('data-cmu-choice-aria')){
                 if(row.getAttribute('aria-label')!==label)row.setAttribute('aria-label',label);
                 mark(row,'cmuChoiceAria',label);
@@ -11131,11 +11145,28 @@ function cmuMain() {
             }
             mark(root,'cmuChoiceUi',root.matches('[role="dialog"],[data-vaul-drawer]')?'drawer':'popup');
             root.toggleAttribute('data-cmu-choice-blank',!shown.size);
+            // A blurred or clipped composer can contain even fixed descendants.
+            // Lift the inline list above it without moving or cloning React nodes.
+            if(character && cmuInlineModeList(root) && !root.hasAttribute('popover') &&
+                root.tagName!=='DIALOG' && typeof root.showPopover==='function'){
+                try {
+                    root.setAttribute('popover','manual');
+                    root.showPopover();
+                    state.lifted=true;
+                } catch(_){root.removeAttribute('popover');}
+            }
             for(const shade of root.parentElement?.querySelectorAll(':scope > [data-vaul-overlay],:scope > [data-radix-dialog-overlay]')||[]){
                 if(!shade.hasAttribute('data-cmu-choice-shade')){shade.setAttribute('data-cmu-choice-shade','');state.shades.push(shade);}
             }
             cmuPositionChoice(root,state);
         }
+    }
+    function cmuInlineModeList(node){
+        const trigger=cmuChoiceAnchor?.isConnected?cmuChoiceAnchor:cmuSideModelNative;
+        if(!trigger || node.contains(trigger))return false;
+        const composer=trigger.closest('[data-sgb-input-box],[data-cmu-theme-input-box],[class*="rounded"][class*="border"],form');
+        return !!(trigger.contains(node) || composer?.contains(node) ||
+            (trigger.parentElement!==document.body && trigger.parentElement?.contains(node) && !trigger.parentElement.matches('main,#root')));
     }
     function cmuChoiceRoots(character){
         const roots=new Set(document.querySelectorAll(cmuChoiceRootSelector));
@@ -11147,13 +11178,14 @@ function cmuMain() {
         // Some character chats attach a plain, unlabelled popover just
         // outside the editor. Search only on open, outside message history.
         if(Date.now()<cmuChoiceUntil || trigger?.getAttribute('aria-expanded')==='true'){
-            const candidates=document.querySelectorAll('body>div,main>div,#root>div,div.absolute,div.fixed,[data-floating-ui-portal],[data-radix-portal]');
+            const candidates=document.querySelectorAll('body>div,main>div,#root>div,div.absolute,div.fixed,[style*="position: absolute"],[data-floating-ui-portal],[data-radix-portal]');
             for(const candidate of candidates){
                 if(candidate.closest(cmuChoiceSkip)||candidate.closest(cmuChoiceRootSelector)||candidate.querySelector(cmuChoiceRootSelector+',[data-message-group-id],textarea,[contenteditable=true],main'))continue;
                 const text=candidate.textContent||'';
                 if(text.length>3000)continue;
                 if(character){
-                    if(!/Pro/i.test(text)||!/Basic/i.test(text)||!/티키타카|캐릭터와|기본\s*채팅/.test(text))continue;
+                    if(!/Pro/i.test(text)||!/Basic/i.test(text)||candidate.contains(trigger))continue;
+                    if(!/티키타카|캐릭터와|기본\s*채팅/.test(text)&&!cmuInlineModeList(candidate))continue;
                     const child=[...candidate.children].find(node=>/Pro/i.test(node.textContent)&&/Basic/i.test(node.textContent));
                     roots.add(child&&!child.matches(cmuChoiceAction)?child:candidate);
                 }else if(/대화\s*모드|모델\s*선택/.test(text) && (text.match(/챗\s*\d+/g)||[]).length>=2)roots.add(candidate);
@@ -11188,7 +11220,7 @@ function cmuMain() {
                 const rows=cmuReadChoiceRows(node,character,known);
                 if(character&&basic && !rows.some(row=>row.token==='pro'||row.token==='basic'))continue;
                 if(!rows.length)continue;
-                if(basic&&!heading&&!linked&&!/캐릭터|채팅|크래커/.test(text)&&!node.matches('[data-radix-menu-content],[role=menu],[role=listbox]'))continue;
+                if(basic&&!heading&&!linked&&!/캐릭터|채팅|크래커/.test(text)&&!node.matches('[data-radix-menu-content],[role=menu],[role=listbox]')&&!cmuInlineModeList(node))continue;
                 alive.add(node);cmuRememberChoiceRows(rows,character);
                 cmuMarkChoiceMenu(node,rows,character);
             }
@@ -11196,8 +11228,8 @@ function cmuMain() {
         for(const root of cmuChoiceHosts.keys())if(!alive.has(root))clearCmuModelSkin(root);
         if(!alive.size&&(!cmuChoiceAnchor?.isConnected||Date.now()>=cmuChoiceUntil))cmuChoiceAnchor=null;
     }
-    // Character chat uses both click buttons and menus which listen only for
-    // pointerdown. Do not follow an opening press with a second toggle.
+    // Fallback for the answer shortcut and browsers without CSS anchors.
+    // The action can be attached to the inner mode label instead of the wrapper.
     function cmuPressCharacterTrigger(button,room){
         const live=()=>shouldRun()&&button.isConnected&&cmuChoiceAnchor===button&&getChatId()===room&&!chuStopButton(button);
         const opened=()=>{
@@ -11209,20 +11241,23 @@ function cmuMain() {
             return !!(popup&&popup.getClientRects().length&&compactModelNativeNodeActive(popup)&&!popup.closest('[aria-hidden=true],[data-state=closed]'));
         };
         if(opened())return;
-        const box=button.getBoundingClientRect();
+        const target=Array.from(button.querySelectorAll('span,b,strong,div')).find(el=>
+            !el.childElementCount && /^(Pro|Basic)$/i.test(el.textContent.trim()) && !el.closest('[data-cmu-choice-ui]')) || button;
+        const box=target.getBoundingClientRect();
         const init={bubbles:true,cancelable:true,composed:true,view:window,button:0,
-            clientX:box.left+box.width/2,clientY:box.top+box.height/2,pointerType:'mouse',pointerId:1,isPrimary:true};
-        const down=button.dispatchEvent(new PointerEvent('pointerdown',{...init,buttons:1}));
-        if(down&&live()&&!opened())button.dispatchEvent(new MouseEvent('mousedown',{...init,buttons:1}));
+            clientX:box.left+box.width/2,clientY:box.top+box.height/2,
+            pointerType:matchMedia('(pointer:coarse)').matches?'touch':'mouse',pointerId:1,isPrimary:true};
+        const down=target.dispatchEvent(new PointerEvent('pointerdown',{...init,buttons:1}));
+        if(down&&live()&&!opened())target.dispatchEvent(new MouseEvent('mousedown',{...init,buttons:1}));
         if(!live())return;
-        button.dispatchEvent(new PointerEvent('pointerup',init));
-        if(down&&live())button.dispatchEvent(new MouseEvent('mouseup',init));
+        target.dispatchEvent(new PointerEvent('pointerup',init));
+        if(down&&live())target.dispatchEvent(new MouseEvent('mouseup',init));
         if(opened())return;
         // Let React commit a portalled menu before trying its click-only variant.
         setTimeout(()=>{
             if(!live()||opened()||button.matches(':disabled,[aria-disabled=true],[aria-busy=true]'))return;
             syncCmuModelSurfaces();
-            if(!opened()&&live())compactModelClickOnce(button);
+            if(!opened()&&live())compactModelClickOnce(button.contains(target)?target:button);
         },48);
     }
     function cmuOpenDirectChoice(anchor,nativeButton){
@@ -11255,14 +11290,19 @@ function cmuMain() {
         },ms);
         return true;
     }
-    cmuListen(document,'click',event=>{
+    // A touch menu can mount before the browser generates a click, or consume
+    // that click entirely. Observe the original press without cancelling it.
+    function cmuTrackModelPress(event){
         const native=cmuSideModelNative;
-        if(!native?.contains(event.target)||!isChatRoomPath()||Date.now()<cmuChoiceUntil)return;
+        if(!native?.contains(event.target)||event.target.closest?.('[data-cmu-choice-ui]')||!isChatRoomPath()||chuStopButton(native))return;
+        if(event.type==='click'&&native===cmuChoiceAnchor&&Date.now()<cmuChoiceUntil)return;
         cmuChoiceAnchor=native;
         cmuChoiceUntil=Date.now()+1400;
         scheduleCmuOutputUi();
-        for(const ms of [80,320])setTimeout(()=>{if(shouldRun()&&native===cmuChoiceAnchor)scheduleCmuOutputUi();},ms);
-    },true);
+        for(const ms of [80,320,800])setTimeout(()=>{if(shouldRun()&&native===cmuChoiceAnchor)scheduleCmuOutputUi();},ms);
+    }
+    cmuListen(document,'pointerdown',cmuTrackModelPress,true);
+    cmuListen(document,'click',cmuTrackModelPress,true);
     for(const target of [window,window.visualViewport])if(target){
         cmuListen(target,'resize',cmuScheduleChoicePosition);
         cmuListen(target,'scroll',cmuScheduleChoicePosition,{passive:true});
@@ -11856,11 +11896,15 @@ function cmuMain() {
             return qChip('q-character-model',key,escapeHtml(label),vis[key]!==false,false,'<span class="cmu-mode-symbol" aria-hidden="true">'+symbol+'</span>');
         }).join('');
     }
-    function renderSettingsNativeModelPage() {
+    function renderOutputModelOptions() {
+        if (settings.outputModelSync) return '';
         const outputRows = renderOutputModelRows();
         const outputModelList = outputRows
             ? qChipWrap('g-omf', outputRows, !!settings.outputModelFilter)
             : `<div class="subrow"><div class="lbl">아직 감지된 모델 없음<div class="note">답변 길이 · 생각 조절 창을 한 번 열면 자동으로 등록돼요.</div></div></div>`;
+        return qSwitch('outputModelFilter', '조절창에 표시할 모델 따로 선택', '끄면 조절창에서 모든 모델을 볼 수 있어요.', { group: 'g-omf' }) + outputModelList;
+    }
+    function renderSettingsNativeModelPage() {
         return qPage('nativemodel', `
       <div class="sec">입력창 모델 버튼</div>
       ${qCard(`
@@ -11880,9 +11924,8 @@ function cmuMain() {
       <div class="sec">답변 길이 · 생각 조절</div>
       ${qCard(`
         ${qSwitch('outputLayout', '답변 길이·생각 조절 UI 개선', '모델 하나만 펼치기 · 길이/생각 나란히 · 작은 조절창')}
-        ${qSwitch('outputModelSync', '모델 숨김 연동', '모델 메뉴에서 숨긴 항목을 여기에서도 숨겨요.', { dep: 'outputModelFilter' })}
-        ${qSwitch('outputModelFilter', '표시할 모델 필터', '체크 해제한 모델만 숨김 · 새 모델은 자동 표시', { group: 'g-omf' })}
-        ${outputModelList}
+        ${qSwitch('outputModelSync', '모델 숨김 연동', '스토리에서 선택한 모델을 그대로 표시해요. 끄면 조절창에서 따로 선택할 수 있어요.')}
+        <div data-cmu-output-model-options>${renderOutputModelOptions()}</div>
       `)}
     `);
     }
@@ -16372,7 +16415,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     if (document.hidden || destroyed) return;
     const wanted = new Set();
     if (enabled && !picking) {
-      nativeCandidates().forEach(el => wanted.add(el));
+      nativeCandidates().forEach(el => {
+        if (el !== cmuModelMovedNative || !document.documentElement.hasAttribute('data-cmu-character-touch')) wanted.add(el);
+      });
     }
     for (const el of marked.keys()) if (!wanted.has(el)) restore(el);
     for (const el of wanted) hide(el);
@@ -16500,7 +16545,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     window.removeEventListener('pageshow', sync); window.removeEventListener('pagehide', pageHide);
     style.remove();
   }
-  return { sync, schedule, handleMutations, startPicker, resetManual, matchesManual, nativeCandidates,
+  return { sync, schedule, handleMutations, startPicker, resetManual, matchesManual, nativeCandidates, restore,
     freeChatSignal, isPicking: () => picking, cancel: stopPicker, destroy };
     }
     function compactModelFreeChatSignal(button) {
@@ -16532,8 +16577,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return -1;
         const hasIcon = Array.from(button.querySelectorAll('img[src*="model-icon"], img[srcset*="model-icon"], [style*="model-icon"], svg use[href*="model-icon"]'))
             .some(icon => icon.closest('button, [role="button"]') === button);
-        const characterMode=cmuIsCharacterChatPath() && (cmuCharacterButtonKey(button) ||
-            /(?:채팅|대화|캐릭터)\s*(?:모드|모델)|chat[-_ ]?mode/i.test(label));
+        const characterMode=cmuCharacterControl(button);
         const hasModelLabel = !!characterMode || /대화\s*모드|모델\s*(?:선택|변경|전환)|(?:model[-_\s]*(?:select|switch|picker)|(?:select|switch|change)[-_\s]*(?:ai[-_\s]*)?model)/i.test(label);
         // A companion hider clips the native button but intentionally retains its DOM/click handler.
         const relocated = button.getAttribute('data-cmu-model-relocated') === '1';
@@ -16578,12 +16622,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         if(cmuIsCharacterChatPath()){
             const area=input?.closest('[data-sgb-input-box],[data-cmu-theme-input-box],[class*="rounded"][class*="border"],form')||composer;
+            // The active button may temporarily contain the two mode buttons.
+            // Do not relocate one of the menu items in place of its parent.
+            if(cmuSideModelNative?.isConnected && area?.contains(cmuSideModelNative) &&
+               !chuStopButton(cmuSideModelNative) &&
+               cmuSideModelNative.querySelector('[data-cmu-choice-ui], [role=menu], [role=listbox], .absolute'))return cmuSideModelNative;
             const modes=area?.querySelectorAll('button,[role="button"],[aria-haspopup],[aria-controls],[data-chat-mode],.cursor-pointer,[tabindex="0"]')||[];
             let bestMode=null,bestModeScore=-1;
             for(const mode of modes){
-                if(mode.closest('a[href]')||mode.querySelector('button,[role="button"],[aria-haspopup]'))continue;
-                const label=[mode.getAttribute('aria-label'),mode.title,mode.dataset.testid].join(' ');
-                if(!cmuCharacterButtonKey(mode)&&!/(?:대화|채팅|캐릭터)\s*(?:모드|모델)|chat[-_ ]?mode/i.test(label))continue;
+                if(mode.closest('a[href],[data-cmu-choice-ui]')||mode.querySelector('button,[role="button"],[aria-haspopup]'))continue;
+                if(!cmuCharacterControl(mode))continue;
                 const score=compactModelTriggerScore(mode,area,known);
                 if(score<0)continue;
                 const rank=score+(mode.matches('[aria-haspopup],[aria-controls]')?45:0)+(mode.matches('button,[role="button"]')?25:0);
@@ -17520,7 +17568,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if(el.querySelector('svg[data-icon*="stop" i],svg.lucide-square,[class*="animate-spin"],[aria-busy=true]'))return true;
         const svg=el.querySelector('svg');
         if(!svg || svg.querySelector('use,image'))return false;
-        if(cmuIsCharacterChatPath() && (cmuCharacterButtonKey(el)||/(?:채팅|대화|캐릭터)\s*(?:모드|모델)|chat[-_ ]?mode/i.test(text)))return false;
+        if(cmuCharacterControl(el))return false;
         const paths=svg.querySelectorAll('path,rect,polygon');
         if(paths.length===1 && paths[0].matches('rect,polygon'))return true;
         const d=(svg.querySelector('path')?.getAttribute('d')||'').replace(/,/g,' ').trim();
@@ -17588,6 +17636,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         cmuModelMovedNative?.removeAttribute('data-cmu-model-relocated');
         cmuModelMovedNative = null;
         document.documentElement.removeAttribute('data-cmu-model-moved');
+        document.documentElement.removeAttribute('data-cmu-character-touch');
     }
     function cmuSyncModelMoved() {
         const mb = DASH_SIDE.btns?.modelButton;
@@ -17602,6 +17651,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         if (moved && native && native.getAttribute('data-cmu-model-relocated') !== '1') native.setAttribute('data-cmu-model-relocated', '1');
         document.documentElement.toggleAttribute('data-cmu-model-moved', moved);
+        // Keep the original React node and its child tap handlers in place.
+        // Anchor its hit box to the same toolbar slot used in a story.
+        const direct = moved && cmuCharacterControl(native) && CSS.supports('left:anchor(center, -100px)');
+        document.documentElement.toggleAttribute('data-cmu-character-touch', direct);
+        if (direct) CMU_ADDONS.modelHider?.restore(native);
         cmuSyncSideModelIcon(native);
     }
     function cmuSyncSideModelIcon(native = cmuSideModelNative) {
@@ -17623,6 +17677,19 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         width:0!important;min-width:0!important;max-width:0!important;flex:0 0 0px!important;
         padding:0!important;margin:0!important;border:0!important;overflow:hidden!important;
         opacity:0!important;pointer-events:none!important;
+      }
+      html[data-cmu-character-touch] #chud-model-btn {anchor-name:--cmu-mode-slot}
+      html[data-cmu-character-touch][data-cmu-model-moved] body [data-cmu-model-relocated="1"] {
+        position:fixed!important;position-anchor:--cmu-mode-slot!important;position-visibility:anchors-visible;
+        inset:auto!important;left:anchor(center,-100px)!important;top:anchor(center,-100px)!important;
+        translate:-50% -50%!important;transform:none!important;scale:none!important;transition:none!important;
+        width:22px!important;min-width:22px!important;max-width:22px!important;
+        height:24px!important;min-height:24px!important;max-height:24px!important;
+        clip:auto!important;clip-path:none!important;pointer-events:auto!important;touch-action:manipulation!important;
+        display:flex!important;justify-content:center!important;align-items:center!important;z-index:4!important
+      }
+      html[data-cmu-character-touch] body:has(#chud-sidebar[style*="visibility: hidden"]) [data-cmu-model-relocated="1"] {
+        pointer-events:none!important
       }
       #chud-model-btn .chud-model-img {object-fit:contain;flex-shrink:0}
     `);
@@ -20997,12 +21064,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return [];
         }
     }
+    function omfFilterEnabled() {
+        return shouldRun() && settings.enabled !== false &&
+            (settings.outputModelSync ? settings.nativeModelFilter : settings.outputModelFilter);
+    }
     function omfEffectiveHidden() {
-        const hidden = new Set(omfLoadHidden());
-        if (settings.outputModelSync && settings.nativeModelFilter) {
-            const visibility = nmfLoadVis();
-            for (const {token, label} of nmfModelEntries()) if (visibility[token] === false) hidden.add(label);
-        }
+        // Keep the independent selection stored, but never intersect it with the story list.
+        if (!settings.outputModelSync) return new Set(omfLoadHidden());
+        const hidden = new Set();
+        const visibility = nmfLoadVis();
+        for (const {token, label} of nmfModelEntries()) if (visibility[token] === false) hidden.add(label);
         return hidden;
     }
     function omfSaveHidden(values) {
@@ -21120,9 +21191,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const previousSeen = omfLoadSeen();
         if (names.length !== previousSeen.length || names.some((name, index) => name !== previousSeen[index]))
             omfSaveSeen(names);
-        const hidden = omfEffectiveHidden();
+        const hidden = omfFilterEnabled() ? omfEffectiveHidden() : new Set();
         for (const entry of context.entries) {
-            const shouldHide = shouldRun() && settings.enabled !== false && !!settings.outputModelFilter && hidden.has(entry.name);
+            const shouldHide = hidden.has(entry.name);
             if (entry.item.classList.contains(OMF_HIDDEN_CLASS) !== shouldHide) entry.item.classList.toggle(OMF_HIDDEN_CLASS, shouldHide);
         }
         return true;
@@ -21140,7 +21211,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (context && omfApplyContext(context))
                 found = true;
         }
-        if (!shouldRun() || settings.enabled === false || !settings.outputModelFilter) {
+        if (!omfFilterEnabled()) {
             document.querySelectorAll(`.${OMF_HIDDEN_CLASS}`).forEach(el => el.classList.remove(OMF_HIDDEN_CLASS));
         }
         return found;
@@ -21745,7 +21816,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             cmiUpdateBadgeIcon(badge);
         }
         else {
-            badge.textContent = character?'모델':'?';
+            if (character) badge.append(cmuCharacterGlyph('', 'cmu-char-badge'));
+            else badge.textContent = '?';
             badge.title = character?'캐릭터챗 모델 선택':'확인된 모델';
             badge.setAttribute('aria-label',badge.title);
         }
@@ -21765,11 +21837,23 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     }
     function cmiFallbackFooterSlot(group) {
         let { anchor } = findSmartAnchor(group);
-        if(!anchor)anchor=group.querySelector('.cmu-message-badge,button[aria-label*="다시 생성"],button[aria-label*="재생성"],button[aria-label*="수정"],button[aria-label*="편집"],button[aria-label*="삭제"]');
-        const parent = anchor?.parentElement || (cmuIsCharacterChatPath()?group:null);
+        if(!anchor)anchor=group.querySelector('button[aria-label*="다시 생성"],button[aria-label*="재생성"],button[aria-label*="수정"],button[aria-label*="편집"],button[aria-label*="삭제"]') || group.querySelector('.cmu-message-badge');
+        const character = cmuIsCharacterChatPath();
+        let parent = anchor?.parentElement || (character ? group : null);
         if (!parent)
             return null;
+        // Character bubbles can put delete/edit in a separate left cluster,
+        // while the timestamp and reroll anchor live on the right.
+        if (character && parent !== group && !parent.closest('.wrtn-markdown')) {
+            const row = parent.closest('.flex.justify-between, [data-sgb-floppy-footer], footer');
+            if (row && row !== group && group.contains(row) && !row.querySelector('.wrtn-markdown')) {
+                const left = row.firstElementChild;
+                parent = left?.matches('.flex:not(button):not([role="button"])') && left.querySelector('button:not(.cmi-model-badge)') ? left : row;
+            }
+            if (!parent.querySelector('.wrtn-markdown')) anchor = parent.firstElementChild;
+        }
         let slot = Array.from(parent.children).find(el => el.classList?.contains('cmi-model-slot')) || null;
+        if (character && slot && anchor === parent.firstElementChild && anchor !== slot) parent.prepend(slot);
         if (!slot) {
             slot = document.createElement('span');
             slot.className = 'cmi-model-slot';
@@ -21809,28 +21893,26 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const gdToken = apiToken ? null : cmiGdTokenFor(resolved?.messageId || '');
         const token = apiToken || gdToken || '';
         const character=cmuIsCharacterChatPath();
-        if (!token) {
-            // A DOM-only pass runs before every API refresh; keep the resolved icon instead of flashing it.
-            const old = group.querySelector('.cmi-model-badge');
-            if (resolved?.source === 'dom' && old && old.hasAttribute('data-cmu-character-pick')===character && old.dataset.messageId === String(resolved.messageId || '')) {
-                cmiUpdateBadgeIcon(old);
-                return;
-            }
-            // Never label a historical reply with today's active mode.
-            // Keep a neutral shortcut only on confirmed character replies.
-            if(!character || !/^(assistant|ai|character|char|bot|model)$/i.test(role)){
-                cmiClearModelIcon(group);
-                return;
-            }
+        const messageId = String(resolved?.messageId || '');
+        const old = group.querySelector('.cmi-model-badge');
+        const sameReply = old && old.hasAttribute('data-cmu-character-pick')===character && old.dataset.messageId===messageId;
+        // Keep resolved history through a DOM-only pass, even when the footer mounts late.
+        const keepIcon = sameReply && !token && resolved?.source==='dom';
+        if (!token && !keepIcon && (!character || !/^(assistant|ai|character|char|bot|model)$/i.test(role))) {
+            cmiClearModelIcon(group);
+            return;
         }
         const slot = cmiModelSlot(group);
         if (!slot) {
             cmiClearModelIcon(group);
             return;
         }
-        const messageId = String(resolved?.messageId || '');
-        const old = group.querySelector('.cmi-model-badge');
-        if (old && old.hasAttribute('data-cmu-character-pick')===character && old.parentElement === slot && old.dataset.token === token && old.dataset.messageId === messageId) {
+        if (keepIcon || (sameReply && old.dataset.token===token)) {
+            if (slot.firstElementChild !== old) {
+                const previous = old.parentElement;
+                slot.prepend(old);
+                if (previous?.matches('.cmi-model-slot:empty')) previous.remove();
+            }
             cmiUpdateBadgeIcon(old);
             return;
         }
@@ -21842,7 +21924,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const badge = cmiCreateBadge(token);
         badge.dataset.messageId = messageId;
         badge.dataset.source = apiToken ? 'api' : gdToken ? 'generate_done' : 'shortcut';
-        slot.appendChild(badge);
+        slot.prepend(badge);
     }
     const CMI_GD = { mapKey: 'cmu_model_bymsg_exact_v2', map: null };
     function cmiGdLoadMap() {
@@ -22395,7 +22477,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         return root instanceof HTMLElement ? root : null;
     }
     function cmuMessageActionsTriggerScore(el) {
-        if (!(el instanceof HTMLElement) || !cmuMessageActionsVisible(el))
+        if (!(el instanceof HTMLElement) || el.hasAttribute('data-cmu-character-pick') || !cmuMessageActionsVisible(el))
             return -1;
         const label = cmuMessageActionsText(el.getAttribute('aria-label') ||
             el.querySelector?.('[aria-label]')?.getAttribute?.('aria-label') || '');
@@ -36420,14 +36502,15 @@ html body [data-cmu-choice-host]{
  width:auto!important;height:auto!important;min-width:0!important;pointer-events:none!important;z-index:2147483040!important
 }
 html body [data-cmu-choice-shade]{background:transparent!important;backdrop-filter:none!important;opacity:0!important}
+html body [data-cmu-choice-ui][popover=manual]::backdrop{background:transparent!important;pointer-events:none!important}
 html[data-cmu-model-skin=on] body [data-cmu-choice-ui]{
  position:fixed!important;inset:auto!important;top:var(--cmu-quick-y,10px)!important;left:var(--cmu-quick-x,10px)!important;
- width:var(--cmu-quick-width,190px)!important;max-width:calc(100vw - 16px)!important;min-width:0!important;
- min-height:0!important;height:auto!important;max-height:var(--cmu-quick-height,330px)!important;
- padding:5px!important;gap:2px!important;margin:0!important;transform:none!important;translate:none!important;scale:none!important;
- animation:none!important;transition:none!important;border-radius:12px!important;
- box-sizing:border-box!important;display:flex!important;flex-direction:column!important;
- overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior:contain!important;scrollbar-width:thin;
+ width:var(--cmu-quick-width,100px)!important;max-width:calc(100vw - 16px)!important;min-width:0!important;
+ min-height:0!important;height:auto!important;max-height:var(--cmu-quick-height,175px)!important;
+ padding:3px!important;gap:1px!important;margin:0!important;transform:none!important;translate:none!important;scale:none!important;
+ animation:none!important;transition:none!important;border-radius:9px!important;-webkit-text-size-adjust:100%;
+ box-sizing:border-box!important;display:flex!important;flex-flow:column nowrap!important;justify-content:flex-start!important;
+ overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior:contain!important;scrollbar-width:none;
  pointer-events:auto!important;touch-action:pan-y!important;z-index:2147483041!important;
  box-shadow:0 6px 22px #15051433!important;text-indent:0!important;font-size:0!important;line-height:0!important
 }
@@ -36439,26 +36522,28 @@ html body [data-cmu-choice-ui] [data-cmu-choice-part=branch]{
  display:contents!important;background:none!important;font-size:0!important;line-height:0!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row] {
- display:flex!important;position:relative!important;inset:auto!important;align-items:center!important;justify-content:flex-start!important;
+ display:grid!important;grid-template:1fr / 13px minmax(0,1fr)!important;grid-auto-flow:column!important;
+ position:relative!important;inset:auto!important;align-items:center!important;justify-items:stretch!important;
  pointer-events:auto!important;touch-action:manipulation!important;cursor:pointer!important;flex:0 0 auto!important;
  box-sizing:border-box!important;min-width:0!important;width:100%!important;max-width:100%!important;
- padding:6px 7px!important;min-height:34px!important;height:auto!important;max-height:none!important;margin:0!important;
- background:transparent!important;border-radius:8px!important;border:0!important;color:var(--cu-ink)!important;
- font-size:0!important;line-height:0!important;gap:6px!important;text-indent:0!important;overflow:visible!important;
+ padding:0 3px!important;min-height:27px!important;height:27px!important;max-height:27px!important;margin:0!important;
+ background:transparent!important;border-radius:6px!important;border:0!important;color:var(--cu-ink)!important;
+ font-size:0!important;line-height:0!important;gap:3px!important;text-indent:0!important;overflow:hidden!important;
  white-space:normal!important;letter-spacing:normal!important;transform:none!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row]::before{
  content:attr(data-cmu-choice-symbol)!important;position:static!important;
- flex:0 0 17px!important;width:17px!important;height:17px!important;display:block!important;
- background:var(--cmu-choice-image,none) center/contain no-repeat!important;line-height:17px!important;font-size:15px!important;
+ grid-area:1/1!important;width:13px!important;height:13px!important;display:block!important;
+ background:var(--cmu-choice-image,none) center/contain no-repeat!important;line-height:13px!important;font-size:13px!important;
  color:var(--cu-sub)!important;text-align:center!important
 }
 html body [data-cmu-choice-ui] [data-cmu-choice-key=pro]::before{color:#e25454!important}
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row]::after{
- content:attr(data-cmu-choice-text)!important;position:static!important;flex:1 1 auto!important;display:block!important;
- min-width:0!important;font:500 12.5px/1.45 'GMarketSans',system-ui,sans-serif!important;
- text-align:left!important;color:inherit!important;white-space:normal!important;overflow-wrap:anywhere!important;word-break:keep-all!important
+ content:attr(data-cmu-choice-text)!important;position:static!important;grid-area:1/2!important;display:block!important;
+ min-width:0!important;font:500 11px/1.35 'GMarketSans',system-ui,sans-serif!important;letter-spacing:-.25px!important;
+ text-align:left!important;color:inherit!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important
 }
+html body [data-cmu-choice-ui] [data-cmu-choice-part=row][data-cmu-choice-current]{box-shadow:inset 2px 0 var(--cu-edge)!important}
 html body [data-cmu-choice-ui] [data-cmu-choice-part=row]:is([data-cmu-choice-current],:active,:focus-visible){
  color:var(--cu-ac)!important;background:var(--cu-tint)!important
 }
@@ -36468,12 +36553,11 @@ html body [data-cmu-choice-ui][data-cmu-choice-blank]::after{
  content:'표시할 모델을 설정에서 선택해 주세요.'!important;display:block!important;
  font:500 12px/1.55 'GMarketSans',sans-serif!important;color:var(--cu-sub)!important;white-space:normal!important;padding:8px!important
 }
-html body #chud-model-btn:has(.cmu-character-mode){
- width:28px!important;min-width:28px!important;flex:0 0 28px!important;height:26px!important;margin-block:-3px!important;pointer-events:auto!important
-}
-html body #chud-model-btn .cmu-character-mode,html body .cmi-model-badge .cmu-char-badge{
+html body #chud-model-btn .cmu-character-mode{color:inherit}
+html body .cmi-model-badge .cmu-char-badge{
  display:block!important;width:16px!important;height:16px!important;flex:none!important;pointer-events:none!important;color:inherit
 }
+html body .cmi-model-badge .cmu-char-badge[data-mode=""]{color:#9ca3af!important}
 html body #chud-model-btn .cmu-character-mode[data-mode=pro],html body .cmi-model-badge .cmu-char-badge[data-mode=pro]{color:#f46d72!important}
 html body .cmi-model-slot{min-width:17px!important;min-height:18px!important}
 html body #cmu-settings-panel #g-character-models .cmu-mode-symbol{width:16px;color:var(--acf);text-align:center}
@@ -36483,7 +36567,6 @@ html body button.cmi-model-badge[data-cmu-character-pick]{
  background:transparent!important;box-shadow:none!important;border:0!important;padding:0!important;vertical-align:middle;
  font:500 11px/1.4 'GMarketSans',sans-serif!important;touch-action:manipulation
 }
-html body button.cmi-model-badge[data-cmu-character-pick][data-token=""]{width:auto!important;min-width:26px!important;white-space:nowrap}
 html[data-cmu-model-skin=on] body .cmu-output-dialog .cmu-output-card:has(.cmu-output-trigger[aria-expanded=true]){
  background:var(--cu-tint)!important;box-shadow:inset 0 0 0 1px var(--cu-edge)!important;color:var(--cu-ac)!important;border-color:transparent!important
 }
@@ -36691,7 +36774,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4161_BOOT_PENDING__;
+        delete page.__CMU_4162_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

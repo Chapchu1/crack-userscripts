@@ -73,10 +73,16 @@ async function bar(p) {
     assert.equal(r.ink,'500');assert.equal(r.size,'11.5px');assert.match(r.fill,/0\.(?:09|11)\)$/);
   }
 }
+async function tapModel(p){
+  const slot=p.locator('#chud-model-btn');
+  await slot.scrollIntoViewIfNeeded();
+  const {x,y,width,height}=await slot.boundingBox();
+  await p.touchscreen.tap(x+width/2,y+height/2);
+}
 async function open(p,keys){
   const shortcut=p.locator('[data-cmu-character-pick]');
   if(await shortcut.count()&&await p.evaluate(()=>window.opens===0))await shortcut.tap();
-  else await p.locator('#chud-model-btn').tap();
+  else await tapModel(p);
   await p.locator('#choices[data-cmu-choice-ui]').waitFor();
   await p.waitForTimeout(240);
   const check=async()=>{
@@ -84,7 +90,7 @@ async function open(p,keys){
     assert.deepEqual(shown,keys);
     assert(!await p.locator('#choices :is(header,h2,p,#more)').first().isVisible());
     const box=await p.locator('#choices').boundingBox(),v=p.viewportSize();
-    assert(box.x>=0&&box.y>=0&&box.x+box.width<=v.width&&box.y+box.height<=v.height&&box.width<=192&&box.height<=keys.length*42+14,JSON.stringify(box));
+    assert(box.x>=0&&box.y>=0&&box.x+box.width<=v.width&&box.y+box.height<=v.height&&box.width<=100&&box.height<=keys.length*28+7,JSON.stringify(box));
   };
   await check();
   if(process.env.AD_SHOT)await p.screenshot({path:process.env.AD_SHOT+'-'+keys[0]+'-'+keys.length+'.png'});
@@ -127,7 +133,38 @@ async function badges(p){
     group.removeAttribute('data-chat-mode');
     testModes.setModelIcon(group,{role:'assistant',source:'api-message',messageId:group.dataset.messageGroupId});
   });
-  assert.equal(await p.locator('[data-cmu-character-pick]').textContent(),'모델');
+  const button=p.locator('[data-cmu-character-pick]');
+  assert.equal(await button.textContent(),'');
+  assert.equal(await button.getAttribute('aria-label'),'캐릭터챗 모델 선택');
+  assert(await button.locator('svg.cmu-char-badge[data-mode=""]').isVisible());
+  // In chat bubbles the row can be flat or split into two control groups.
+  // A late API answer must not put the model after the cost or the edit actions.
+  const positions=await p.evaluate(()=>{
+    const group=document.querySelector('[data-role=assistant]');
+    const row=document.createElement('div');
+    row.style.cssText='display:flex;align-items:center;justify-content:space-between';
+    group.querySelector('.break-all').append(row);
+    const update=(token,source='api-message')=>testModes.setModelIcon(group,{role:'assistant',source,messageId:group.dataset.messageGroupId,crackerToken:token});
+    const left='<button aria-label="삭제">D</button><button aria-label="수정">E</button>';
+    const right='<span class="cmu-message-badge">440자</span><button aria-label="메시지 옵션">⋯</button>';
+    return ['flat','split','story'].map(type=>{
+      row.className='flex items-center justify-between '+(type==='story'?'mt-2':'mt-1');
+      row.innerHTML=type==='flat'?left+right:
+        '<div style="display:flex" class="flex items-center '+(type==='story'?'space-x-3':'gap-1')+'">'+left+'</div><div class="flex flex-row gap-2 items-center">'+right+'</div>';
+      // Start with a delayed row and a DOM-only scan of the same answer.
+      if(type==='flat')update(null,'dom');
+      else update('pro');
+      const slot=row.querySelector('[data-cmu-character-pick]').parentNode;
+      slot.insertAdjacentHTML('beforeend','<span class="cac-answer-cost">20개</span>');
+      update('basic');
+      update(null,'dom');
+      const badge=row.querySelector('[data-cmu-character-pick]');
+      const x=el=>el.getBoundingClientRect().x;
+      const first=[...row.querySelectorAll('button,.cac-answer-cost,.cmu-message-badge')].every(el=>x(el)>=x(badge));
+      return [group.querySelectorAll('[data-cmu-character-pick]').length,first,badge.querySelector('svg').dataset.mode];
+    });
+  });
+  assert.deepEqual(positions,Array(3).fill([1,true,'basic']));
 }
 // The live site has also served this popover with no roles or button tags.
 // A different popup containing a price comparison must stay untouched.
@@ -145,7 +182,7 @@ async function plainCharacter(p){
     document.body.insertAdjacentHTML('beforeend','<div id="purchase" role="dialog"><button>Pro</button><button>Basic</button></div>');
     cmu.cmuObserveModelCatalogResponse({}, {data:{models:[{name:'Pro',crackerModel:'pro'},{name:'Basic',crackerModel:'basic'}]}});
   });
-  await p.locator('#chud-model-btn').tap();
+  await tapModel(p);
   await p.locator('#plain[data-cmu-choice-ui]').waitFor();
   assert.equal(await p.locator('#purchase[data-cmu-choice-ui]').count(),0);
   assert.equal(await p.locator('#plain [data-cmu-choice-part=row]:visible').count(),1);

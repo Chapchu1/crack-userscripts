@@ -9,7 +9,7 @@ async function mixed(p){
     window.chosen=[];
     const trigger=document.querySelector('#model');
     trigger.onclick=()=>{
-      const row=(name,i)=>'<div class="cursor-pointer" data-idx="'+i+'"><div><span>'+name+'</span><span>'+(i===2?'권장':'')+'</span><span>102개</span></div><p>설명 · Gemini 2.5 Pro</p></div>';
+      const row=(name,i)=>'<div style="display:flex;flex-direction:column;justify-content:center;height:64px" class="cursor-pointer" data-idx="'+i+'"><div><span>'+name+'</span><span>'+(i===2?'권장':'')+'</span><span>102개</span></div><p>설명 · Gemini 2.5 Pro</p></div>';
       const sheet=document.createElement('div');
       sheet.id='modes';
       sheet.setAttribute('role','dialog');
@@ -40,9 +40,13 @@ async function mixed(p){
     const list=p.locator('#modes[data-cmu-choice-ui]');
     await list.waitFor();
     const box=await list.boundingBox();
-    assert(box.width<=190&&box.height<=330&&box.y>=0&&box.x>=0&&box.y+box.height<=p.viewportSize().height,JSON.stringify(box));
+    assert(box.width<=102&&box.height<=176&&box.y>=0&&box.x>=0&&box.y+box.height<=p.viewportSize().height,JSON.stringify(box));
     assert.deepEqual(await list.locator('[data-cmu-choice-part=row]:visible').evaluateAll(rows=>rows.map(r=>r.dataset.cmuChoiceText)),options);
     assert.equal(await list.locator('footer:visible,p:visible,h2:visible,button:visible').count(),0);
+    assert(await list.locator('[data-cmu-choice-part=row]:visible').evaluateAll(rows=>rows.every(el=>{
+      const css=getComputedStyle(el);
+      return (css.display==='grid'||css.flexDirection==='row')&&el.offsetHeight>=24&&el.offsetHeight<=28&&el.scrollWidth<=el.clientWidth+1;
+    })));
     if(process.env.AD_SHOT&&idx===0)await p.screenshot({path:process.env.AD_SHOT+'-drawer.png'});
     await list.locator('[data-idx="'+idx+'"]').tap();
     await list.waitFor({state:'detached'});
@@ -60,6 +64,20 @@ async function mixed(p){
   assert(await p.locator('#modes footer').isVisible());
   assert.equal(await p.locator('#modes[data-cmu-choice-ui]').count(),0);
 }
+// A real phone taps the center of the visible glyph. On Chromium the site's
+// own control should receive the trusted touch in its original DOM subtree.
+async function tapGlyph(p){
+  const btn=p.locator('#chud-model-btn');
+  await btn.waitFor({state:'visible'});
+  const {x,y,width,height}=await btn.boundingBox();
+  const neighbor=await p.locator('#chud-theme-btn').boundingBox();
+  assert.equal(width,neighbor.width);
+  assert.equal(height,neighbor.height);
+  const cx=x+width/2,cy=y+height/2;
+  const hit=await p.evaluate(([x,y])=>document.elementFromPoint(x,y)?.closest('[data-cmu-model-relocated]')?.textContent,[cx,cy]);
+  assert.match(hit||'',/^(Pro|Basic)$/);
+  await p.touchscreen.tap(cx,cy);
+}
 async function character(p){
   await p.evaluate(()=>{
     window.events=[];
@@ -70,7 +88,7 @@ async function character(p){
     trigger.setAttribute('data-state','closed');
     trigger.setAttribute('aria-controls','charList');
     trigger.onpointerdown=e=>{
-      if(e.button!==0)return;
+      if(!e.isTrusted||e.pointerType!=='touch'||e.button!==0)return;
       events.push('open');
       trigger.setAttribute('data-state','open');
       const menu=document.createElement('div');
@@ -85,11 +103,11 @@ async function character(p){
       };
       document.body.append(menu);
     };
-    trigger.onclick=()=>events.push('unexpected second action');
+    trigger.onclick=e=>{if(!e.isTrusted)events.push('unexpected second action');};
   });
   await run(p,'m');
   const trigger=p.locator('#chud-model-btn');
-  await trigger.tap();
+  await tapGlyph(p);
   await p.locator('#charList[data-cmu-choice-ui]').waitFor();
   assert.equal(await trigger.textContent(),'');
   assert(await trigger.locator('svg[data-mode=pro]').isVisible());
@@ -100,6 +118,81 @@ async function character(p){
   await p.waitForTimeout(350);
   assert.deepEqual(await p.evaluate(()=>events),['open','Basic']);
   assert.equal(await p.locator('textarea:focus').count(),0);
+}
+// Inline mode menus can live inside a clipped or blurred composer. Keep
+// their original actions above the keyboard, also when the phone unfolds.
+async function inline(p){
+  await p.evaluate(()=>{
+    const composer=document.getElementById('compose');
+    composer.style.cssText+=';backdrop-filter:blur(4px);overflow:hidden;isolation:isolate';
+    const original=document.getElementById('model');
+    const control=document.createElement('div');
+    control.className='cursor-pointer';
+    control.innerHTML='<span>Pro</span>';
+    original.replaceWith(control);
+    window.events=[];
+    control.firstChild.onclick=e=>{
+      if(!e.isTrusted)return;
+      const popup=document.createElement('div');
+      popup.id='inline';
+      popup.className='absolute';
+      popup.style.cssText='position:absolute;background:black';
+      popup.innerHTML='<button>Pro</button><button>Basic</button>';
+      popup.onclick=ev=>{
+        events.push(ev.target.textContent);
+        control.firstChild.textContent=ev.target.textContent;
+        popup.remove();
+      };
+      if(!events.length)control.after(popup);
+      else control.append(popup);
+    };
+  });
+  await run(p,'m');
+  for(const [width,key] of [[365,'Basic'],[820,'Pro']]){
+    await p.setViewportSize({width,height:706});
+    await p.waitForTimeout(300);
+    await tapGlyph(p);
+    const popup=p.locator('#inline[data-cmu-choice-ui]');
+    await popup.waitFor();
+    const box=await popup.boundingBox(),button=await p.locator('#chud-model-btn').boundingBox();
+    assert(box.y+box.height<=button.y&&box.y>=0&&box.x>=0&&box.width<=90,JSON.stringify(box));
+    await popup.getByRole('button',{name:key,exact:true}).tap();
+    await p.locator('#chud-model-btn [data-mode='+key.toLowerCase()+']').waitFor();
+  }
+  assert.deepEqual(await p.evaluate(()=>events),['Basic','Pro']);
+  await p.evaluate(()=>cmu.setSettingFromQ('hideInputModelButton',false));
+  await p.waitForTimeout(300);
+  assert.equal(await p.locator('[data-cmu-model-relocated]').count(),0);
+  assert.equal(await p.locator('html[data-cmu-character-touch]').count(),0);
+}
+// Without CSS anchors, activation must reach a listener on the child span.
+async function fallback(p){
+  await p.evaluate(()=>{
+    const supports=CSS.supports.bind(CSS);
+    CSS.supports=(...a)=>!a.join(' ').includes('anchor(')&&supports(...a);
+    const model=document.getElementById('model');
+    model.innerHTML='<span>Pro</span>';
+    window.events=[];
+    model.firstChild.onpointerdown=e=>{
+      if(e.pointerType!=='touch')return;
+      events.push('open');
+      model.dataset.state='open';
+      document.body.insertAdjacentHTML('beforeend','<div id="fallback" role="menu"><button>Pro</button><button>Basic</button></div>');
+      document.getElementById('fallback').onclick=event=>{
+        events.push(event.target.textContent);
+        model.firstChild.textContent=event.target.textContent;
+        model.dataset.state='closed';
+        event.currentTarget.remove();
+      };
+    };
+    model.onclick=()=>events.push('unwanted toggle');
+  });
+  await run(p,'m');
+  await p.locator('#chud-model-btn').tap();
+  await p.locator('#fallback[data-cmu-choice-ui] button').last().tap();
+  await p.locator('#chud-model-btn [data-mode=basic]').waitFor();
+  await p.waitForTimeout(200);
+  assert.deepEqual(await p.evaluate(()=>events),['open','Basic']);
 }
 // On a full-width input the portal is inset by 2px. A theme must not
 // shrink the input to match the inset and then expand it on the next frame.
@@ -141,7 +234,7 @@ async function combined(b,kind){
       return samples;
     });
     assert.equal(new Set(positions).size,1,JSON.stringify(positions));
-    await btn.tap();
+    await tapGlyph(p);
     await p.locator('#choices[data-cmu-choice-ui]').waitFor();
     assert.equal(await p.locator('#choices').count(),1);
     await p.locator('#choices [data-key=basic]').tap();
@@ -155,7 +248,7 @@ async function combined(b,kind){
 (async()=>{
   const b=await browser();
   try {
-    for(const test of [mixed,character]){
+    for(const test of [fallback,inline,mixed,character]){
       const p=await page(b,{path:test===mixed?story:undefined,width:354,height:684});
       p.setDefaultTimeout(2700);
       try{await test(p);assert.deepEqual(p.errors,[]);console.log('PASS',test.name);}
