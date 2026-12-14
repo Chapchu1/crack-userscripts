@@ -1,10 +1,57 @@
 const assert = require('node:assert/strict');
 const {browser, page, run} = require('./fixture.cjs');
 
+async function checkTidy(p) {
+  const status='원문 대조 1묶음 통과 · 인물 이번 목표 반영 완료 · 이번 저장 인물 1턴 · 남은 기억 8턴·인물 1턴';
+  await p.evaluate(status=>{
+    probe.calls=[];
+    const room={...rp.state.currentRoom,unified:{status,lastError:''}};
+    window.tidyRoom=room;
+    tidyProbe.result(room,'',[],false);
+  },status);
+  const ok=p.locator('#wish-rp-root .m3-toast.tidy.ok');
+  await ok.waitFor({timeout:3000});
+  assert.equal(await ok.textContent(),'자동정리 완료');
+  assert.equal(await ok.locator('svg.ic-check').count(),1);
+  await ok.waitFor({state:'detached',timeout:3700});
+
+  const warn=p.locator('#wish-rp-root .m3-toast.tidy.warn');
+  await p.evaluate(()=>tidyProbe.result(tidyRoom,'',['시험용 주의 문구'],false));
+  await warn.waitFor({timeout:3000});
+  assert.equal(await warn.textContent(),'자동정리 완료 · 주의 1건');
+  assert.equal(await warn.locator('svg.ic-alert').count(),1);
+  assert.ok(await warn.evaluate(el=>{
+    const style=getComputedStyle(el),rect=el.getBoundingClientRect();
+    return rect.left>=0&&rect.right<=innerWidth&&rect.height<48&&el.scrollWidth<=el.clientWidth&&
+      style.opacity==='1'&&style.pointerEvents==='none'&&/(?:, |\/ )0\.76\)/.test(style.backgroundColor);
+  }));
+  const check=await p.evaluate(()=>{
+    const {result,rows}=tidyProbe;
+    const logged=rows().find(r=>r.message==='시험용 주의 문구');
+    const routine='관계 이력 2방향 정리 · 원문 보관·독립 의미 검토 완료';
+    result(tidyRoom,'',['확인 A','확인 A',routine,'확인 B'],false);
+    result(tidyRoom,'observe',[routine],false);
+    result(tidyRoom,'',['확인 C'],false,{kind:'memory'});
+    result(tidyRoom,'',[],true);
+    return {stored:tidyRoom.unified.status,stage:logged?.stage,calls:probe.calls};
+  });
+  assert.equal(check.stored,status);
+  assert.equal(check.stage,status);
+  assert.deepEqual(check.calls.map(c=>c.text),[
+    '자동정리 완료','자동정리 완료 · 주의 1건','자동정리 완료 · 주의 2건','정리 완료','정리 일부 보류 · 주의 1건'
+  ]);
+  assert.deepEqual(check.calls.map(c=>c.type),['ok','warn','warn','ok','warn']);
+  await p.waitForFunction(()=>document.querySelector('.m3-toast.tidy')?.textContent==='정리 일부 보류 · 주의 1건',null,{timeout:2000});
+  assert.equal(await p.locator('#wish-rp-root .m3-toast.tidy').count(),1);
+  await warn.waitFor({state:'detached',timeout:4000});
+  console.log('Wish RP tidy completion, warning count, details, partial hold and refresh failure passed');
+}
+
 // Only the isolated page gets these hooks. Keep the send queue, timers, failure handling and UI real.
 async function check(b) {
   const p = await page(b, {width: 320, height: 740});
   await run(p, 'rp', undefined, js => js
+    .replace('function notifyTidyResult(room,', 'window.tidyProbe={result:notifyTidyResult,rows:()=>WLOG.list()}; $&')
     .replace('const previousSend = W.WebSocket.prototype.send;', 'const previousSend = data => probe.sent.push(data);')
     .replace('const passiveSendKinds = new Map();', `$&
       const probe=window.probe={
@@ -23,6 +70,7 @@ async function check(b) {
       WUI.toast=(text,type,...rest)=>{window.probe.calls.push({text,type});return originalToast(text,type,...rest);};`));
   await p.evaluate(() => probe.close());
   await p.waitForTimeout(450);
+  await checkTidy(p);
   await p.evaluate(() => {
     const room=rp.state.currentRoom;
     room.pending={items:[],armedAt:Date.now(),contextBlock:'',sessionStartedAt:Date.now()};

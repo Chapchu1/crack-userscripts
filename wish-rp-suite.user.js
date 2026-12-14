@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.128
+// @version      0.5.129
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.129 · 정리 완료와 주의 건수를 한 줄로 표시하고 저장 내역과 보류 안내를 유지합니다. */
 /* 0.5.128 · 전송 준비 안내는 한 번만 표시하고 정리 보류와 실제 오류를 구분합니다. */
 /* 0.5.122 · 확인이 안 된 변경을 기존값으로 복구한 후보를 검증하고, 같은 보류에 AI 호출을 반복하지 않습니다. */
 /* 0.5.121 · 정리 교정 원문 확인과 항목별 복구를 통합하고, 이미 받은 결과로 최종 검증을 이어갑니다. */
@@ -852,7 +853,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.128'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.129'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50167,7 +50168,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.128-suite';
+  const SCRIPT_VERSION = '0.5.129-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -57489,10 +57490,10 @@ const WishMemorySafety=(()=>{
       }
       return {upserts:accepted,notices,rejected};
     }
-    function reportNotices(notices,label,operation='기억 정리 일부 보류',kind=''){
-      const unique=[...new Set(notices||[])];if(!unique.length)return;
+    function recordNotices(notices,label,operation='기억 정리 일부 보류',kind=''){
+      const unique=[...new Set(notices||[])];
       const warnings=unique.filter(message=>!/^관계 이력 \d+방향 정리 · 원문 보관·독립 의미 검토 완료$/.test(String(message)));
-      if(!warnings.length){notify('관계 이력 정리 완료','success',2600);return;}
+      if(!warnings.length)return null;
       const groups=new Map();
       for(const message of warnings){
         const op=String(message).startsWith('관계 제안 미적용 · ')?'관계 제안 원문 검토':operation;
@@ -57508,11 +57509,18 @@ const WishMemorySafety=(()=>{
         if(cur)rows.push(cur);
         rows.forEach((text,i)=>{const row=WLOG.fail(op,(rows.length>1?'('+(i+1)+'/'+rows.length+') ':'')+text,{level:'warn',stage:label,outcome:'saved-with-notes',kind});first||=row;});
       }
+      return {warnings,first};
+    }
+    function reportNotices(notices,label,operation,kind){
+      if(!notices?.length)return;
+      const result=recordNotices(notices,label,operation,kind);
+      if(!result){notify('관계 이력 정리 완료','success',2600);return;}
+      const {warnings,first}=result;
       const rejected=warnings.filter(message=>String(message).startsWith('관계 제안 미적용 · ')).length;
       const detail=rejected===warnings.length?'원문 검토 후 관계 제안 '+rejected+'건 미적용':'주의 내역 '+warnings.length+'건';
       notify(label+' · '+detail+' · 실패·주의 기록에서 확인할 수 있어요.','warn',3000,{row:first,brief:true});
     }
-    return {REQUEST_MAX,EVENT_BUDGET,INDEX_BUDGET,sizeError,wire,select,correctionReview,checkEvents,preserve,layout,stored,corrections,checkFactCorrections,factCorrectionScope,filterFactCorrections,recoverReferenceRows,checkQuotes,parseQuote,messages,reportNotices};
+    return {REQUEST_MAX,EVENT_BUDGET,INDEX_BUDGET,sizeError,wire,select,correctionReview,checkEvents,preserve,layout,stored,corrections,checkFactCorrections,factCorrectionScope,filterFactCorrections,recoverReferenceRows,checkQuotes,parseQuote,messages,recordNotices,reportNotices};
   })();
 
 
@@ -59577,18 +59585,34 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     assertDraftPublishIdle(room);
     const areaDone=['memory','observe'].filter(kind=>d[kind==='memory'?'memoryChanged':'observeChanged']&&draftRemainingTurns(commitFrame,finalRoom.unified[kind+'Cursor'])===0);areaSettle(finalRoom,areaDone);
     await atomicCommit(room,commitCog,livePacks(),staged);areaSettle(room,areaDone,true);
-    let refreshStage='인지 화면 갱신';
+    let refreshStage='인지 화면 갱신',refreshFailed=false;
     try{await bridge().refresh();refreshStage='저장 후 주입 동기화';if(room.pending)await refreshPendingAfterAutomaticMemory(room);}
     catch(e){
+      refreshFailed=true;
       WLOG.fail('최종 기억 반영 후 동기화',e,{stage:refreshStage,outcome:'saved-refresh-pending',level:'warn'});
       recordPendingSyncError(room,e);
       notify('검증된 기억은 저장됐습니다. 화면·주입 갱신은 실패·주의 기록에서 확인할 수 있어요.','warn',6000,{logged:true});
     }
     try{state.v2Cognition=await(bridge().getView||bridge().getRoom).call(bridge(),apiChatIdOf(room));}catch{}
-    updateCounts(room,commitFrame);if(d.notices?.length)WishMemorySafety.reportNotices(d.notices,room.unified.status);else notify(room.unified.status,d.deferredFailure?'warn':'success',5000);return true;
+    updateCounts(room,commitFrame);
+    notifyTidyResult(room,force,d.notices,refreshFailed,d.deferredFailure);
+    return true;
   }
 
-  function tidyCompletionText(memory,observe){return memory?(observe?'기억·인물 통합 정리 완료':'기억 정리 완료'):observe?'인물 정리 완료':'정리 완료';}
+  // 저장된 정리 상태와 주의 기록은 그대로 두고 대화창에만 짧은 결과를 표시합니다.
+  function notifyTidyResult(room,force,notices,refreshFailed,deferredFailure=null){
+    const u=room.unified;
+    const notes=WishMemorySafety.recordNotices(notices,u.status);
+    const held=deferredFailure||hasPartialFailure(u)||u.lastError;
+    const more=u.catchup&&automationEnabled(room)&&['memory','observe'].some(kind=>settings(room)[kind+'Enabled']&&hasCatchup(u,kind));
+    const done=force?'정리 완료':'자동정리 완료';
+    if(notes){
+      const label=held?'정리 일부 보류':refreshFailed?'정리 저장됨':more?'정리 진행 중':done;
+      return notify(label+' · 주의 '+notes.warnings.length+'건','warn',2400,{row:notes.first,brief:true,tidy:true});
+    }
+    if(held)return notify(u.status||u.lastError,'warn',5000);
+    if(!refreshFailed&&!more)notify(done,'success',1800,{tidy:true});
+  }
   function hasCatchup(u,kind){return !!u.catchup?.[kind]&&String(u.catchup[kind])!==String(u[kind+'Cursor']||'');}
   function resumeBatchPlan(p,u,force=''){
     if(force||!u.settings.enabled)return p;
@@ -62802,9 +62826,10 @@ async function run(room,force='') {
         const areaDone=['memory','observe'].filter(kind=>staged.completed[kind]&&draftRemainingTurns(latest,staged.room.unified[kind+'Cursor'])===0);areaSettle(staged.room,areaDone);
         await atomicCommit(room,cog,packs,staged);areaSettle(room,areaDone,true);
         // Any context refresh failure is a post-save warning, not a failed AI request.
-        let refreshStage='인지 화면 갱신';
+        let refreshStage='인지 화면 갱신',refreshFailed=false;
         try{await bridge().refresh();refreshStage='저장 후 주입 동기화';if(room.pending)await refreshPendingAfterAutomaticMemory(room);}
         catch(e){
+          refreshFailed=true;
           WLOG.fail('정리 저장 후 갱신',e,{stage:refreshStage,outcome:'saved-refresh-pending',level:'warn'});
           recordPendingSyncError(room,e);
           notify('정리는 저장됐습니다. 화면·주입 갱신은 실패·주의 기록에서 확인할 수 있어요.','warn',6000,{logged:true});
@@ -62812,8 +62837,8 @@ async function run(room,force='') {
         try{state.v2Cognition=await (bridge().getView||bridge().getRoom).call(bridge(),apiChatIdOf(room));}catch{}
         updateCounts(room,latest);
         for(const failure of staged.partialFailures)WLOG.fail((failure.kind==='memory'?'기억':'인물')+' 정리 검증 보류',failure.error,{stage:'다른 묶음 저장 완료 · 보류 묶음의 기준 대화 유지'});
-        if(staged.notices?.length)WishMemorySafety.reportNotices(staged.notices,room.unified.status);
-        else if(hasPartialFailure(room.unified)||!automationEnabled(room)||!['memory','observe'].some(kind=>settings(room)[kind+'Enabled']&&hasCatchup(room.unified,kind)))notify(hasPartialFailure(room.unified)?room.unified.status:tidyCompletionText(staged.completed.memory,staged.completed.observe),hasPartialFailure(room.unified)?'warn':'success',4500);return true;
+        notifyTidyResult(room,force,staged.notices,refreshFailed);
+        return true;
       }catch(e){
         if(state.currentRoom!==room)return false;
         await retainDeferredLiveCandidate(room,e,paidLiveCandidate,replayEpoch);
@@ -65396,7 +65421,7 @@ const WishErrorPopup=(()=>{
   return {describe};
 })();
 
-  function notify(message,type='info',duration=4000,options={}){let row=null;if(type==='error'||type==='warn'){WUICache.errorCount++;const prefix=typeof message==='string'&&!WLOG.kindOf(options.error,options.kind)?message.match(/^([^:\n]{2,60})(?::| · )/)?.[1]:'';row=options.row||(options.logged?null:WLOG.notice(options.error||message,type,{...options,outcome:options.outcome||(/^(?:정리는 저장됐|결과는 저장됐|기억은 저장됨|설정은 저장됨)/.test(String(message))?'saved-refresh-pending':''),operation:options.operation||WLOG.current()?.operation||prefix||'화면 안내'}));}if(WUI)WUI.toast(row&&!options.brief?WLOG.short(row):String(message),type==='success'?'ok':type,duration,{row,brief:!!options.brief,tail:options.tail});else console.log('[Wish]',row?WLOG.short(row,options.tail):String(message));}
+  function notify(message,type='info',duration=4000,options={}){let row=null;if(type==='error'||type==='warn'){WUICache.errorCount++;const prefix=typeof message==='string'&&!WLOG.kindOf(options.error,options.kind)?message.match(/^([^:\n]{2,60})(?::| · )/)?.[1]:'';row=options.row||(options.logged?null:WLOG.notice(options.error||message,type,{...options,outcome:options.outcome||(/^(?:정리는 저장됐|결과는 저장됐|기억은 저장됨|설정은 저장됨)/.test(String(message))?'saved-refresh-pending':''),operation:options.operation||WLOG.current()?.operation||prefix||'화면 안내'}));}if(WUI)WUI.toast(row&&!options.brief?WLOG.short(row):String(message),type==='success'?'ok':type,duration,{row,brief:!!options.brief,tail:options.tail,tidy:!!options.tidy});else console.log('[Wish]',row?WLOG.short(row,options.tail):String(message));}
 
 
   // Apple devices use explicit per-file taps; other platforms keep the original downloads.
@@ -77174,7 +77199,7 @@ html.rpcm-custom-surface:not([data-wish-appearance=light]) body[data-theme="dark
 #wish-rp-root .wish-toast-wrap{bottom:calc(157px + env(safe-area-inset-bottom));max-width:min(540px,calc(100% - 28px));gap:7px}
 #wish-rp-root .m3-toast{background:var(--m3-card2);color:var(--m3-fg);border:1px solid var(--m3-line);border-radius:13px;padding:10px 13px;font-size:12px;line-height:1.6;box-shadow:0 7px 22px #080b1d33}
 #wish-rp-root .m3-toast svg{flex:none;color:var(--m3-accent)}
-#wish-rp-root .m3-toast.injection{
+#wish-rp-root .m3-toast:is(.injection,.tidy){
  box-sizing:border-box;max-width:100%;padding:7px 13px;border-radius:16px;
  background:color-mix(in srgb,var(--m3-card2) 76%,transparent);
  border-color:color-mix(in srgb,var(--m3-line) 65%,transparent);
@@ -77182,7 +77207,7 @@ html.rpcm-custom-surface:not([data-wish-appearance=light]) body[data-theme="dark
  text-align:center;overflow-wrap:anywhere;pointer-events:none;animation:none;transition:opacity .18s ease;
 }
 #wish-rp-root .m3-toast.injection svg{display:none}
-#wish-rp-root .m3-toast.injection.m3-out{opacity:0}
+#wish-rp-root .m3-toast:is(.injection,.tidy).m3-out{opacity:0}
 #wish-rp-root .m3-toast.error{border-color:var(--m3-danger)}
 #wish-rp-root .m3-toast.error svg{color:var(--m3-danger)}
 #wish-rp-root .m3-toast.warn{border-color:var(--m3-warn)}
@@ -79823,10 +79848,10 @@ guide(d) {
     <div data-key="shell-layout" class="m3-layout"><nav class="m3-nav" aria-label="주 메뉴"><span class="m3-navind" style="transform:translateY(${idx * 60}px)"></span>${nav()}</nav><main class="m3-main">${vPage()}</main></div>
     <footer data-key="shell-footer" class="m3-foot">${vFoot()}</footer><nav data-key="shell-bottomnav" class="m3-bottomnav" aria-label="주 메뉴">${nav()}</nav><div data-key="shell-grip" class="m3-grip" data-grip aria-hidden="true"></div></div></div>`;
   }
-  const vRoot = () => `${S.open ? vOverlay() : ''}<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div><div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type} ${t.compact ? 'm3-compact-error' : ''} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`;
+  const vRoot = () => `${S.open ? vOverlay() : ''}<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div><div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type}${t.tidy ? ' tidy' : ''} ${t.compact ? 'm3-compact-error' : ''} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`;
 
   /* ───────── 15. 빠른 패널 ───────── */
-  const vRegions = () => [['ov', S.open ? vOverlay() : ''], ['dl', `<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div>`], ['tw', `<div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`]];
+  const vRegions = () => [['ov', S.open ? vOverlay() : ''], ['dl', `<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div>`], ['tw', `<div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type}${t.tidy ? ' tidy' : ''} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`]];
 
 function vQuick() {
     const items = V.inj.items, on = items.filter(i => !i.off);
@@ -80017,7 +80042,10 @@ function toast(text, type = 'ok', ms = 0, options = {}) {
     if(type==='injection'||type==='error')S.toasts=S.toasts.filter(t=>t.type!=='injection');
     if(type==='injection'&&S.toasts.length>=3)return;
     const row=options.row||((type==='error'||type==='warn')?WLOG.notice(text,type):null);
-    const t = { id: uid('t'), text: row&&!options.brief?WLOG.short(row,options.tail):String(text || ''), errorId:row?.id||'', type: type === 'success' ? 'ok' : type }; if(row&&WLOG.once(row,t.text))return; S.toasts.push(t); if (S.toasts.length > 3) S.toasts.shift(); paint();
+    const t = { id: uid('t'), text: row&&!options.brief?WLOG.short(row,options.tail):String(text || ''), errorId:row?.id||'', tidy:!!options.tidy, type: type === 'success' ? 'ok' : type };
+    if(row&&WLOG.once(row,t.text))return;
+    if(t.tidy)S.toasts=S.toasts.filter(item=>!item.tidy);
+    S.toasts.push(t); if (S.toasts.length > 3) S.toasts.shift(); paint();
     // Transient failures close within three seconds; failure history and manually opened details remain available.
     const requested=Number(ms)>0?Number(ms):(type==='error'?3000:2600);
     const life=(type==='error'||type==='warn')?Math.min(3000,requested):requested;
@@ -87522,7 +87550,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.128',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.129',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});
