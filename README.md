@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.17.4 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.17.5 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.132 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,10 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 16일 모바일 유틸 4.17.5 입력창 상단 고정
+
+긴 글을 쓸 때 입력창 상단의 도구바와 정보바는 그대로 두고 본문만 스크롤합니다. 상단이동·하단이동·설정도 상단에 유지됩니다. 기존 사용자에게도 기본으로 적용됩니다. **설정 → 도구바 → 입력창 상단 고정**을 끄면 종전 동작으로 돌아갑니다. 별도로 ‘설정·화살표 원래 위치’를 켜 두었다면 그 위치를 유지합니다.
 
 ## 2026년 12월 16일 모바일 유틸 4.17.4 한글 도구바
 

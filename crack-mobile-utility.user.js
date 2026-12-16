@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.17.4
+// @version      4.17.5
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.4' || page.__CMU_4174_BOOT_PENDING__) return;
-    page.__CMU_4174_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.5' || page.__CMU_4175_BOOT_PENDING__) return;
+    page.__CMU_4175_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.17.4';
+    const VERSION = '4.17.5';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1339,6 +1339,7 @@ function cmuMain() {
         dashboardNumberAnimation: true,
         dashboardSidebar: true,
         sideButtonText: false,
+        pinComposerBars: true,
         showUnavailableIntegrations: true,
         badgeChars: true,
         badgeTime: true,
@@ -1739,6 +1740,7 @@ function cmuMain() {
         const source = raw && typeof raw === 'object' ? raw : {};
         const merged = { ...DEFAULTS, ...source };
         merged.sideButtonText = source.sideButtonText === true;
+        merged.pinComposerBars = source.pinComposerBars !== false;
         merged.radiosondeShape = ['circle', 'heart', 'star', 'note', 'flower', 'wings'].includes(source.radiosondeShape)
             ? source.radiosondeShape : 'circle';
         merged.keyboardComposerMode = source.keyboardComposerMode === 'manual' ? 'manual' : 'auto';
@@ -5997,6 +5999,9 @@ function cmuMain() {
     // A new sidebar is detached during its first render. Keep one live group
     // across both hosts, including its handlers, instead of finding it by ID twice.
     let cmuLiveActions = null;
+    function cmuActionsFollowDraft(input) {
+        return settings.pinComposerBars === false && input?.scrollTop > 2;
+    }
     function cmuSyncBarExtras(bar, input) {
         const enabled = bar && !settings.classicComposerControls;
         if (!enabled || (cmuLiveActions && (cmuLiveActions.children.length !== 3 ||
@@ -6009,7 +6014,7 @@ function cmuMain() {
             if (group !== cmuLiveActions) group.remove();
         }
         if (!enabled) return;
-        const target = (input?.scrollTop > 2 && document.getElementById(ID.toolbarWrapper)) || bar;
+        const target = (cmuActionsFollowDraft(input) && document.getElementById(ID.toolbarWrapper)) || bar;
         const actions = cmuLiveActions || (cmuLiveActions = cmuBarExtras());
         actions.toggleAttribute('data-cmu-arrows-off', !settings.chatJumpIcons || settings.enabled === false);
         if (actions.parentElement !== target) target.appendChild(actions);
@@ -6152,7 +6157,11 @@ function cmuMain() {
     function getComposerExpandMaxHeight() {
         const viewportHeight = Math.max(1, Number(window.visualViewport?.height) || Number(window.innerHeight) || 800);
         const ratio = isMobileLike() ? 0.78 : 0.82;
-        return Math.max(160, Math.floor(viewportHeight * ratio));
+        const limit = Math.max(160, Math.floor(viewportHeight * ratio));
+        // Expanding the editor used to include both bars in its own height.
+        const reserve = DASH_LAYOUT.pinned && DASH_LAYOUT.input === COMPOSER_EXPAND.input && DASH_LAYOUT.viewport
+            ? parseFloat(getComputedStyle(DASH_LAYOUT.viewport).marginTop) || 0 : 0;
+        return Math.max(80, limit - reserve);
     }
     function disconnectComposerExpandResizeObserver() {
         try {
@@ -9351,7 +9360,7 @@ function cmuMain() {
         { id: 'message', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M14 5l5 5 M4 20l5-1L21 7l-4-4L5 15z"/></svg>', label: '편집', keys: ['pinsetEnabled', 'messageLongPressMenu', 'editPasteFix', 'editTextCleaner', 'messageDoubleClickEdit', 'messageWordWrap'] },
         { id: 'memory', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 3h16v18H4z M8 3v18 M11 8h5 M11 12h4"/></svg>', label: '기억', keys: ['modeNotes', 'modeNoteExpansion', 'profileManager', 'memoryUi', 'userNoteUi', 'memoryDraftOverflow'] },
         { id: 'nativemodel', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"/></svg>', label: '모델', keys: ['hideInputModelButton', 'nativeModelFilter', 'outputModelFilter', 'outputLayout'] },
-        { id: 'dashboard', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"/></svg>', label: '도구바', keys: ['dashboard', 'dashboardNumberAnimation', 'dashboardSidebar', 'sideButtonText'] },
+        { id: 'dashboard', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"/></svg>', label: '도구바', keys: ['dashboard', 'dashboardNumberAnimation', 'dashboardSidebar', 'sideButtonText', 'pinComposerBars'] },
         { id: 'theme', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 0 18c5 0 0-6 4-6h2a4 4 0 0 0 4-4c0-5-5-8-10-8z M8 10v.5 M12 7v.5 M17 9v.5"/></svg>', label: '테마', keys: ['themeSkin'] },
         { id: 'badge', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 4h10l8 8-10 10-8-8z M9 9h.2"/></svg>', label: '배지', keys: ['badgeChars', 'badgeTime', 'modelIcon', 'answerCost'] },
         { id: 'notify', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 10a6 6 0 0 1 12 0v4l3 3H3l3-3z M10 20q2 3 4 0"/></svg>', label: '알림', keys: ['notifyDone', 'notifySound', 'notifySummary', 'notifyCrack', 'notifyAttend', 'notifyAttendAuto', 'notifySettings'] },
@@ -10699,6 +10708,7 @@ function cmuMain() {
         }
         if (key === 'pauseAnimatedThumbs')
             scheduleAnimatedThumbState();
+        if (key === 'pinComposerBars') ensureInlineBlocks();
         if (key === 'dashboard' || key === 'dashboardSidebar') {
             if (key === 'dashboardSidebar')
                 refreshSideAvailability(true);
@@ -12987,6 +12997,7 @@ function cmuMain() {
             : '';
         return qPage('dashboard', `
       <div class="sec">입력창 도구바</div>
+      ${qCard(qSwitch('pinComposerBars', '입력창 상단 고정', '긴 글을 써도 도구바와 정보바는 위에 남고 글만 스크롤돼요. 끄면 이전처럼 글을 따라 움직여요.'))}
       ${qCard(qChoice('q-side-display', 'sideButtonText', '상단 버튼 표시', [
           { value:'icon', label:'기존 아이콘' }, { value:'ko', label:'한글' }
       ], settings.sideButtonText ? 'ko' : 'icon', '한글로 바꿔도 현재 모델은 아이콘으로 보여요. 네 글자는 두 줄로 표시해요.'))}
@@ -16146,7 +16157,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (useDashboardInfo || useDashboardSidebar)
             applyDashboardLayout(shell, input);
         else
-            resetDashboardLayout(input);
+            resetDashboardLayout();
         if (settings.radiosonde)
             ensureRadiosonde();
         else {
@@ -19011,6 +19022,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     }
     function syncDashboardBarsToInputScroll() {
         DASH_SCROLL.raf = 0;
+        if (settings.pinComposerBars !== false) return;
         const { input, shell } = DASH_SCROLL;
         if (!input || !shell || !input.isConnected || !shell.isConnected) {
             resetDashboardBarMotion();
@@ -19019,15 +19031,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const scrollTop = Math.max(0, Number(input.scrollTop) || 0);
         // The optional icons follow the input scroll. The gear must not be clipped off.
         const actions=document.getElementById('chud-utility-actions');
-        const target=document.getElementById(scrollTop>2?ID.toolbarWrapper:ID.dashboardSidebar);
-        shell.toggleAttribute('data-cmu-draft-scrolled',scrollTop>2);
+        const below = cmuActionsFollowDraft(input);
+        const target=document.getElementById(below ? ID.toolbarWrapper : ID.dashboardSidebar);
+        shell.toggleAttribute('data-cmu-draft-scrolled', below);
         if(actions && target && actions.parentElement!==target) target.appendChild(actions);
         applyDashboardBarScroll(document.getElementById(ID.dashboardSidebar), scrollTop);
         applyDashboardBarScroll(document.getElementById(ID.dashboard), scrollTop);
         syncCmuQuickButtons();
     }
     function scheduleDashboardScrollSync() {
-        if (DASH_SCROLL.raf)
+        if (settings.pinComposerBars !== false || DASH_SCROLL.raf)
             return;
         DASH_SCROLL.raf = requestAnimationFrame(syncDashboardBarsToInputScroll);
     }
@@ -19054,18 +19067,46 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         scheduleDashboardScrollSync();
     }
-    const DASH_LAYOUT = { input: null, styles: new Map() };
-    function resetDashboardLayout(input = DASH_LAYOUT.input || findChatInput()) {
+    const DASH_LAYOUT = { input:null, shell:null, viewport:null, pinned:false, styles:new Map(), rows:[], resize:null };
+    // The top margin must be outside the actual scrolling viewport. Some editors
+    // place overflow-y on a wrapper around ProseMirror instead of the editable.
+    function cmuDraftViewport(input, shell) {
+        let viewport = input;
+        for (let p=input.parentElement; p && p!==shell; p=p.parentElement) {
+            if (/^(auto|scroll|overlay)$/.test(getComputedStyle(p).overflowY)) viewport = p;
+        }
+        return viewport;
+    }
+    function cmuWatchPinnedRows(shell, input, sidebar, bar) {
+        if (typeof ResizeObserver !== 'function') return;
+        const layout = DASH_LAYOUT;
+        if (layout.rows[0] === sidebar && layout.rows[1] === bar && layout.shell === shell) return;
+        layout.resize?.disconnect();
+        layout.rows = [sidebar,bar];
+        layout.shell = shell;
+        layout.resize = cmuSharedResizeClient(() => {
+            if (layout.input === input && layout.shell === shell && layout.pinned &&
+                shell.isConnected && input.isConnected && shell.contains(input))
+                applyDashboardLayout(shell, input);
+        });
+        for (const row of layout.rows) if (row) layout.resize.observe(row);
+    }
+    function resetDashboardLayout(input = DASH_LAYOUT.input) {
         stopDashboardScrollSync();
         if (!input || DASH_LAYOUT.input !== input)
             return;
-        for (const [prop, snapshot] of DASH_LAYOUT.styles) {
-            if (input.style.getPropertyValue(prop) !== snapshot.applied || input.style.getPropertyPriority(prop) !== 'important')
+        DASH_LAYOUT.resize?.disconnect();
+        DASH_LAYOUT.resize = DASH_LAYOUT.shell = DASH_LAYOUT.viewport = null;
+        DASH_LAYOUT.rows = [];
+        DASH_LAYOUT.pinned = false;
+        for (const {el, prop, ...snapshot} of DASH_LAYOUT.styles.values()) {
+            const style = el.style;
+            if (style.getPropertyValue(prop) !== snapshot.applied || style.getPropertyPriority(prop) !== 'important')
                 continue;
             if (snapshot.value)
-                input.style.setProperty(prop, snapshot.value, snapshot.priority);
+                style.setProperty(prop, snapshot.value, snapshot.priority);
             else
-                input.style.removeProperty(prop);
+                style.removeProperty(prop);
         }
         delete input.dataset.cmuDashboardAdjusted;
         DASH_LAYOUT.input = null;
@@ -19084,7 +19125,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const hasBar = !!(bar && bar.parentElement === shell);
         const hasSidebar = !!(sidebar && sidebar.parentElement === shell);
         if (!hasBar && !hasSidebar) {
-            resetDashboardLayout(input);
+            resetDashboardLayout();
             return;
         }
         let padL = 12;
@@ -19092,41 +19133,60 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             padL = parseFloat(getComputedStyle(input).paddingLeft) || 12;
         }
         catch (_) { }
-        if (sidebar) {
+        if (hasSidebar) {
             setStyleIfChanged(sidebar, '--cmu-dashboard-pad-left', `${padL}px`);
             setStyleIfChanged(sidebar, 'top', '0px');
             setStyleIfChanged(sidebar, 'padding-left', `${padL}px`);
         }
         const sidebarHeight = hasSidebar ? Math.max(24, sidebar.offsetHeight + 1) : 0;
-        if (bar) {
+        if (hasBar) {
             setStyleIfChanged(bar, '--cmu-dashboard-pad-left', `${padL}px`);
             setStyleIfChanged(bar, 'top', `${sidebarHeight || 1}px`);
             setStyleIfChanged(bar, 'padding-left', `${padL}px`);
         }
-        let pad = 6 + sidebarHeight;
-        if (hasBar)
-            pad += 22;
-        if (DASH_LAYOUT.input !== input) {
+        const pinned = settings.pinComposerBars !== false;
+        const viewport = pinned ? cmuDraftViewport(input, shell) : input;
+        if (DASH_LAYOUT.input !== input || DASH_LAYOUT.pinned !== pinned || DASH_LAYOUT.viewport !== viewport || DASH_LAYOUT.shell !== shell) {
             resetDashboardLayout();
             DASH_LAYOUT.input = input;
+            DASH_LAYOUT.viewport = viewport;
+            DASH_LAYOUT.shell = shell;
+            DASH_LAYOUT.pinned = pinned;
         }
-        // A single row must also clear the tip of the badge when the info row is off.
-        const topPad = hasBar ? `${pad}px` : `max(${pad}px, var(--cmu-heart-pad, 33px))`;
-        for (const [prop, value] of [['padding-top', topPad], ['min-height', `${pad + 40}px`]]) {
-            const previous = DASH_LAYOUT.styles.get(prop);
-            if (!previous || input.style.getPropertyValue(prop) !== previous.applied || input.style.getPropertyPriority(prop) !== 'important')
-                DASH_LAYOUT.styles.set(prop, { value: input.style.getPropertyValue(prop), priority: input.style.getPropertyPriority(prop), applied: value });
-            DASH_LAYOUT.styles.get(prop).applied = value;
-            setStyleIfChanged(input, prop, value, true);
+        const pad = 6 + sidebarHeight + (hasBar ? (pinned ? Math.max(22,bar.offsetHeight) : 22) : 0);
+        const space = hasBar && (!pinned || hasSidebar) ? `${pad}px` : `max(${pad}px, var(--cmu-heart-pad, 33px))`;
+        // The header is a sibling of the editable. Padding inside an editor scrolls
+        // away with the draft, so reserve the pinned header outside it instead.
+        const rules = pinned
+            ? [[viewport,'margin-top',space], [input,'padding-top','0px'], [input,'min-height','40px']]
+            : [[input,'padding-top',space], [input,'min-height',`${pad + 40}px`]];
+        // An unbordered block form can collapse the first child's margin through
+        // its top edge. One pixel of padding keeps the reserved space inside.
+        if (pinned) {
+            const css = getComputedStyle(shell);
+            if (css.display === 'block' && !parseFloat(css.borderTopWidth) && !parseFloat(css.paddingTop))
+                rules.push([shell,'padding-top','1px']);
         }
-        input.dataset.cmuDashboardAdjusted = '1';
-        startDashboardScrollSync(input, shell);
+        for (const [el, prop, value] of rules) {
+            const key = el === shell ? 'shell:' + prop : prop;
+            const previous = DASH_LAYOUT.styles.get(key);
+            const style = el.style;
+            if (!previous || style.getPropertyValue(prop) !== previous.applied || style.getPropertyPriority(prop) !== 'important')
+                DASH_LAYOUT.styles.set(key, {el, prop, value:style.getPropertyValue(prop), priority:style.getPropertyPriority(prop)});
+            setStyleIfChanged(el, prop, value, true);
+            DASH_LAYOUT.styles.get(key).applied = style.getPropertyValue(prop);
+        }
+        if (input.dataset.cmuDashboardAdjusted !== '1') input.dataset.cmuDashboardAdjusted = '1';
+        if (pinned) {
+            shell.removeAttribute('data-cmu-draft-scrolled');
+            cmuWatchPinnedRows(shell, input, hasSidebar ? sidebar : null, hasBar ? bar : null);
+        } else startDashboardScrollSync(input, shell);
     }
     function ensureDashboard(shell, input = findChatInput()) {
         if (!isChatRoomPath()) {
             document.getElementById(ID.dashboard)?.remove();
             document.getElementById('chud-info-menu')?.remove();
-            resetDashboardLayout(input);
+            resetDashboardLayout();
             return;
         }
         let bar = document.getElementById(ID.dashboard);
@@ -24786,7 +24846,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (!shouldRun())
             return;
         if (!isChatRoomPath()) {
-            resetDashboardLayout(DASH_SCROLL.input || findChatInput());
+            resetDashboardLayout();
             removeDashboardSidebar();
             document.getElementById(ID.dashboard)?.remove();
             document.getElementById('chud-info-menu')?.remove();
@@ -35194,6 +35254,14 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
             cmuSyncSideDisplay(panel);
             if (panel) cmuSyncTabDots(panel);
         }
+        if (settings.pinComposerBars !== saved.pinComposerBars) {
+            settings.pinComposerBars = saved.pinComposerBars;
+            const panel = document.getElementById(ID.panel);
+            const control = panel?.querySelector('[data-key="pinComposerBars"]');
+            if (control) syncQToggleElement(control, settings.pinComposerBars);
+            if (panel) cmuSyncTabDots(panel);
+            ensureInlineBlocks();
+        }
         settings.notifyAttend = saved.notifyAttend; settings.notifyAttendAuto = saved.notifyAttendAuto;
         cmuAttendSync(); cmuNoteAttendRender();
     });
@@ -38048,7 +38116,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4174_BOOT_PENDING__;
+        delete page.__CMU_4175_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
