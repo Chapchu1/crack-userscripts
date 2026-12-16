@@ -8,15 +8,23 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.16.4 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.129 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.17.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.130 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
-| ✨ Crack Muse Writer (AI 답변 커스텀) | 5.2.18 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
+| ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
 | Crack CSP · 생성 이미지 배경 | 4.3.48 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-theme-background.user.js) |
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 16일 입력 도구와 유저노트 업데이트
+
+- 모바일 유틸 설정은 입력창 위 아이콘 줄 맨 끝에 있습니다. **화면 → 제스처 · 입력**에서 이동 화살표를 숨기거나 설정·화살표를 원래 위치로 돌릴 수 있습니다. 긴 글을 입력하며 위 도구가 가려질 때는 아래쪽에서 사용할 수 있습니다.
+- **입력 버튼 3개 합치기**를 켜면 0.45초 누를 때 나머지 두 개가 나타납니다. 선택하면 도구만 바뀝니다. 실행하려면 한 번 더 누르세요. Muse도 같은 방식으로 집필·번역·설정 중 하나를 고를 수 있습니다. Muse 홈에서 **아이콘 하나로 모으기**를 끄면 개별 버튼을 쓸 수 있고 집필을 0.55초 누르면 설정이 열립니다.
+- **기억 → 채팅모드별 유저노트 자동변경**에서 스토리 채팅방의 모델별 노트를 관리합니다. 첫 아이콘은 현재 노트입니다. 모델 탭에서 편집한 내용은 기기에 저장되고 채팅 모델이 바뀔 때 해당 노트가 적용됩니다. 기존 단독판의 저장 공간은 분리되어 있으니 필요한 내용은 따로 보관한 뒤 단독판을 끄세요. 노트 확장 여부까지 함께 바꾸는 옵션은 처음에 꺼져 있습니다.
+- 위시 RP의 **설정 → 화면·도움말 → 위시 RP 상태 하트**에서 표시를 바꿀 수 있습니다. 주입·교정 중에는 연분홍 하트에 빛이 흐릅니다. 표시를 꺼도 작업은 계속됩니다.
+- 위시 RP가 이미 GPT 브리지에 연결되어 있으면 Muse **엔진 → GPT 브리지 · 위시 RP / Termux → 위시 RP 연결 사용**을 선택하고 저장하세요. 직접 연결은 같은 기기의 127.0.0.1만 허용합니다. 별도 연결을 설정하지 않으면 기존 AI 공급자가 유지됩니다.
 
 ## 2026년 12월 14일 배경 테마 업데이트
 
@@ -57,14 +65,14 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 기존 설치와 연결되도록 네 스크립트의 `@name`과 `@namespace`를 이전 배포본과 동일하게 유지합니다. 위시 RP의 기존 날개 표시는 Tampermonkey 식별 이름에만 남습니다.
 
-각 스크립트의 `@downloadURL`은 이 저장소의 `main` 브랜치에 있는 `.user.js` 파일을 가리킵니다. `@updateURL`은 새 버전 확인용 주소이며, 모바일 유틸, 위시 RP와 배경·테마 스크립트는 같은 이름의 `.meta.js` 파일을 사용합니다. 새 버전을 배포할 때는 해당 파일을 교체하고 userscript 헤더의 `@version`을 이전보다 높여 주세요. Tampermonkey가 새 버전을 확인할 수 있습니다.
+각 스크립트의 `@downloadURL`은 이 저장소의 `main` 브랜치에 있는 `.user.js` 파일을 가리킵니다. `@updateURL`은 새 버전 확인용 주소이며, 모바일 유틸, 위시 RP, Muse와 배경·테마 스크립트는 같은 이름의 `.meta.js` 파일을 사용합니다. 새 버전을 배포할 때는 해당 파일을 교체하고 userscript 헤더의 `@version`을 이전보다 높여 주세요. Tampermonkey가 새 버전을 확인할 수 있습니다.
 
 ## 파일
 
 - `crack-mobile-utility.user.js` / `crack-mobile-utility.meta.js`
 - `wish-rp-suite.user.js` / `wish-rp-suite.meta.js`
 - `crack-txt-chatgpt-mobile.user.js`
-- `crack-muse-writer.user.js`
+- `crack-muse-writer.user.js` / `crack-muse-writer.meta.js`
 - `crack-profile-box.user.js`
 
 - `crack-theme-background.user.js` / `crack-theme-background.meta.js`

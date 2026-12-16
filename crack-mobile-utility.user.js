@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.16.4
-// @description  채팅 목록 전환, 모델 빠른 선택, 상단바·스크롤·알림·프로필 관리와 모바일 입력 도구
+// @version      4.17.0
+// @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.16.4' || page.__CMU_4164_BOOT_PENDING__) return;
-    page.__CMU_4164_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.0' || page.__CMU_4170_BOOT_PENDING__) return;
+    page.__CMU_4170_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.16.4';
+    const VERSION = '4.17.0';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1279,6 +1279,8 @@ function cmuMain() {
         notifyDone: true, notifySound: false, notifySummary: true, notifyCrack: true, notifyAttend: true, notifyAttendAuto: false, notifySettings: true,
         chatList: true, chatListCurrent: true, chatListColors: true, chatListBranch: true,
         scrollLock: true,
+        chatJumpIcons: true, compactInputTools: true, inputToolChoice: 0, classicComposerControls: false,
+        modeNotes: true, modeNoteExpansion: false,
         profileManager: false, drawerSwitch: true,
         enabled: true,
         autoHideHeader: true,
@@ -5569,10 +5571,10 @@ function cmuMain() {
             return null;
         const nativeControl = el => el instanceof HTMLElement && el.isConnected &&
             scope.contains(el) && !isOwnElement(el) &&
-            !el.closest('[data-side-key], [data-cmu-toolbar-button], .cmu-sce-ui, [data-cmu-sce-root], [role="dialog"], [aria-modal="true"], [data-radix-popper-content-wrapper]');
+            !el.closest('#crack-pure-send-left-group, [data-side-key], [data-cmu-toolbar-button], .cmu-sce-ui, [data-cmu-sce-root], [role="dialog"], [aria-modal="true"], [data-radix-popper-content-wrapper]');
         const infoFor = button => {
             const toolbar = button?.parentElement;
-            return nativeControl(button) && button.getClientRects().length > 0 && nativeControl(toolbar)
+            return nativeControl(button) && (button.hasAttribute('data-cmu-native-tool') || button.getClientRects().length > 0) && nativeControl(toolbar)
                 ? { toolbar, scope } : null;
         };
         for (const selector of ['button[aria-label*="단축어"]', '#capture-action-button']) {
@@ -5620,7 +5622,7 @@ function cmuMain() {
         root.querySelectorAll?.('*').forEach(el => clean(el));
     }
     function isNativeToolbarButton(btn) {
-        if (isOwnElement(btn) || btn?.closest?.('[data-side-key], .cmu-sce-ui, [data-cmu-sce-root]')) return false;
+        if (isOwnElement(btn) || btn?.closest?.('#crack-pure-send-left-group, [data-side-key], .cmu-sce-ui, [data-cmu-sce-root]')) return false;
         if (!(btn instanceof HTMLButtonElement))
             return false;
         if (btn.id === ID.settingsButton || btn.id === ID.fullscreenButton || btn.id === ID.composerExpandButton || btn.id === ID.logCaptureButton ||
@@ -5671,6 +5673,7 @@ function cmuMain() {
         btn.type = 'button';
         btn.removeAttribute('disabled');
         stripReactTracking(btn);
+        for(const attr of ['data-cmu-native-tool','data-cmu-choosing','data-cmu-chat-jump','data-cmu-model-relocated','data-cmu-himb-target','data-crack-himb-target','hidden','aria-hidden','aria-disabled'])btn.removeAttribute(attr);
         btn.style.pointerEvents = 'auto';
     }
     const SETTINGS_GEAR_SVG = `
@@ -5679,6 +5682,7 @@ function cmuMain() {
       <path d="M19.43 12.98c.04-.32.07-.65.07-.98s-.02-.66-.07-.98l2.02-1.58a.48.48 0 0 0 .11-.62l-1.91-3.31a.48.48 0 0 0-.59-.21l-2.38.96a7.45 7.45 0 0 0-1.7-.98L14.62 2.7A.49.49 0 0 0 14.14 2h-4.28a.49.49 0 0 0-.48.4l-.36 2.58c-.61.24-1.18.56-1.7.98L4.94 5a.48.48 0 0 0-.59.21L2.44 8.52a.48.48 0 0 0 .11.62l2.02 1.58c-.04.32-.07.65-.07.98s.02.66.07.98l-2.02 1.58a.48.48 0 0 0-.11.62l1.91 3.31c.13.22.39.31.59.21l2.38-.96c.52.41 1.09.74 1.7.98l.36 2.58c.04.23.24.4.48.4h4.28c.24 0 .44-.17.48-.4l.36-2.58c.61-.24 1.18-.56 1.7-.98l2.38.96c.2.1.46.01.59-.21l1.91-3.31a.48.48 0 0 0-.11-.62l-2.02-1.58Z"></path>
     </svg>
   `;
+    // Keep the editor's real React buttons. Only a chooser uses copies of the icons.
     function setSettingsButtonIcon(btn) {
         if (!(btn instanceof HTMLButtonElement))
             return;
@@ -5701,6 +5705,345 @@ function cmuMain() {
         });
         return btn;
     }
+    const cmuComposerTools = (() => {
+        const names=['별표', '단축어', '글쓰기 도구'];
+        const skip = '#crack-pure-send-left-group,[id^="crack-pure-"],[id^="cmw-"],[id^="cmu-"],[id^="chud-"],[id^="ciw-"],[id^="ctm"],[id^="cwa-"],[id^="wish-"],[data-side-key],[data-cmu-addon-ui],[data-cmu-toolbar-button],[data-cmu-model-relocated],[data-cmu-himb-target],[data-crack-himb-target],[role=dialog],[role=menu],[role=listbox],[data-radix-popper-content-wrapper],[data-message-group-id],.wrtn-markdown,aside,header,nav';
+        const label = b => (b.getAttribute('aria-label') || b.title || b.textContent || '').trim();
+        const hints = b => [label(b), b.id, b.dataset.testid, b.dataset.icon].join(' ');
+        let group=[], main=null, picker=null, press=null, suppress=false, scope=null;
+        let scan=0, shell=null;
+        function eligible(b) {
+            return b instanceof HTMLButtonElement && !b.closest(skip) && !isOwnElement(b) &&
+                !b.matches('[type=submit],[type=reset],[data-ctm-toolbar-button],[data-cwa-toolbar-button]') &&
+                !isRawSendButton(b) && !b.querySelector(CMU_STOP_ICON_SELECTOR+',img[src*="model-icon"]') &&
+                !/전송|보내기|중단|정지|모델|대화\s*모드|삭제|첨부|선물|무료|(?:^|[-_\s])(stop|delete|model|send)(?:$|[-_\s])/i.test(hints(b)) &&
+                (b.hasAttribute('data-cmu-native-tool') || b.getClientRects().length>0);
+        }
+        function findSet(toolbar) {
+            if(!toolbar)return [];
+            let parent=toolbar;
+            for(let depth=0; depth<3 && parent && scope?.contains(parent); depth++,parent=parent.parentElement) {
+                if(parent===scope || parent.querySelector('textarea,[contenteditable=true]'))break;
+                const candidates=Array.from(parent.querySelectorAll('button')).filter(eligible);
+                const slash=candidates.findIndex(b=>/단축어|shortcut|slash/i.test(hints(b))||label(b)==='/');
+                const star=candidates.find(b=>/별표|별표시|별표 넣기|지문|행동\s*묘사|asterisk|italic/i.test(hints(b))||label(b)==='*');
+                if(slash>0 && slash+1<candidates.length){
+                    const first=star||candidates[slash-1], last=candidates[slash+1];
+                    if(first!==last && first!==candidates[slash] &&
+                        (star || candidates.length===3 || isNativeToolbarButton(first)) &&
+                        (isNativeToolbarButton(last)||candidates.length===3||last.id==='capture-action-button'||/추천|생성|글쓰기|자동\s*완성/.test(hints(last))))
+                        return [first,candidates[slash],last];
+                }
+                if(candidates.length===3 && slash===-1 && candidates.every(isNativeToolbarButton) &&
+                    (star===candidates[0] || candidates[2].id==='capture-action-button' ||
+                     candidates.every(b=>b.querySelector('svg')))) return candidates;
+            }
+            return [];
+        }
+        function stopPress(){
+            if(press)clearTimeout(press.timer);
+            press=null;
+        }
+        function close(){
+            picker?.remove();picker=null;
+            main?.removeAttribute('data-cmu-choosing');
+        }
+        function clear(){
+            stopPress();close();
+            for(const b of group) b.removeAttribute('data-cmu-native-tool');
+            group=[];main=null;
+        }
+        function select(i){
+            close();main=group[i];
+            group.forEach(b=>{
+                const value=b===main?'main':'off';
+                if(b.dataset.cmuNativeTool!==value)b.dataset.cmuNativeTool=value;
+            });
+        }
+        function sync(toolbar){
+            const next=settings.compactInputTools && settings.enabled!==false ? findSet(toolbar) : [];
+            if(next.length===group.length && next.every((b,i)=>b===group[i]))return;
+            clear();
+            if(next.length===3){
+                group=next;
+                select([0,1,2].includes(settings.inputToolChoice)?settings.inputToolChoice:0);
+            }
+        }
+        function open(keyboard=false){
+            if(!main?.isConnected||group.some(b=>!b.isConnected)||picker)return;
+            const r=main.getBoundingClientRect();
+            if(!r.width || !r.height)return;
+            const vv=window.visualViewport, x=vv?.offsetLeft||0, y=vv?.offsetTop||0;
+            const w=vv?.width||innerWidth,h=vv?.height||innerHeight;
+            const left=r.right+96>x+w && r.left-x>92;
+            const size=Math.max(28,Math.min(36,Math.floor((Math.max(r.left-x,x+w-r.right)-22)/2)));
+            const width=2*size+16;
+            const box=document.createElement('div');
+            box.id='cmu-input-choices';
+            box.setAttribute('data-cmu-addon-ui','');
+            box.setAttribute('role','group');box.setAttribute('aria-label','입력 도구 선택');
+            const color=getComputedStyle(main).color;
+            box.style.cssText='--ci-size:'+size+'px;--ci-ink:'+color+';--ci-dir:'+(left?'12px':'-12px')+
+                ';left:'+Math.max(x+3,Math.min(x+w-width-3,left?r.left-width-5:r.right+5))+
+                'px;top:'+Math.max(y+3,Math.min(y+h-size-15,r.top+(r.height-size-10)/2))+'px';
+            box.classList.toggle('light',getQuickThemeMode()==='light');
+            group.forEach((b,i)=>{
+                if(b===main)return;
+                const item=document.createElement('button');
+                item.type='button';
+                const title=label(b)||names[i];
+                item.title=title;item.setAttribute('aria-label',title+' 선택');
+                const svg=b.querySelector('svg,img');
+                if(svg){
+                    const copy=svg.cloneNode(true);
+                    copy.removeAttribute('id');
+                    copy.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));
+                    copy.setAttribute('aria-hidden','true');item.append(copy);
+                }else item.textContent=(b.textContent||'').trim().slice(0,2)||['＊','/','✦'][i];
+                item.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();});
+                item.addEventListener('click',e=>{
+                    e.preventDefault();e.stopImmediatePropagation();
+                    if(!picker||group[i]!==b||!b.isConnected)return close();
+                    settings.inputToolChoice=i;saveSettings('inputToolChoice');
+                    select(i);
+                    if(keyboard)main.focus({preventScroll:true});
+                });
+                box.append(item);
+            });
+            picker=box;main.setAttribute('data-cmu-choosing','');
+            document.body.append(box);
+            try{if(box.showPopover){box.setAttribute('popover','manual');box.showPopover();}}catch{box.removeAttribute('popover');}
+            if(keyboard)box.firstElementChild.focus({preventScroll:true});
+        }
+        function capture(e){
+            if(!main)return;
+            const inside=main.contains(e.target);
+            if(e.type==='pointerdown'){
+                if(picker?.contains(e.target))return;
+                stopPress();suppress=false;
+                if(picker){close(); if(inside)suppress=true;}
+                if(!inside || e.button!==0 || e.isPrimary===false)return;
+                e.preventDefault();e.stopImmediatePropagation();
+                if(suppress)return;
+                const p=press={id:e.pointerId,x:e.clientX,y:e.clientY};
+                p.timer=setTimeout(()=>{
+                    if(press!==p)return;
+                    suppress=true;open();
+                },450);
+                return;
+            }
+            if(e.type==='pointermove'||e.type==='pointerup'||e.type==='pointercancel'){
+                if(!press||press.id!==e.pointerId)return;
+                if(e.type==='pointermove'&&Math.hypot(e.clientX-press.x,e.clientY-press.y)<10)return;
+                if(e.type!=='pointerup')suppress=true;
+                if(inside)e.stopImmediatePropagation();
+                stopPress();
+                return;
+            }
+            if(e.type==='keydown'){
+                if(e.key==='Escape'&&picker){e.preventDefault();e.stopImmediatePropagation();close();main.focus({preventScroll:true});}
+                else if(inside && (e.key==='Enter'||e.key===' '))suppress=false;
+                else if(inside && (e.key==='ArrowDown'||e.key==='ArrowRight')){
+                    e.preventDefault();e.stopImmediatePropagation();open(true);
+                }
+                return;
+            }
+            if(!inside)return;
+            if(e.type==='click'){
+                // Never dispatch a second, synthetic click. The next physical tap resets suppress.
+                if(!picker && !suppress)return;
+                if(!picker && suppress)suppress=false;
+                if(e.detail===0&&!e.pointerType&&picker && !suppress)close();
+            }
+            if(e.type==='touchstart'||e.type==='touchend'){e.stopImmediatePropagation();return;}
+            e.preventDefault();e.stopImmediatePropagation();
+        }
+        for(const t of ['pointerdown','pointermove','pointerup','pointercancel','mousedown','mouseup','touchstart','touchend','click','contextmenu','keydown'])
+            cmuListen(window,t,capture,{capture:true,passive:t==='pointermove'||t.startsWith('touch')});
+        function dismiss(){if(press)suppress=true;stopPress();close();}
+        cmuListen(window,'blur',dismiss);
+        cmuListen(window,'resize',dismiss);
+        cmuListen(window.visualViewport,'resize',dismiss);
+        cmuListen(window.visualViewport,'scroll',dismiss);
+        cmuListen(document,'visibilitychange',dismiss);
+        cmuListen(document,'scroll',()=>{if(picker)dismiss();},true);
+        function afterArrowMotion(e){
+            const b=e.target?.closest?.('button,[role=button]');
+            if(b && !b.closest(skip) && !b.hasAttribute('data-cmu-chat-jump') && isChatRoomPath()) markJump(b);
+        }
+        cmuListen(document,'transitionend',afterArrowMotion,true);
+        cmuListen(document,'animationend',afterArrowMotion,true);
+
+        // The site's two floating jumps mount independently, sometimes outside the form.
+        const jumpSel='button,[role=button]';
+        function markJump(b){
+            if(!shell?.isConnected || !b?.isConnected || b.matches('[data-cmu-chat-jump]') ||
+                b.closest('#crack-ai-panel,#wish-rp-root,#rpcm-overlay,#cmu-settings-panel,#cmw-tool-picker,[role=menuitem]') ||
+                b.closest(skip+', [data-state="open"],[aria-haspopup], [data-cmu-native-tool], [data-radix-popper-content-wrapper]') ||
+                b.closest('main,[role=main]')!==shell.closest('main,[role=main]') && b.closest('main,[role=main]'))return;
+            const hint=hints(b).replace(/[-_]+/g,' ');
+            let dir=/맨\s*위|최상단|대화\s*처음|위로\s*(이동|스크롤)|scroll\s*(?:to\s*)?(?:top|up)|jump\s*to\s*start/i.test(hint)?'top':
+                /맨\s*아래|최하단|최신\s*(메시지|대화)|아래로\s*(이동|스크롤)|scroll\s*(?:to\s*)?(?:bottom|down)|jump\s*to\s*end/i.test(hint)?'bottom':'';
+            if(!dir){
+                if(b.textContent.trim()||b.querySelectorAll('svg').length!==1)return;
+                const glyph=b.querySelector('svg path,svg polyline,svg polygon');
+                if(!glyph||b.querySelectorAll('svg path,svg polyline,svg polygon,svg rect,svg circle,svg line').length!==1)return;
+                const d=(glyph.getAttribute('d')||glyph.getAttribute('points')||'').replace(/[, ]+/g,' ').trim();
+                const known=/^M20\.09 8\.3 12 16\.4/.test(d);
+                if(!known && (d.length>220 || /[aAcCqQsStT]/.test(d) && d.length>120))return;
+                const r=b.getBoundingClientRect(), host=shell.getBoundingClientRect();
+                if(r.width<15||r.width>65||r.height<15||r.height>65 ||
+                    Math.abs(r.right-host.right)>68 || r.bottom<host.top-115 || r.top>host.top+54)return;
+                if(!known){
+                    // Only a simple V or inverted V. Reject circles, model glyphs and other controls.
+                    const rect=glyph.getBoundingClientRect();
+                    if(!rect.width||rect.height/rect.width<.28||rect.height/rect.width>.80)return;
+                    try{
+                        const box=glyph.getBBox(), len=glyph.getTotalLength();
+                        let top=0,bottom=0,mid=0;
+                        for(let i=0;i<=28;i++){
+                            const p=glyph.getPointAtLength(len*i/28);
+                            const dx=Math.abs((p.x-box.x)/box.width-.5),dy=(p.y-box.y)/box.height;
+                            if(dx>.34){if(dy<.44)top++;if(dy>.56)bottom++;}
+                            if(dx<.12)mid+=dy-.5;
+                        }
+                        if(!((top>=5&&bottom===0&&mid>.35)||(bottom>=5&&top===0&&mid<-.35)))return;
+                        dir=top?'bottom':'top';
+                    }catch{return;}
+                }else dir='bottom';
+                // Some site versions draw the up arrow by rotating the down glyph.
+                try{if(glyph.getScreenCTM?.()?.d<0)dir=dir==='bottom'?'top':'bottom';}catch{}
+            }else if(!b.closest('main,[role=main]')&&!shell.contains(b)){
+                const r=b.getBoundingClientRect(), host=shell.getBoundingClientRect();
+                if(Math.abs(r.right-host.right)>68||Math.abs(r.bottom-host.top)>130)return;
+            }
+            // Visibility preserves the site's positioning, refs and animation geometry.
+            b.dataset.cmuChatJump=dir;
+        }
+        function scanJump(node){
+            if(!shell?.isConnected||!node?.isConnected||!isChatRoomPath()||settings.enabled===false||node.closest?.('[data-message-group-id],.wrtn-markdown'))return;
+            const own=node.closest?.(jumpSel);
+            if(own)markJump(own);
+            else node.querySelectorAll?.(jumpSel).forEach(markJump);
+        }
+        function jump(dir){
+            if(!isChatRoomPath()||!settings.chatJumpIcons)return;
+            cmuScrollLockFree(dir==='bottom'?2500:450);
+            if(dir==='top'&&CMU_FOLD?.count){CMU_FOLD.reading=true;cmuUnfoldAll();}
+            const original=Array.from(document.querySelectorAll('[data-cmu-chat-jump="'+dir+'"]')).find(b=>
+                !b.matches(':disabled,[aria-disabled=true],[aria-hidden=true]')&&b.getClientRects().length);
+            if(original) {original.click();return;}
+            const area=shell?.closest('main,[role=main]')||document.querySelector('main');
+            const msg=area?.querySelector('[data-message-group-id],.wrtn-markdown');
+            let sc=CMU_FOLD?.sc?.isConnected && CMU_FOLD.sc.contains(msg)?CMU_FOLD.sc:msg?.parentElement;
+            while(sc && sc!==document.body && !(/auto|scroll|overlay/.test(getComputedStyle(sc).overflowY)&&sc.scrollHeight>sc.clientHeight+1))
+                sc=sc.parentElement;
+            if(!sc||sc===document.body)sc=area?.querySelector('.stick-to-bottom [class*="overflow-y-"],.stick-to-bottom')||document.scrollingElement;
+            if(!sc)return;
+            const reversed=getComputedStyle(sc).flexDirection==='column-reverse';
+            sc.scrollTo({top:dir==='top'?(reversed?-sc.scrollHeight:0):(reversed?0:sc.scrollHeight),behavior:'instant'});
+        }
+        function bind(input,toolbar){
+            const host=findComposerShell(input);
+            if(shell!==host){
+                shell?.removeAttribute('data-cmu-heart-host');
+                shell=host;
+                if(shell){
+                    shell.setAttribute('data-cmu-heart-host',settings.classicComposerControls?'classic':'top');
+                    scanJump(document);
+                }
+            }
+            document.documentElement.toggleAttribute('data-cmu-show-native-arrows',
+                settings.enabled===false || !!(settings.classicComposerControls && settings.chatJumpIcons));
+            scope=input?.closest('form')||host;
+            try{sync(toolbar);}catch{clear();}
+        }
+        function change(){
+            if(scan||!scope?.isConnected)return;
+            scan=requestAnimationFrame(()=>{
+                scan=0;
+                if(!isChatRoomPath()||!shouldRun())return;
+                const input=findChatInput();
+                if(input)bind(input,findToolbarInfo(input)?.toolbar);
+                else clear();
+            });
+        }
+        function reset(){
+            if(scan)cancelAnimationFrame(scan);scan=0;
+            clear();shell?.removeAttribute('data-cmu-heart-host');shell?.removeAttribute('data-cmu-draft-scrolled');shell=scope=null;
+            document.getElementById('chud-utility-actions')?.remove();
+            document.documentElement.removeAttribute('data-cmu-show-native-arrows');
+            document.querySelectorAll('[data-cmu-chat-jump]').forEach(b=>b.removeAttribute('data-cmu-chat-jump'));
+        }
+        return {bind,change,reset,jump,scanJump};
+    })();
+    function cmuBarExtras(){
+        const box=document.createElement('div');
+        box.id='chud-utility-actions';
+        const icon=d=>'<svg class="chud-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+d+'"/></svg>';
+        for(const [dir,label,d] of [['top','대화 맨 위로','M5 4h14 M6 14l6-6 6 6 M12 8v12'],['bottom','대화 맨 아래로','M5 20h14 M6 10l6 6 6-6 M12 16V4']]){
+            const b=makeSideButton('jump-'+dir,'chud-jump-'+dir,label,icon(d),()=>cmuComposerTools.jump(dir));
+            b.tabIndex=0;box.append(b);
+        }
+        const gear=makeSideButton('utility-settings',ID.settingsButton,'모바일 유틸 설정',SETTINGS_GEAR_SVG,()=>toggleSettingsPanel());
+        gear.querySelector('svg').classList.add('chud-btn-icon');
+        gear.setAttribute('data-cmu-toolbar-button','settings');
+        gear.tabIndex=0;box.append(gear);
+        return box;
+    }
+
+    addStyle(`
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-chat-jump] { visibility:hidden!important; opacity:0!important; pointer-events:none!important; }
+        html body button[data-cmu-native-tool="off"],html body #cmu-toolbar-wrapper:empty { display:none!important; }
+        html body button[data-cmu-native-tool="main"] { pointer-events:auto!important; touch-action:manipulation!important; user-select:none!important; -webkit-touch-callout:none; -webkit-user-select:none!important; }
+        button[data-cmu-choosing] { box-shadow:0 0 0 2px #74d5c494!important; }
+        #cmu-input-choices {
+          position:fixed!important; display:flex!important; z-index:2147483645; gap:6px; padding:5px;right:auto;bottom:auto;margin:0;border:0;width:max-content;height:max-content;
+          border-radius:50px; color:var(--ci-ink); background:rgba(35,39,46,.98); box-shadow:0 5px 18px #0003,inset 0 0 0 1px #ffffff24;
+          user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; isolation:isolate;
+        }
+        #cmu-input-choices.light {background:#faffff;box-shadow:0 5px 18px #22363c22,inset 0 0 0 1px #bce0d8}
+        #cmu-input-choices button {
+          all:unset; display:flex!important;align-items:center;justify-content:center;cursor:pointer;
+          color:inherit!important; width:var(--ci-size)!important;height:var(--ci-size)!important;
+          background:rgba(255,255,255,.09)!important;border-radius:50%!important;line-height:1;touch-action:manipulation;
+        }
+        #cmu-input-choices.light button {background:#e3f5f2!important}
+        #cmu-input-choices button:focus-visible {outline:2px solid #66bba8}
+        #cmu-input-choices button:active {scale:.9}
+        #cmu-input-choices :is(svg,img) {width:18px!important;height:18px!important;object-fit:contain;pointer-events:none}
+        @keyframes cmuPickIn{from{opacity:0;transform:translateX(var(--ci-dir)) scale(.91)}to{opacity:1;transform:none}}
+        @media(prefers-reduced-motion:no-preference){
+            #cmu-input-choices{animation:cmuPickIn .16s cubic-bezier(.22,.76,.24,1) both}
+            #cmu-input-choices button:last-child {animation:cmuPickIn .2s .025s cubic-bezier(.22,.76,.24,1) both}
+        }
+        /* Give the actions the same metrics as the mini sidebar. Only its optional icons pan. */
+        html body #chud-sidebar {--cmu-reserve:0px;padding-right:calc(8px + var(--cmu-reserve))!important}
+        html body #chud-sidebar #chud-side-content {
+            overflow-x:auto!important; overflow-y:hidden!important; min-width:0; height:22px; box-sizing:border-box;
+            padding-right:0!important; width:auto!important; flex:0 1 auto!important; pointer-events:auto;
+            scrollbar-width:none;overscroll-behavior-x:contain;touch-action:pan-x;
+        }
+        #chud-sidebar #chud-side-content::-webkit-scrollbar,#chud-info-text::-webkit-scrollbar {display:none}
+        #chud-utility-actions {display:flex;align-items:center;flex:none;pointer-events:auto}
+        #cmu-toolbar-wrapper #chud-utility-actions {color:inherit;min-height:24px;gap:0}
+        html body [data-cmu-draft-scrolled] [data-cmu-dashboard-adjusted] {
+            padding-right:calc(var(--cmu-heart-space,54px) + 28px)!important;
+        }
+        html body #chud-sidebar[data-cmu-side-off] #chud-side-content,
+        html body #chud-utility-actions[data-cmu-arrows-off] :is(#chud-jump-top,#chud-jump-bottom) {display:none!important}
+        html body [data-cmu-heart-host] {--cmu-heart-space:54px}
+        html body [data-cmu-heart-host="classic"] {--cmu-heart-space:90px}
+        html body [data-cmu-heart-host="classic"] #wish-rp-status-heart {right:40px!important}
+        html body [data-cmu-heart-host] #chud-sidebar {--cmu-reserve:calc(var(--cmu-heart-space) - 6px)}
+        html body [data-cmu-heart-host] #chud-infobar {padding-right:var(--cmu-heart-space)!important}
+        html body [data-cmu-heart-host] #chud-info-text {overflow-x:auto;scrollbar-width:none;pointer-events:auto;touch-action:pan-x}
+        html body [data-cmu-heart-host] #cmu-composer-expand-button:disabled {visibility:hidden!important;pointer-events:none!important}
+        html body [data-cmu-heart-host] #cmu-composer-expand-button.cmu-composer-expand-overlay {right:var(--cmu-heart-space)!important}
+        html body [data-cmu-heart-host]:has(#cmu-composer-expand-button:enabled) #chud-sidebar {padding-right:calc(36px + var(--cmu-reserve))!important}
+        html body [data-cmu-heart-host]:not(:has(#chud-infobar)) [data-cmu-dashboard-adjusted] {padding-top:42px!important}
+    `);
+
     function createFullscreenToolbarButton(baseBtn) {
         const btn = baseBtn ? baseBtn.cloneNode(true) : document.createElement('button');
         prepareNativeButton(btn, baseBtn);
@@ -6518,22 +6861,18 @@ function cmuMain() {
                 host.appendChild(wrapper);
         }
         const baseBtn = findNativeBaseButton(baseToolbar);
-        let btn = document.getElementById(ID.settingsButton);
-        if (!btn || btn.parentElement !== wrapper) {
-            btn?.remove?.();
-            btn = createToolbarButton(baseBtn);
-            wrapper.insertBefore(btn, wrapper.firstChild || null);
-        }
+        cmuComposerTools.bind(input, baseToolbar);
+        const classicGear=document.getElementById(ID.settingsButton);
+        if(settings.classicComposerControls && classicGear?.parentElement!==wrapper){
+            classicGear?.remove();
+            wrapper.insertBefore(createToolbarButton(baseBtn),wrapper.firstChild);
+        } else if(!settings.classicComposerControls && classicGear?.parentElement===wrapper)classicGear.remove();
         let fullscreenBtn = document.getElementById(ID.fullscreenButton);
         if (settings.fullscreenButton && isCmuFullscreenSupported()) {
             if (!fullscreenBtn || fullscreenBtn.parentElement !== wrapper) {
                 fullscreenBtn?.remove?.();
                 fullscreenBtn = createFullscreenToolbarButton(baseBtn);
-                const settingsBtn = document.getElementById(ID.settingsButton);
-                if (settingsBtn?.parentElement === wrapper)
-                    wrapper.insertBefore(fullscreenBtn, settingsBtn.nextSibling);
-                else
-                    wrapper.appendChild(fullscreenBtn);
+                wrapper.insertBefore(fullscreenBtn, wrapper.querySelector('#'+ID.settingsButton)?.nextSibling || null);
             }
             else {
                 setCmuFullscreenToolbarIcon(fullscreenBtn);
@@ -6547,7 +6886,7 @@ function cmuMain() {
             if (!logCaptureBtn || logCaptureBtn.parentElement !== wrapper) {
                 logCaptureBtn?.remove?.();
                 logCaptureBtn = createLogCaptureToolbarButton(baseBtn);
-                const anchorBtn = document.getElementById(ID.fullscreenButton) || document.getElementById(ID.settingsButton);
+                const anchorBtn = document.getElementById(ID.fullscreenButton);
                 if (anchorBtn?.parentElement === wrapper)
                     wrapper.insertBefore(logCaptureBtn, anchorBtn.nextSibling);
                 else
@@ -8982,10 +9321,10 @@ function cmuMain() {
     const CMU_TAB_ICONONLY_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>`;
     const CMU_SEARCH_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>`;
     const CMU_TABS = Object.freeze([
-        { id: 'ui', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 5h20v13H2z M8 22h8 M12 18v4"/></svg>', label: '화면', keys: ['scrollLock', 'autoHideHeader', 'wideView', 'hideStatBar', 'fullscreenButton', 'composerExpandButton', 'inputCharacterCounter', 'keyboardComposerAssist', 'keyboardComposerMotionGuard', 'shortcutEditor', 'shortcutSorterEnabled', 'inputWrapper', 'selectionTextCounter', 'mobileMenuSwipeZone', 'mobileLeftMenuButton', 'mobileRightMenuButton', 'emptySendGuard', 'draftAutoSave', 'hideEndingHint'] },
+        { id: 'ui', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 5h20v13H2z M8 22h8 M12 18v4"/></svg>', label: '화면', keys: ['classicComposerControls', 'chatJumpIcons', 'compactInputTools', 'scrollLock', 'autoHideHeader', 'wideView', 'hideStatBar', 'fullscreenButton', 'composerExpandButton', 'inputCharacterCounter', 'keyboardComposerAssist', 'keyboardComposerMotionGuard', 'shortcutEditor', 'shortcutSorterEnabled', 'inputWrapper', 'selectionTextCounter', 'mobileMenuSwipeZone', 'mobileLeftMenuButton', 'mobileRightMenuButton', 'emptySendGuard', 'draftAutoSave', 'hideEndingHint'] },
         { id: 'chatlist', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6"/></svg>', label: '채팅방', keys: ['drawerSwitch', 'chatList', 'chatListCurrent', 'chatListColors', 'chatListBranch'] },
         { id: 'message', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M14 5l5 5 M4 20l5-1L21 7l-4-4L5 15z"/></svg>', label: '편집', keys: ['pinsetEnabled', 'messageLongPressMenu', 'editPasteFix', 'editTextCleaner', 'messageDoubleClickEdit', 'messageWordWrap'] },
-        { id: 'memory', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 3h16v18H4z M8 3v18 M11 8h5 M11 12h4"/></svg>', label: '기억', keys: ['profileManager', 'memoryUi', 'userNoteUi', 'memoryDraftOverflow'] },
+        { id: 'memory', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 3h16v18H4z M8 3v18 M11 8h5 M11 12h4"/></svg>', label: '기억', keys: ['modeNotes', 'modeNoteExpansion', 'profileManager', 'memoryUi', 'userNoteUi', 'memoryDraftOverflow'] },
         { id: 'nativemodel', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"/></svg>', label: '모델', keys: ['hideInputModelButton', 'nativeModelFilter', 'outputModelFilter', 'outputLayout'] },
         { id: 'dashboard', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"/></svg>', label: '도구바', keys: ['dashboard', 'dashboardNumberAnimation', 'dashboardSidebar'] },
         { id: 'theme', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 0 18c5 0 0-6 4-6h2a4 4 0 0 0 4-4c0-5-5-8-10-8z M8 10v.5 M12 7v.5 M17 9v.5"/></svg>', label: '테마', keys: ['themeSkin'] },
@@ -10301,6 +10640,16 @@ function cmuMain() {
         applyState();
         if (key === 'profileManager')
             cmuProfileManagerSetEnabled(value);
+        if (key === 'modeNotes' || key === 'enabled') refreshModeNotes();
+        if (['compactInputTools','chatJumpIcons','enabled','classicComposerControls'].includes(key)) {
+            if(key==='classicComposerControls'){
+                cmuComposerTools.reset();
+                removeDashboardSidebar();
+                document.getElementById(ID.settingsButton)?.remove();
+            }
+            if(key==='enabled') cmuComposerTools.reset();
+            ensureToolbarButton();
+        }
         if (['outputLayout', 'modelUiSkin', 'enabled','characterModelFilter','nativeModelFilter'].includes(key)) scheduleCmuOutputUi();
         if (key === 'showUnavailableIntegrations') syncUnavailableIntegrations();
         if (['memoryUi', 'userNoteUi', 'memoryDraftOverflow', 'enabled'].includes(key)) scheduleCmuMemoryUi();
@@ -10686,6 +11035,9 @@ function cmuMain() {
 
       <div class="sec">제스처 · 입력</div>
       ${qCard(`
+        ${qSwitch('chatJumpIcons', '맨 위·맨 아래 이동 아이콘', '끄면 상단과 원래 위치에서 두 화살표를 모두 숨겨요.')}
+        ${qSwitch('classicComposerControls', '설정·화살표 원래 위치', '톱니를 입력창 아래로 돌리고, 켜 놓은 화살표는 원래 자리에서 표시해요.')}
+        ${qSwitch('compactInputTools', '입력 버튼 3개 합치기', '길게 눌러 도구를 바꾸고, 다음에 한 번 눌러 실행해요. 끄면 세 버튼이 모두 보여요.')}
         ${qSwitch('mobileMenuSwipeZone', '좌우 메뉴 스와이프 존', '입력창 위 투명 영역: → 채팅목록 · ← 우측 메뉴')}
         ${qSwitch('mobileLeftMenuButton', '좌측 메뉴 버튼', '모바일 왼쪽 손잡이로 순정 채팅 목록 열기')}
         ${qSwitch('mobileRightMenuButton', '우측 메뉴 버튼', '모바일 오른쪽 손잡이로 방 설정 패널 열기')}
@@ -11626,12 +11978,665 @@ function cmuMain() {
     const CMU_MEMORY_UI = { layouts: new Map(), drafts: new Map(), raf: 0, pendingUntil: 0, viewportBound: false };
     const CMU_MEMORY_DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], [data-radix-dialog-content], [data-vaul-drawer]';
     const cmuMemoryCompact = value => String(value || '').replace(/\s+/g, '');
+    // Mode-specific user notes, adapted from 크랙 채팅모드별 유저노트 자동변경 2.2.2.
+    // Native editing stays in React's textarea. Presets have a separate local editor.
+    function initModeNotes(isEnabled, followExpansion = () => false) {
+        const page = getPublicWindow();
+        const chatApi = 'https://crack-api.wrtn.ai/crack-gen/v3/chats/';
+        const tracker = 'https://event-gateway.wrtn.ai/v1/track';
+        const art = 'data:image/webp;base64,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';
+        const modes = [
+            ['fablechat_1_0','페이블챗 1.0','F'],
+            ['hyperchat_4_0','하이퍼챗 4.0','H4'],
+            ['hyperchat_3_0','하이퍼챗 3.0','H3'],
+            ['hyperchat_2_0','하이퍼챗 2.0','H2'],
+            ['hyperchat_1_5','하이퍼챗 1.5','H1.5'],
+            ['hyperchat','하이퍼챗 1.0','H1'],
+            ['prochat_2_5','프로챗 2.5','P2.5'],
+            ['prochat_1_0','프로챗 1.0','P1'],
+        ];
+        const names = new Map(modes.map(([key, label]) => [key,label]));
+        const modeKey = token => {
+            const key = cmuNormalizeModelToken(token);
+            if (key === 'hyperchat_1_0') return 'hyperchat';
+            if (key === 'fablechat') return 'fablechat_1_0';
+            return names.has(key) ? key : '';
+        };
+        const room = () => (isEpisodePath() || /^\/episodes\//.test(location.pathname)) ? getChatId() : null;
+        const legacy = () => !!page.__crackModeUserNoteFetchHooked || !!document.getElementById('mun-inline-editor');
+        const available = () => shouldRun() && isEnabled() && !legacy();
+        const validNote = n => n && typeof n.content === 'string' && typeof n.isExtend === 'boolean';
+        const equalNote = (a,b) => !!a && !!b && a.content === b.content && a.isExtend === b.isExtend;
+        const capacity = note => note.isExtend ? 2000 : 500;
+        const notify = message => { if (document.body && available()) showToast(message); };
+        let session = null, ui = null, warned = false;
+        function fresh() {
+            const id = room();
+            if (!id || !available() || !/^[a-zA-Z0-9_-]+$/.test(id)) return null;
+            const owner = cmuAttendOwner();
+            const key = owner ? 'cmu_mode_notes_v1:' + encodeURIComponent(owner) + ':' + id : '';
+            if (session?.id === id && session.key === key) return session;
+            reset();
+            return session = { id, key, server:null, revision:0, controller:null, fetching:null,
+                active:'', queue:Promise.resolve(), request:0, timer:0, click:0, lastSignal:0, manual:0, confirmed:0, writes:new Set() };
+        }
+        function alive(s) {
+            return !!s && session === s && available() && s.id === room() &&
+                (!s.key || s.key === 'cmu_mode_notes_v1:' + encodeURIComponent(cmuAttendOwner()) + ':' + s.id);
+        }
+        function reset() {
+            if (session) {
+                clearTimeout(session.timer);
+                clearTimeout(session.click);
+                session.controller?.abort();
+                session = null;
+            }
+            unmount();
+        }
+        function read(s) {
+            if (!s.key) throw new Error('로그인이 필요합니다.');
+            const state = GM_getValue(s.key, null);
+            if (!state) return { presets:{}, base:null, applied:null };
+            if (state.version !== 1 || !state.presets || typeof state.presets !== 'object') throw new Error('프리셋 저장소 오류');
+            return state;
+        }
+        function write(s,data) {
+            if (!s.key) throw new Error('로그인이 필요합니다.');
+            GM_setValue(s.key,{version:1, presets:data.presets, base:data.base, applied:data.applied, lastMode:data.lastMode || null});
+        }
+        // Read the base from the server, never from a different room or an unsaved draft.
+        // This distinguishes a custom preset from the common note after a reload.
+        function remember(s,note,kind,key='') {
+            if (!alive(s) || !s.key || !validNote(note)) return;
+            const data = read(s);
+            s.server = note;
+            ++s.revision;
+            if (kind === 'preset') {
+                data.applied = { ...note, key };
+            } else if (kind === 'native' || !equalNote(data.applied,note)) {
+                data.base = note;
+                data.applied = null;
+            }
+            if(kind==='native'||kind==='preset'){
+                const id=key || s.active || activeKey();
+                if(names.has(id))data.lastMode=id;
+            }
+            if (Object.keys(data.presets).length || data.lastMode) write(s,data);
+            if (ui?.s === s) {
+                const v = ui;
+                if (!v.touched && !v.dirty && data.applied &&
+                    names.has(data.applied.key) && validNote(data.presets[data.applied.key]) &&
+                    (!s.active || s.active === data.applied.key)) v.key = data.applied.key;
+                try{render(v,!v.dirty);}catch{}
+            }
+        }
+        const rawFetch = page.fetch;
+        async function request(s, note) {
+            if (!s.key || !alive(s)) throw new Error('로그인 상태를 확인하세요.');
+            const controller = s.controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 12000);
+            try {
+                const res = await rawFetch.call(page,chatApi + encodeURIComponent(s.id),{
+                    method:note?'PATCH':'GET', credentials:'include', cache:'no-store',
+                    signal: controller.signal, headers: apiHeaders(),
+                    ...(note ? { body:JSON.stringify({ userNote:{content:note.content, isExtend:note.isExtend} }) } : {}),
+                });
+                if (!res.ok || !alive(s)) throw new Error('노트를 확인할 수 없어요.');
+                const text = res.status === 204 ? '' : await res.text();
+                const payload = text ? cmuAssertPayload(JSON.parse(text)) : null;
+                if (note) return;
+                const data = payload?.data;
+                const parent = data?.story && Object.prototype.hasOwnProperty.call(data.story,'userNote') ? data.story : data;
+                if (!parent || !Object.prototype.hasOwnProperty.call(parent,'userNote')) {
+                    // Some new rooms have a story object but omit the still-empty field.
+                    // Never infer an empty note when a visible native note disagrees.
+                    if (data?.story && !ui?.native?.value && !read(s).base) return {content:'',isExtend:false};
+                    throw new Error('서버 노트 없음');
+                }
+                const n = parent.userNote;
+                if (n != null && typeof n.content !== 'string') throw new Error('노트 형식 오류');
+                return {content:n?.content ?? '', isExtend:!!n?.isExtend};
+            } finally {
+                clearTimeout(timeout);
+                if (s.controller === controller) s.controller = null;
+            }
+        }
+        function load(s) {
+            if (!s.fetching) {
+                const before = s.revision;
+                s.fetching = request(s).then(n => {
+                    if (alive(s) && s.revision === before) remember(s,n,'initial');
+                }).finally(() => { s.fetching = null; });
+            }
+            return s.fetching;
+        }
+        function activeKey() {
+            try {
+                const native = getNativeModelMenuButton();
+                return native && modeKey(native.dataset.crackerModel || native.dataset.chatMode ||
+                    native.dataset.modelToken || compactModelButtonToken(native)) ||
+                    (typeof chuLastModel !== 'undefined' && chuLastModel?.room === room() &&
+                        modeKey(chuLastModel.sig?.split('|')[1])) || '';
+            } catch (_) { return ''; }
+        }
+        function selected(s,key) {
+            if (!alive(s)) return;
+            // A later choice of a new, unsupported model invalidates the older queued choice too.
+            if (!key) {
+                ++s.request;
+                clearTimeout(s.timer);
+                s.active = '';
+                return;
+            }
+            s.active = key;
+            s.lastSignal = Date.now();
+            const order = ++s.request;
+            clearTimeout(s.timer);
+            if (ui?.s === s) { if(!flush(ui))return; try{render(ui);}catch{} }
+            // Collapse a burst of changes and serialize writes. A queued operation
+            // always checks the room and the setting again before it can PATCH.
+            s.timer = setTimeout(() => {
+                s.queue = s.queue.then(async () => {
+                    const current = () => order === s.request && alive(s);
+                    if (!current() || !s.key || !Object.keys(read(s).presets).length) return;
+                    if (s.writes.size) await Promise.allSettled([...s.writes]);
+                    if (!current() || s.writes.size) return;
+                    await load(s);
+                    if (!current() || s.writes.size) return;
+                    const state = read(s);
+                    const preset = state.presets[key] || state.base;
+                    if (!validNote(preset) || !s.server) return;
+                    // A blank common default must never erase a populated note.
+                    if (!state.presets[key] && !preset.content) return;
+                    const note = {content:preset.content, isExtend:followExpansion() ? preset.isExtend : s.server.isExtend};
+                    if (note.content.length > capacity(note)) {
+                        notify('노트가 현재 '+capacity(note)+'자 한도를 넘어서 적용하지 않았어요. 저장한 원문은 유지돼요.');
+                        return;
+                    }
+                    if (equalNote(note,s.server)) {
+                        remember(s,note,'preset',key);
+                        return;
+                    }
+                    const before = s.revision;
+                    await request(s,note);
+                    if (!alive(s) || before !== s.revision) return;
+                    remember(s,note,'preset',key);
+                    if (current()) notify(names.get(key) + ' 유저노트 적용됨');
+                }).catch(() => {
+                    if (alive(s) && order === s.request) notify('유저노트 적용 실패 · 연결과 글자 수를 확인해 주세요.');
+                });
+            },280);
+        }
+        function inspect(method,url) {
+            if (!isEnabled() || !shouldRun() || !room()) return '';
+            const type = String(method || 'GET').toUpperCase();
+            const path = String(url || '').split(/[?#]/,1)[0].replace(/\/$/,'');
+            if (type === 'POST' && path === tracker) return 'mode';
+            if (type === 'PATCH' && path === chatApi + encodeURIComponent(room())) return 'native';
+            return '';
+        }
+        function observe(kind,body,result) {
+            const s = fresh();
+            if (!s || !kind) return;
+            // Clone in the first response callback before the site consumes its body.
+            const saved = kind === 'native' ? result.then(async reply => {
+                if (!reply?.ok) return false;
+                if (reply.status !== 204 && reply.clone) {
+                    const text = await reply.clone().text();
+                    if (text) cmuAssertPayload(JSON.parse(text));
+                }
+                return true;
+            }).catch(()=>false) : null;
+            const serial = kind==='native' ? ++s.manual : 0;
+            const pending = Promise.resolve(body).then(async value => {
+                if (!alive(s)) return;
+                const json = typeof value === 'string' ? JSON.parse(value) : value;
+                if (kind === 'mode') {
+                    for (const item of (Array.isArray(json)?json:[json])) {
+                        if (item?.eventName !== 'select_chat_mode_btn') continue;
+                        const props = item.eventProperties;
+                        const id = props?.chat_id || props?.episode_id;
+                        if (!id || id === s.id) selected(s,modeKey(props?.chat_mode));
+                    }
+                } else if (json?.userNote && typeof json.userNote.content === 'string') {
+                    const modeAtSave = s.active || activeKey();
+                    ++s.request; ++s.revision;
+                    clearTimeout(s.timer); clearTimeout(s.click);
+                    // Issued server writes may already have arrived. Cancel locally and
+                    // never re-submit an automatic update to race a manual save.
+                    s.controller?.abort();
+                    if (!await saved || !alive(s) || serial < s.confirmed) return;
+                    s.confirmed=serial;
+                    const n = json.userNote;
+                    remember(s,{content:n.content,isExtend:!!(n.isExtend ?? s.server?.isExtend)},'native',modeAtSave);
+                }
+            }).catch(() => {});
+            if (serial) {
+                s.writes.add(pending);
+                pending.then(()=>s.writes.delete(pending));
+            }
+        }
+        // Observe only the two exact endpoints. Leave the application's promise,
+        // headers and body untouched. Our own PATCH uses the captured fetch.
+        if (typeof rawFetch === 'function') {
+            try {
+                page.fetch = function(input,init) {
+                    let kind,body;
+                    try {
+                        kind = inspect(init?.method || input?.method, input?.url || input?.href || input);
+                        if (kind) {
+                            body = init?.body;
+                            if (body === undefined && input?.clone) body = input.clone().text().catch(()=>null);
+                        }
+                    } catch(_) {}
+                    const result = rawFetch.apply(this, arguments);
+                    if (kind) {
+                        try { observe(kind,body,result); } catch(_) {}
+                    }
+                    return result;
+                };
+                cmuOwnMethod(page,'fetch',rawFetch);
+            } catch(_) {}
+        }
+        // If event tracking is unavailable, only use the compact picker when
+        // the site's own button actually changed to the requested model.
+        cmuListen(document,'click', e => {
+            const row = e.target?.closest?.('[data-cmu-choice-key][data-cmu-choice-part="row"]');
+            if (!row || row.hasAttribute('data-cmu-choice-current')) return;
+            const s = fresh(), key = modeKey(row.dataset.cmuChoiceKey);
+            if (!s || !key) return;
+            clearTimeout(s.click);
+            const order = s.request;
+            s.click = setTimeout(() => {
+                if (alive(s) && order === s.request && activeKey() === key &&
+                    !(s.active === key && Date.now() - s.lastSignal < 1000)) selected(s,key);
+            },300);
+        },true);
+        function flush(v) {
+            if (!v?.dirty) return true;
+            clearTimeout(v.timer);
+            try {
+                const data = read(v.s);
+                if (!data.base) data.base = v.s.server;
+                data.presets[v.key] = {content:v.editor.value, isExtend:v.extended ?? v.s.server.isExtend};
+                write(v.s,data);
+                v.dirty = false;
+                if (ui===v) {try{render(v);}catch{}}
+                return true;
+            } catch(_) {
+                v.status.textContent='저장 실패 · 내용을 복사해 두세요.';
+                return false;
+            }
+        }
+        function icon(button,key) {
+            button.replaceChildren();
+            if (!key) {
+                button.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M8 3v18m3-13h5m-5 4h4"/></svg>';
+                return;
+            }
+            const token = cmuModelMetaByLabel(names.get(key))?.token || key;
+            const info = cmiModelIconInfo(token);
+            const fallback = modes.find(m=>m[0]===key)[2];
+            const img = document.createElement('img');
+            img.alt = '';
+            img.draggable = false;
+            let index = 0;
+            img.onerror = () => {
+                if (info.sources[++index]) img.src=info.sources[index];
+                else if (button.firstChild===img) button.textContent=fallback;
+            };
+            button.append(img);
+            img.src = info.sources[0] || '';
+        }
+        function render(v, change = false) {
+            const {s,root,editor,key,tabs,status,back,importer} = v;
+            const data = s.server ? read(s) : null;
+            const active = s.active || data?.applied?.key || data?.lastMode || '';
+            const current = tabs.firstElementChild;
+            if (current.dataset.model !== active) {
+                current.dataset.model = active;
+                icon(current,active);
+            }
+            for (const btn of tabs.children) {
+                const k = btn.dataset.noteKey;
+                btn.setAttribute('aria-pressed',String(k===key));
+                btn.toggleAttribute('data-saved',!!k && !!data?.presets[k]);
+                btn.toggleAttribute('data-applied',!!k && k === data?.lastMode && equalNote(s.server,data.applied || data.base));
+                btn.disabled = !!k && !s.server;
+                const name = k ? names.get(k) : '현재 노트' + (active ? ' · ' + names.get(active) : '');
+                btn.title = name;
+                btn.setAttribute('aria-label',name);
+            }
+            importer.disabled = !s.server;
+            root.toggleAttribute('data-cmu-notes-preset',!!key);
+            editor.hidden = !key;
+            back.hidden = !key;
+            const preset = key && (data?.presets[key] || data?.base || s.server);
+            if (key && change) {
+                editor.value = preset.content;
+                v.extended = preset.isExtend;
+                editor.maxLength = capacity(preset);
+                editor.placeholder = names.get(key) + ' 노트를 적어 주세요';
+                editor.setAttribute('aria-label',names.get(key)+' 유저노트');
+                editor.scrollTop = 0;
+            }
+            const name = key ? names.get(key) : '현재 노트';
+            v.name.textContent = name;
+            status.textContent = !s.server ? (s.key?'불러오는 중':'로그인 필요') : !key ?
+                (active ? names.get(active) : '공통 노트') :
+                editor.value.length > editor.maxLength ? '글자 수 초과' :
+                (v.dirty?'저장 중':data.presets[key]?'저장됨':'공통')+' · '+editor.value.length+'/'+editor.maxLength;
+        }
+        function choose(v,key) {
+            if (ui!==v || !alive(v.s) || (key && (!names.has(key) || !v.s.server))) return;
+            v.touched=true;
+            if (!flush(v)) return;
+            v.key=key;
+            render(v,true);
+        }
+        async function importFile(v,file) {
+            if (!file || ui!==v || !alive(v.s) || !flush(v) || !v.s.server) return;
+            try {
+                if (file.size > 180000) throw new Error();
+                const backup = JSON.parse(await file.text());
+                if (backup?.format!=='crack-mode-notes-2.2.2' || !backup.presets) throw new Error();
+                if (backup.room !== v.s.id) return notify('이 방의 노트 파일을 선택해 주세요.');
+                if (!alive(v.s) || ui!==v || !flush(v)) return;
+                const data = read(v.s);
+                let count = 0;
+                for (const [key] of modes) {
+                    const n = backup.presets[key];
+                    if (!validNote(n) || n.content.length > 4000 || data.presets[key]) continue;
+                    data.presets[key] = {content:n.content, isExtend:n.isExtend};
+                    count++;
+                }
+                if (!count) return notify('새로 가져올 프리셋이 없어요.');
+                if (!window.confirm('이 방의 프리셋 ' + count + '개를 가져올까요? 기존에 편집한 프리셋은 그대로 유지돼요.')) return;
+                if (!alive(v.s) || ui!==v) return;
+                if (!data.base) data.base = v.s.server;
+                write(v.s,data);
+                render(v,true);
+                notify('프리셋 ' + count + '개 가져옴');
+            } catch(_) { notify('노트 파일과 저장 공간을 확인해 주세요.'); }
+        }
+        function unmount() {
+            if (!ui) return;
+            const v = ui;
+            ui=null;
+            flush(v);
+            for (const el of [v.strip,v.editor,v.back]) el.remove();
+            for (const [node,attr] of v.marks) node.removeAttribute(attr);
+            v.root.removeAttribute('data-cmu-notes-preset');
+            v.native.removeEventListener('input',v.writing);
+            for (const event of ['pointerdown','click','submit']) v.root.removeEventListener(event,v.guard,true);
+        }
+        function mount(s,root,native) {
+            const strip = document.createElement('section');
+            strip.className='cmu-notes-strip';
+            strip.innerHTML=`<div class="cmu-notes-tabs" role="group" aria-label="모델별 유저노트"></div>
+              <div class="cmu-notes-info"><span class="cmu-notes-label"></span><span class="cmu-notes-state" role="status"></span>
+                <button type="button" class="cmu-notes-import" title="기존 노트 가져오기" aria-label="기존 노트 가져오기">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4M12 3v12m-5-5 5 5 5-5"/></svg></button>
+                <input type="file" accept=".json,application/json" hidden></div>`;
+            const tabs=strip.firstElementChild;
+            const editor=document.createElement('textarea');
+            editor.hidden=true;
+            editor.className='cmu-notes-editor';
+            editor.spellcheck=native.spellcheck;
+            const buttons = [...root.querySelectorAll('button')];
+            const save = buttons.find(btn=> /^(수정|저장|확인|완료|수정하기|저장하기)$/.test(cmuMemoryCompact(btn.textContent))) ||
+                buttons.find(btn=>btn.getAttribute('type')==='submit' && btn.form);
+            const back=document.createElement('button');
+            back.type='button';
+            back.className='cmu-notes-back';
+            back.hidden=true;
+            back.textContent='저장하고 현재 노트로 돌아가기';
+            const v = ui = { s, root, native, strip, tabs, editor, save, back, marks:[], key:'', dirty:false, timer:0,
+                name:strip.querySelector('.cmu-notes-label'),status:strip.querySelector('.cmu-notes-state'),
+                importer:strip.querySelector('.cmu-notes-import'), touched:false };
+            const mark = (node,attr) => {
+                if (!node || node.hasAttribute(attr)) return;
+                node.setAttribute(attr,'');
+                v.marks.push([node,attr]);
+            };
+            const title = [...root.querySelectorAll('h1,h2,h3,[role="heading"],[data-radix-dialog-title],span,div,p')].find(el =>
+                /^(유저노트|유저노트편집|유저노트수정)$/.test(cmuMemoryCompact(el.textContent)) && !el.querySelector('button'));
+            mark(title,'data-cmu-notes-title');
+            mark(root,'data-cmu-notes-root');
+            mark(native,'data-cmu-notes-native');
+            if (native.parentElement!==root) mark(native.parentElement,'data-cmu-notes-fields');
+            mark(save,'data-cmu-notes-save');
+            for(const sw of root.querySelectorAll('[role=switch],input[type=checkbox]')) mark(sw,'data-cmu-notes-switch');
+            for(const [k] of [[''],...modes]) {
+                const btn=document.createElement('button');
+                btn.dataset.noteKey=k;
+                btn.type='button';
+                if(k) icon(btn,k);
+                btn.onclick=()=>choose(v,k);
+                tabs.append(btn);
+            }
+            native.before(strip);
+            native.after(editor);
+            (save || editor).after(back);
+            const file=strip.querySelector('input');
+            v.importer.onclick=()=>file.click();
+            file.onchange=()=>{ const f=file.files?.[0];file.value='';importFile(v,f); };
+            back.onclick=()=>choose(v,'');
+            // An asynchronous GET must never switch away from a native draft being typed.
+            v.writing=()=>{v.touched=true;};
+            native.addEventListener('input',v.writing);
+            editor.oninput=()=>{
+                if (!v.key || v!==ui || !alive(s)) return;
+                v.dirty=true;
+                clearTimeout(v.timer);
+                v.timer=setTimeout(()=>flush(v),230);
+                v.status.textContent='저장 중 · '+editor.value.length+'/'+editor.maxLength;
+            };
+            v.guard = e => {
+                if (!v.key || ui!==v) return;
+                const element=e.target?.closest?.('button,[role=switch],input[type=checkbox]');
+                if (e.type==='submit' || element && (element===save || element.hasAttribute('data-cmu-notes-switch'))) {
+                    e.preventDefault();e.stopImmediatePropagation();flush(v);
+                }
+            };
+            for (const event of ['pointerdown','click','submit']) root.addEventListener(event,v.guard,true);
+            s.active = activeKey() || s.active;
+            render(v);
+            if (s.key) {
+                s.queue=s.queue.then(()=>alive(s) && ui===v && load(s)).catch(()=>{
+                    if (ui===v && alive(s)) {
+                        v.status.textContent='조회 실패 · 다시 열어 주세요';
+                    }
+                });
+            }
+        }
+        function refresh() {
+            try {
+                if (!shouldRun() || !isEnabled() || !room() || legacy()) {
+                    reset();
+                    if (!warned && shouldRun() && isEnabled() && room() && legacy() && document.body) {
+                        warned=true;
+                        showToast('기존 유저노트 확장 프로그램을 끄고 새로고침해 주세요.');
+                    }
+                    return;
+                }
+                let root = findCmuOpenUserNoteDialog() || [...document.querySelectorAll(CMU_MEMORY_DIALOG_SELECTOR)]
+                    .find(el=>!el.hidden && !el.matches('[aria-hidden="true"],[data-state="closed"]') && el.querySelector('textarea') &&
+                        (cmuMemoryDialogKind(el)==='note' || /반드시\s*기억해\s*줬으면/.test(el.textContent)));
+                if (!root) {
+                    // The older inline editor has no dialog role. Require both the
+                    // original placeholder and a note-specific heading or explanation.
+                    for (const field of document.querySelectorAll('textarea[placeholder*="잊으면"],textarea[placeholder*="추가하고 싶은 설정"],textarea[aria-label*="유저노트"]')) {
+                        if (field.closest('[hidden],[aria-hidden="true"],[data-state="closed"],#cmu-settings-panel,.cmu-notes-editor')) continue;
+                        const panel = field.closest('.flex.flex-col.gap-3, .flex.flex-col.gap-5');
+                        if (panel && /유저\s*노트|반드시\s*기억해\s*줬으면/.test(panel.textContent) && (field.getClientRects().length || (ui?.native===field && panel.getClientRects().length))) {
+                            root = panel;
+                            break;
+                        }
+                    }
+                }
+                const native=root?.querySelector('textarea:not(.cmu-notes-editor):not([data-mun-preset-editor])');
+                if (!native || native.matches('.__chat_input_textarea,[placeholder*="메시지 보내기"]')) {
+                    if (session && session.id!==room()) reset();
+                    else unmount();
+                    return;
+                }
+                const s=fresh();
+                if (!s) { reset(); return; }
+                if (ui?.native===native && ui.root===root && ui.strip.isConnected && ui.editor.isConnected && ui.back.isConnected) return;
+                unmount();
+                mount(s,root,native);
+            } catch (_) { reset(); }
+        }
+        cmuListen(window,'pagehide',()=>flush(ui),true);
+        cmuListen(document,'visibilitychange',()=>{if (document.hidden) flush(ui);});
+        CMU_RESOURCES.cleanups.push(reset);
+        addStyle(`
+            html body [data-cmu-notes-root] {
+                --cmu-note-ink:#214c6a; --cmu-note-blue:#0984bf;
+                color-scheme:light!important; color:var(--cmu-note-ink)!important;
+                background:radial-gradient(ellipse at 88% 0,#fafcff 0%,transparent 42%),linear-gradient(155deg,#d9f4ff,#f2faff 47%,#e2f5ff)!important;
+                border:1px solid #b3e5fa!important; border-radius:22px!important;
+                box-shadow:0 0 0 2px #ebfbff77 inset,0 0 23px #60dcff40,0 9px 32px #0c3d5425!important;
+                box-sizing:border-box!important; padding:clamp(11px,3.7vw,22px)!important;
+                gap:10px!important; max-width:calc(100vw - 16px)!important;
+                overflow-x:hidden!important; overflow-y:auto!important; scrollbar-width:thin; scrollbar-color:#aad9ed transparent;
+                font-family:GMarketSans,"Noto Sans KR",system-ui,sans-serif!important;
+            }
+            html body [data-cmu-notes-root] :is(div,p,span,label,h1,h2,h3,button,section,form) {
+                color:inherit!important; border-color:#bde0f0!important; box-sizing:border-box!important;
+                min-width:0; max-width:100%;
+            }
+            html body [data-cmu-notes-root] :is(div,p,span,label,section,form):not([role=switch], [role=switch] *) {
+                background-color:transparent!important;
+            }
+            html body [data-cmu-notes-root] [data-cmu-notes-title] {
+                display:flex!important;align-items:center;gap:8px;font-family:inherit!important;
+                font-size:17px!important; font-weight:700!important;line-height:1.35!important;
+                color:#174a70!important;letter-spacing:-.35px;
+            }
+            html body [data-cmu-notes-root] [data-cmu-notes-title]::before {
+                content:"";width:45px;height:38px;flex:0 0 45px;display:block;
+                background:url("${art}") center/contain no-repeat;
+            }
+            html body [data-cmu-notes-root] :is(p,[data-radix-dialog-description]) {
+                font-size:12px!important; line-height:1.5!important;color:#4a718e!important;
+                word-break:keep-all;overflow-wrap:anywhere;margin-block:0!important;
+            }
+            html body [data-cmu-notes-root] button:not([role=switch]) {
+                background:transparent!important;cursor:pointer;touch-action:manipulation;
+            }
+            html body [data-cmu-notes-root] :is(button,textarea):focus-visible {
+                outline:2px solid #38bcf4!important;outline-offset:1px!important;
+            }
+            html body [data-cmu-notes-root] [data-cmu-notes-fields] {
+                min-height:0!important;max-height:none!important;height:auto!important;
+                overflow-x:hidden!important;overscroll-behavior:contain;gap:0!important;
+                display:flex!important;flex-direction:column!important;align-items:stretch!important;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-strip {
+                display:flex!important;flex-direction:column;flex:0 0 auto;width:100%;min-width:0;
+                margin:0!important;padding:0!important;gap:1px;line-height:1;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs {
+                display:flex;align-items:center;gap:clamp(3px,1vw,7px);padding:4px 2px;min-width:0;
+                width:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;
+                touch-action:pan-x;-webkit-overflow-scrolling:touch;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs::-webkit-scrollbar {display:none}
+            html body [data-cmu-notes-root] .cmu-notes-tabs button {
+                position:relative;display:flex;align-items:center;justify-content:center;flex:1 0 29px;
+                min-width:29px;max-width:46px;height:36px;min-height:36px;margin:0!important;padding:0!important;
+                background:#ffffffda!important;border-radius:12px!important;
+                border:1px solid #c8e7f6!important;box-shadow:0 2px 4px #2456790b;
+                color:#275a75!important;font:600 10px/1 system-ui,sans-serif!important;touch-action:pan-x;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs button:first-child {margin-right:5px!important}
+            html body [data-cmu-notes-root] .cmu-notes-tabs button:first-child[data-model]:not([data-model=""])::before {
+                content:"";position:absolute;bottom:2px;right:2px;width:6px;height:6px;background:#40c3a8;
+                box-shadow:0 0 0 1px #fff;border-radius:50%;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs button:first-child::after {
+                position:absolute;content:"";right:-6px;width:1px;height:20px;background:#addcf0;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs button img {
+                display:block!important; width:21px!important;height:21px!important;object-fit:contain!important;
+                border-radius:0!important;filter:none!important;background:none!important;pointer-events:none;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs button[data-applied]::after {
+                content:'✓';position:absolute;right:0;top:0;font:700 10px/12px sans-serif;
+                width:12px;height:12px;text-align:center;color:#fff;background:#008e9c;border-radius:50%;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs button[data-saved]::before {
+                content:"";position:absolute;right:2px;top:2px;width:5px;height:5px;border-radius:100%;
+                background:#14a4de;box-shadow:0 0 0 1px #fff,0 0 4px #67e3ff;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-tabs button[aria-pressed=true] {
+                background:linear-gradient(150deg,#fff,#b7edff)!important;
+                border-color:#36bbef!important;box-shadow:0 0 0 1px #73d9fb,0 0 8px #3ccfff87;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-info {
+                display:flex;align-items:center;gap:6px;line-height:1.35;
+                font-size:11px;min-height:29px;padding:0 1px 3px;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-info .cmu-notes-label {
+                font-size:12px;color:#0b6897!important;font-weight:500;line-height:1.45;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-info .cmu-notes-state {
+                margin-inline-start:auto;font-weight:400;color:#4d718e!important;text-align:right;font-size:11px;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-info button.cmu-notes-import {
+                display:grid!important;place-items:center;flex:0 0 30px;width:30px;height:28px;
+                border:0!important;padding:0;margin:0;color:#167ba7!important;
+            }
+            html body [data-cmu-notes-root] .cmu-notes-info input[type=file]{display:none!important}
+            html body [data-cmu-notes-root] :is([data-cmu-notes-native],.cmu-notes-editor) {
+                background:white!important;color:#1c3447!important;caret-color:#008bcb!important;
+                -webkit-text-fill-color:#1c3447!important;line-height:1.73!important;
+                font:400 15px/1.73 GMarketSans,"Noto Sans KR",system-ui,sans-serif!important;
+                border:1px solid #acddf3!important;border-radius:15px!important;
+                padding:13px 14px!important;box-shadow:0 2px 5px #3795bf0c inset,0 3px 8px #7bccec12!important;
+                display:block!important;box-sizing:border-box!important;width:100%!important;
+                flex:1 1 auto!important;min-height:min(150px,25dvh)!important;height:clamp(110px,41dvh,440px)!important;
+                max-height:none!important;resize:none!important;overflow:auto!important;
+                scrollbar-width:thin;scrollbar-color:#aad9ed transparent;touch-action:auto!important;
+                user-select:text!important;-webkit-user-select:text!important;overscroll-behavior:contain;
+            }
+            html body [data-cmu-notes-root] :is([data-cmu-notes-native],.cmu-notes-editor)::placeholder {
+                color:#7391a7!important;-webkit-text-fill-color:#7391a7!important;
+            }
+            html body [data-cmu-notes-root] :is([data-cmu-notes-save],button.cmu-notes-back) {
+                display:flex!important;align-items:center;justify-content:center;
+                border:1px solid #7cdae9!important;background:linear-gradient(103deg,#9ce8fc,#b3deff)!important;
+                color:#124b70!important;border-radius:14px!important;box-shadow:0 3px 12px #51dbff45;
+                width:100%!important;min-height:40px;padding:9px 12px!important;
+                font:500 14px/1.4 GMarketSans,system-ui,sans-serif!important;
+                letter-spacing:-.2px;white-space:normal;word-break:keep-all;
+            }
+            html body [data-cmu-notes-root] [data-cmu-notes-save]:disabled {
+                color:#6589a1!important;border-color:#c8dfee!important;background:#dfedf7!important;box-shadow:none!important;opacity:1;
+            }
+            html body [data-cmu-notes-root][data-cmu-notes-preset] :is([data-cmu-notes-native],[data-cmu-notes-save]),
+            html body [data-cmu-notes-root] :is(button.cmu-notes-back,.cmu-notes-editor)[hidden] {display:none!important}
+            html body [data-cmu-notes-root][data-cmu-notes-preset] [data-cmu-notes-switch] {pointer-events:none!important;opacity:.45!important}
+            @media(max-height:480px) {
+                html body [data-cmu-notes-root] {padding:8px 12px!important;gap:5px!important}
+                html body [data-cmu-notes-root] [data-cmu-notes-title]::before {width:30px;height:24px;flex-basis:30px}
+                html body [data-cmu-notes-root] [data-radix-dialog-description] {display:none!important}
+            }
+        `);
+        refresh();
+        return refresh;
+    }
+
     function renderSettingsMemoryPage() {
         return qPage('memory', `
       <div class="sec">대화 프로필</div>
       ${qCard(qSwitch('profileManager', '프로필 매니저', '키워드 검색·보관함·메모 관리 · 독립판은 먼저 꺼 주세요'))}
           <div class="sec">요약메모리 · 유저노트 UI</div>
+          ${qCard(qSwitch('modeNotes', '채팅모드별 유저노트 자동변경', '스토리에서 모델을 바꾸면 해당 모델에 저장한 노트를 적용해요. 유저노트 단독판은 먼저 꺼 주세요.'))}
           ${qCard(qSwitch('memoryUi', '요약메모리 UI 확대', '장기기억 · 단기기억 · 관계도 · 목표의 편집 공간과 스크롤 개선'))}
+          ${qCard(qSwitch('modeNoteExpansion', '노트 확장 여부도 함께 전환', '기본은 꺼짐. 켜면 프리셋에 저장된 확장 설정도 서버에 적용해요. 이용 비용을 먼저 확인해 주세요.'))}
           ${qCard(qSwitch('userNoteUi', '유저노트 UI 확대', '넓은 편집 공간 · 키보드와 폴드 화면 크기에 맞춰 조절'))}
           <div class="sec">메모리 임시 작성</div>
           ${qCard(qSwitch('memoryDraftOverflow', '300자 초과 임시 작성', '최대 5,000자까지 작성 · 300자 이하로 줄여야 저장 가능'))}
@@ -11738,6 +12743,7 @@ function cmuMain() {
     }
     function syncCmuMemoryUi() {
         CMU_MEMORY_UI.raf = 0;
+        refreshModeNotes();
         const enabled = shouldRun() && settings.enabled !== false;
         const candidates = enabled && (settings.memoryUi || settings.userNoteUi || settings.memoryDraftOverflow)
             ? [...document.querySelectorAll(CMU_MEMORY_DIALOG_SELECTOR)].filter(d => d.getAttribute('data-state') !== 'closed' && d.getAttribute('aria-hidden') !== 'true') : [];
@@ -15065,8 +16071,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (!shell)
             return;
         ensurePositioned(shell);
+        if(!shell.hasAttribute('data-cmu-heart-host') && isChatRoomPath())cmuComposerTools.bind(input,findToolbarInfo(input)?.toolbar);
         const useDashboardInfo = !!settings.dashboard;
-        const useDashboardSidebar = !!settings.dashboardSidebar && hasMiniSidebarButtons();
+        const useDashboardSidebar = isChatRoomPath() && (!settings.classicComposerControls || !!settings.dashboardSidebar); // Settings must remain reachable even with shortcuts off.
         if (useDashboardSidebar)
             ensureDashboardSidebar(shell, input);
         else
@@ -17598,7 +18605,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         return b;
     }
     function ensureDashboardSidebar(shell, input = findChatInput()) {
-        if (!isChatRoomPath() || !shell || !hasMiniSidebarButtons()) {
+        if (!isChatRoomPath() || !shell) {
             removeDashboardSidebar();
             return;
         }
@@ -17645,7 +18652,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             DASH_SIDE.btns = buttons;
             content.append(buttons.modelButton, buttons.themeButton, buttons.episodeModeButton, buttons.inputWrapperButton, buttons.shortcutSorterButton, buttons.pinsetButton, buttons.guideButton, buttons.profileButton, buttons.profileBoxButton, buttons.noteButton, buttons.proseStyleButton, buttons.outputButton, buttons.summaryButton, buttons.imageButton, buttons.archiveButton, buttons.roomBackgroundButton, buttons.scenePainterButton, buttons.wishManagerButton, buttons.sceneBlurButton, buttons.startButton, buttons.loreButton, buttons.translatorButton, buttons.aiSummaryButton, buttons.gptAdvisorButton, buttons.aiWriterButton, buttons.gameHudButton);
             bar.append(content);
+            if(!settings.classicComposerControls) {
+                document.getElementById('chud-utility-actions')?.remove();
+                bar.append(cmuBarExtras());
+            }
         }
+        bar.toggleAttribute('data-cmu-side-off',!settings.dashboardSidebar);
+        if(!settings.classicComposerControls && !document.getElementById('chud-utility-actions'))bar.append(cmuBarExtras());
+        const actions=document.getElementById('chud-utility-actions');
+        actions?.toggleAttribute('data-cmu-arrows-off',!settings.chatJumpIcons || settings.enabled===false);
         if (bar.parentElement !== shell)
             shell.insertBefore(bar, shell.firstChild || null);
         DASH_SIDE.el = bar;
@@ -17791,6 +18806,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
       #chud-model-btn .chud-model-img {object-fit:contain;flex-shrink:0}
     `);
     function removeDashboardSidebar() {
+        document.getElementById('chud-utility-actions')?.remove();
         cmuResetSideModelTracking();
         closeCompactModelPicker({ closeNative: true });
         document.getElementById(ID.dashboardSidebar)?.remove();
@@ -17899,6 +18915,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return;
         }
         const scrollTop = Math.max(0, Number(input.scrollTop) || 0);
+        // The optional icons follow the input scroll. The gear must not be clipped off.
+        const actions=document.getElementById('chud-utility-actions');
+        const target=document.getElementById(scrollTop>2?ID.toolbarWrapper:ID.dashboardSidebar);
+        shell.toggleAttribute('data-cmu-draft-scrolled',scrollTop>2);
+        if(actions && target && actions.parentElement!==target) target.appendChild(actions);
         applyDashboardBarScroll(document.getElementById(ID.dashboardSidebar), scrollTop);
         applyDashboardBarScroll(document.getElementById(ID.dashboard), scrollTop);
         syncCmuQuickButtons();
@@ -17909,6 +18930,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         DASH_SCROLL.raf = requestAnimationFrame(syncDashboardBarsToInputScroll);
     }
     function stopDashboardScrollSync() {
+        DASH_SCROLL.shell?.removeAttribute('data-cmu-draft-scrolled');
         if (DASH_SCROLL.input) {
             DASH_SCROLL.input.removeEventListener('scroll', scheduleDashboardScrollSync);
         }
@@ -23881,6 +24903,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (inlineDirty)
             ensureInlineBlocks(input || findChatInput());
         // A native trigger can be replaced within the composer's 900ms heal cooldown.
+        if (composerDirty) cmuComposerTools.change();
         if (composerDirty || headerDirty) { CMU_ADDONS.modelHider?.sync(); cmuSyncModelMoved(); }
         if (headerDirty) {
             markGlobalHeader();
@@ -24165,6 +25188,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 }
                 scheduleAnimatedThumbState(node);
                 cmuRouterCollectMessageNode(node);
+                if(node.isConnected){
+                    cmuComposerTools.scanJump(node);
+                    if(settings.modeNotes && (node.matches?.('textarea[placeholder*="잊으면"],textarea[placeholder*="추가하"]') ||
+                        node.querySelector?.('textarea[placeholder*="잊으면"],textarea[placeholder*="추가하"]')))scheduleCmuMemoryUi();
+                }
                 if (cmuNodeTouchesComposer(node)) {
                     CMU_DOM_ROUTER.composerDirty = true;
                     dirty = true;
@@ -25064,6 +26092,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (routeKey === location.href)
             return;
         routeKey = location.href;
+        cmuComposerTools.reset();
+        refreshModeNotes();
         closeCompactModelPicker({ closeNative: false });
         CMU_SHORTCUT_EDITOR.sync();
         CMU_KEYBOARD_COMPOSER.reset();
@@ -25188,7 +26218,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
         const insidePanel = path.includes(panel) || !!e.target?.closest?.(`#${ID.panel}`);
         const toolbar = document.getElementById(ID.toolbarWrapper);
-        const insideButton = (toolbar && path.includes(toolbar)) || !!e.target?.closest?.(`#${ID.toolbarWrapper}`);
+        const insideButton = (toolbar && path.includes(toolbar)) || !!e.target?.closest?.(`#${ID.toolbarWrapper}, #${ID.settingsButton}`);
         const actionNode = e.target?.closest?.('[data-action]');
         const actionSig = actionNode
             ? `${actionNode.dataset.action || ''}|${actionNode.dataset.key || ''}|${actionNode.dataset.index || ''}|${actionNode.dataset.tab || ''}`
@@ -36821,6 +37851,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
     cacBindFallbackStartListeners();
     cacBindStorageListener();
     watchDashboardGenerateDone();
+    const refreshModeNotes = initModeNotes(() => shouldRun() && settings.enabled !== false && !!settings.modeNotes, () => settings.modeNoteExpansion === true);
     cmiInstallDeleteHooks();
     applyState();
     installCmuUserNoteStateWatch();
@@ -36852,6 +37883,8 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
         CMU_DRAFT.verifyToken += 1;
         const safely = fn => { try { fn(); } catch (_) { } };
         safely(cmuResetSideModelTracking);
+        safely(cmuComposerTools.reset);
+        safely(refreshModeNotes);
         safely(cmuProfileManagerStop); safely(cmuReleaseHeaders);
         safely(restoreGlobalHeaderShellLayout);
         safely(cmuDisposeResources);
@@ -36905,7 +37938,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4164_BOOT_PENDING__;
+        delete page.__CMU_4170_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

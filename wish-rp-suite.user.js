@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.129
+// @version      0.5.130
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -28,6 +28,8 @@
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
+
+/* 0.5.130 · 입력창에 주입·교정·연결 상태를 표시하는 하트와 Muse Writer의 GPT 브리지 연결을 추가합니다. */
 
 /* 0.5.129 · 정리 완료와 주의 건수를 한 줄로 표시하고 저장 내역과 보류 안내를 유지합니다. */
 /* 0.5.128 · 전송 준비 안내는 한 번만 표시하고 정리 보류와 실제 오류를 구분합니다. */
@@ -853,7 +855,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.129'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.130'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -48580,7 +48582,7 @@ function managerFallbackAnchor() {
 
   window.__WISH_RP_MANAGER_AI_BRIDGE__=Object.freeze({
     status(){
-      if(WSUITE.host?.connectionManaged()){const info=WSUITE.host.connectionInfo(),provider=info.provider==='ai-studio'?'gemini':info.provider;return {provider,model:info.model,models:(AI_SUMMARY_PROVIDER_MODELS[provider]||[]).map(row=>({...row})),ready:WSUITE.host.aiReady()};}
+      if(WSUITE.host?.connectionManaged()){const info=WSUITE.host.connectionInfo(),provider=info.provider==='ai-studio'?'gemini':info.provider;return {museWriter:true,provider,model:info.model,models:(AI_SUMMARY_PROVIDER_MODELS[provider]||[]).map(row=>({...row})),ready:WSUITE.host.aiReady()};}
       const settings=aiFeatureSettings(loadAiSummarySettings(),'utility');
       const provider=settings.provider,model=settings.models?.[provider]||'';
       return {provider,model,models:(AI_SUMMARY_PROVIDER_MODELS[provider]||[]).map(row=>({...row})),ready:provider==='openai'||!!readAiSecret(provider)};
@@ -50168,7 +50170,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.129-suite';
+  const SCRIPT_VERSION = '0.5.130-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -51829,6 +51831,7 @@ function normalizeAiKey(value) {
       if(wait.reason==='connection'){
         const status=await request(link,'/api/status');
         if(!status.connected)throw fail('브리지 관리 화면에서 ChatGPT 계정 연결을 확인해 주세요.');
+        WishHeart.bridge(false);
         return status.settings?.paused===false?'ready':'waiting';
       }
       if(!/^[A-Za-z0-9_-]{16,100}$/.test(wait.jobId||''))throw fail('확인할 브리지 요청 번호가 올바르지 않습니다.');
@@ -54182,10 +54185,15 @@ async function callAiProvider(settings,systemPrompt,userPrompt,options={}){
           if(cfg.provider==='firebase')return callFirebaseAi(cfg,systemPrompt,userPrompt,attempt);
           return callGoogleAiStudio(cfg,systemPrompt,userPrompt,attempt);
         });
+        if(cfg.provider==='gpt-bridge')WishHeart.bridge(false);
         const outputReason=result.raw?.candidates?.[0]?.finishReason||result.raw?.choices?.[0]?.finish_reason||result.raw?.stop_reason||(nativeOpenAi?(result.raw?.incomplete_details?.reason||result.raw?.status):'')||result.finishReason;
         if(WishRecoveryPolicy.outputReason(outputReason))throw WishRecoveryPolicy.outputError(outputReason);
         return {...result,text:cleanAiGeneratedText(result.text),diagnostic:{provider:cfg.provider,model:getAiSelectedModel(cfg),finishReason:String(outputReason||'')}};
       }catch(error){
+        if(cfg.provider==='gpt-bridge'&&!options.signal?.aborted&&(
+          error?.bridgeOffline||error?.bridgeWait?.reason==='connection'||
+          /연결 주소와 브리지 로그인|ChatGPT 계정 연결|연결이 끊겼습니다|LOGIN_REQUIRED|invalid_grant|CONNECTION_UNCERTAIN/.test(error?.message||'')
+        ))WishHeart.bridge(true);
         if((options.quietStale&&error?.code==='WISH_STALE')||(options.responseRefiner&&error?.code==='WISH_BRIDGE_WAIT'))details.level='info';
         if(error?.code==='AI_TIMEOUT'||error?.diagnostic?.httpStatus)error.aiWaitMs=Date.now()-started;
         if((deepSeekThinking||cfg.provider==='firebase'||options.taskKind==='rescue'&&cfg.provider==='deepseek'&&cfg.deepSeekThinking)&&error?.code==='AI_TIMEOUT')error.noAutoRetry=true;
@@ -73556,6 +73564,7 @@ const fullHistoryWanted=new Set();
 
   async function reconcileStableCarrier(room,reason='update',knownFrame=null,control=null) {
     let carrierWriteAttempted=false;
+    let finishHeart=reason==='poll'?null:WishHeart.inject(room);
     try{
     control?.assertActive?.();
     if(reason==='poll'&&WishDisplayDrain.pending(apiChatIdOf(room)))return {deferred:true};
@@ -73819,6 +73828,7 @@ const fullHistoryWanted=new Set();
     // the server stays as it is, this message is sent, the failure is recorded, and the next turn tries again.
     try{
     if(raw!==injected){
+      if(!finishHeart)finishHeart=WishHeart.inject(room);
       savePendingBackup(room.chatId,next);room.pending=next;await saveRoom(room);
       try{
         patchVerification=await verifiedWrite(injected);
@@ -73925,6 +73935,7 @@ const fullHistoryWanted=new Set();
     return {active:active.length,cleared:false,unchanged:raw===injected,sourceFrontier:{latestId,latestUserId:String(frame.latestUserId||''),canonicalId:String(messageIdOf(frame.carrier||firstTurnCarrier(frame))||''),selectedId:newId,headKey:headSignature}};
   
     }catch(error){if(carrierWriteAttempted&&error&&typeof error==="object"&&error.rpcmCarrierNeedsRollback===undefined)error.rpcmCarrierNeedsRollback=true;throw error;}
+    finally{finishHeart?.();}
   }
 
   function armInjection(room) {
@@ -76233,7 +76244,10 @@ async reanalyzeLatest(rid){
   WUICache.errorCount++;WLOG.fail('전송 준비',error,{stage:error?.diagnostic?.stage||'대화 전송 전 확인'});
   notify('전송 준비 실패: '+error.message+(restored?' 입력문을 입력창에 되돌렸습니다.':kept?' 보내지 못한 입력문을 이 탭에 임시 보관했습니다(새로고침·탭 닫기 시 사라짐 · 방마다 최근 5개). 이 방 입력창이 비어 있으면 자동으로 되돌리고, 다른 글이 있으면 원문 보기 창으로 보여 드립니다.':''),'error',8000,{error,operation:'메시지 전송 준비',stage:'서버 전송 전 확인',outcome:sendAttempted?'':'send-not-sent',...(restored?{}:{tail:false})});status(error.message,true);
 });
-    sendPreparationQueues.set(rid,task);void task.finally(()=>{if(sendPreparationQueues.get(rid)===task)sendPreparationQueues.delete(rid);});
+    sendPreparationQueues.set(rid,task);
+    const settled=()=>{if(sendPreparationQueues.get(rid)===task)sendPreparationQueues.delete(rid);WishHeart.refresh();};
+    void task.then(settled,settled);
+    WishHeart.queue(sendPreparationQueues);
     return undefined;
   };
 
@@ -76336,7 +76350,31 @@ async reanalyzeLatest(rid){
 /* =====================================================================
    블록 A: 청묵 디자인 전체 (3.3.47 토큰 기반 · 크랙 body[data-theme] 연동)
    ===================================================================== */
-const WUI_CSS = `/* ===== 연표 · 연도 차트 (기억 탭 부탭 · 시안 v5 승인본 − ↩ · 카드 점 줄 없음; 토큰·곡선·시간은 기존 값, 새 keyframe은 wp-tl-grow·wp-tl-rise 둘) ===== */
+const WUI_CSS = `/* Keep the indicator out of the editable content and touch handling. */
+[data-wish-rp-heart-host="relative"]{position:relative!important}
+#wish-rp-status-heart{
+  all:initial!important;position:absolute!important;display:block!important;top:3px!important;right:4px!important;
+  width:46px!important;height:37px!important;z-index:34!important;pointer-events:none!important;
+  filter:drop-shadow(0 1px 2px #b9467636) drop-shadow(0 0 4px #ff8fbb44)!important;
+  user-select:none!important;-webkit-user-select:none!important
+}
+[data-cmu-heart-host][data-cmu-draft-scrolled] #wish-rp-status-heart {opacity:.94!important}
+#wish-rp-status-heart>span{all:initial!important;display:block!important;position:absolute!important;inset:0!important;pointer-events:none!important;user-select:none!important;-webkit-user-select:none!important}
+#wish-rp-status-heart>span:first-child{
+  background:linear-gradient(153deg,#fff1f7 0%,#ffd9e9 29%,#ffbfdc 70%,#ff9cc6 100%)!important;
+  clip-path:path('M23 6 C16 -4 0 -1 0 12 C0 23 15 30 22 36 Q23 37 24 36 C31 30 46 23 46 12 C46 -1 30 -4 23 6 Z')!important;
+  overflow:hidden!important
+}
+#wish-rp-status-heart[data-working]>span:first-child:after{content:"";display:block;position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,#ffffffa8 45%,#fffc 51%,transparent 72%);animation:wish-rp-heart-shine 1.35s linear infinite}
+#wish-rp-status-heart>span:last-child{
+  font:600 10px/12px "Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif!important;
+  text-align:center!important;white-space:nowrap!important;letter-spacing:-.45px!important;
+  color:#782448!important;text-shadow:0 1px 0 #ffffff88!important;top:10px!important;
+  -webkit-text-fill-color:#782448!important;-webkit-text-size-adjust:none!important
+}
+@keyframes wish-rp-heart-shine{from{transform:translateX(-90%)}to{transform:translateX(90%)}}
+@media(prefers-reduced-motion:reduce){#wish-rp-status-heart[data-working]>span:first-child:after{animation:none}}
+/* ===== 연표 · 연도 차트 (기억 탭 부탭 · 시안 v5 승인본 − ↩ · 카드 점 줄 없음; 토큰·곡선·시간은 기존 값, 새 keyframe은 wp-tl-grow·wp-tl-rise 둘) ===== */
 #wish-rp-root .wp-tl-cards{position:relative;animation:m3-fieldIn .34s var(--m3-ease)}
 #wish-rp-root .wp-tl-cards::before{content:"";position:absolute;left:15px;top:22px;bottom:24px;width:1px;background:var(--m3-line);z-index:1;pointer-events:none}
 #wish-rp-root .wp-tl-cards>.m3-card{animation:wp-tl-rise .35s var(--m3-spring) both}
@@ -77525,6 +77563,101 @@ body[data-theme="dark"] #wish-rp-root .m3-attention-status{color:#ebc08c!importa
    A(2.1.0)와의 연결은 createWishUI(WUI_ADAPTER)로 넘기는 어댑터에서만 한다.
    ===================================================================== */
 // This is a device display preference, separate from every room's injection state.
+// Passive view of existing jobs. No calls, prompts or room edits are made by the heart.
+const WishHeart=(()=>{
+  const key='wish-suite-show-status-heart', id='wish-rp-status-heart';
+  const enabled=()=>{try{return localStorage.getItem(key)!=='0';}catch{return true;}};
+  let show=enabled(),host=null,el=null,frame=0,bridgeLost=false,uiJobs=null;
+  const injections=new WeakMap();
+  let observedQueue=null;
+  const read=()=>{
+    const room=state.currentRoom, pending=room?.pending;
+    if(navigator.onLine===false||crackAuthState.code)return ['연결끊김'];
+    if(!room||room.chatId!==getRoomScopeKey(getChatIdFromPath()))return ['대기'];
+    const ref=WSUITE.coreRefiner?.getState?.()||{}, work=WLOG.view()?.label||uiJobs?.()?.label||'';
+    if(ref.busy&&ref.current){
+      if(ref.status==='사용자 확인 대기')return ['확인대기'];
+      if(ref.status==='수정창 닫힘 대기')return ['교정대기'];
+      return ['교정중',true];
+    }
+    if(injections.has(room)||observedQueue?.has(String(apiChatIdOf(room)))&&pending)return ['주입중',true];
+    if(/주입 해제/.test(work))return ['해제중',true];
+    if(/주입|재검증/.test(work))return ['주입중',true];
+    if(/Muse Writer/.test(work))return ['작성중',true];
+    if(/교정|검수/.test(work))return ['교정중',true];
+    if(/정리|기억 갱신/.test(work)||aiUpdateRunning||automaticMemoryJob||automaticLoreJob)return ['정리중',true];
+    if(work||memoryImportRunning||R31.busy())return ['작업중',true];
+    if(bridgeLost||ref.disconnected&&ref.enabled||/^(?:CRACK_AUTH_|CRACK_NETWORK)/.test(pending?.lastSyncErrorCode||''))return ['연결끊김'];
+    if(ref.current&&ref.recent){
+      if(/^(?:교정 완료|서버 저장 완료)/.test(ref.status))return ['교정완료'];
+      if(/^(?:이상 없음|변경 없음|확인 범위 내 이상 없음)/.test(ref.status))return ['검수완료'];
+      if(ref.status==='오류')return ['교정오류'];
+    }
+    if(pending?.lastSyncError)return ['주입오류'];
+    if(U3.cleanupHeld(room))return ['정리보류'];
+    if(pending)return [pending.verified&&!pending.awaitingItems&&!pending.awaitingCarrier?'주입완료':'주입대기'];
+    return ['대기'];
+  };
+  function paint(){
+    if(!el?.isConnected)return;
+    try{
+      const [label,active=false]=read();
+      if(el.lastElementChild.textContent!==label)el.lastElementChild.textContent=label;
+      if(el.hasAttribute('data-working')!==active)el.toggleAttribute('data-working',active);
+    }catch{/* Status rendering never interrupts sending or correction. */}
+  }
+  const refresh=()=>{
+    try{if(!frame&&el?.isConnected)frame=requestAnimationFrame(()=>{frame=0;paint();});}
+    catch{frame=0;}
+  };
+  function clear(){
+    try{el?.remove();}catch{} el=null;
+    try{host?.removeAttribute('data-wish-rp-heart-host');}catch{} host=null;
+  }
+  function make(){
+    const box=document.createElement('span');box.id=id;box.setAttribute('role','status');
+    box.setAttribute('aria-live','polite');box.setAttribute('aria-atomic','true');
+    box.innerHTML='<span aria-hidden="true"></span><span>대기</span>';
+    return box;
+  }
+  function mount(input,jobs){
+    uiJobs=jobs;
+    try{
+      if(!show||!input||!getChatIdFromPath())return clear();
+      const shell=input.parentElement?.closest('[data-cmu-heart-host]')||
+        input.parentElement?.closest('[data-sgb-input-box],[data-cmu-theme-input-box],[data-cmu-composer-expand-host],[data-testid="chat-input-box"],[data-testid="message-composer"],[class*="rounded"][class*="border"]')||
+        input.closest('form')||input.parentElement;
+      if(!shell||shell.matches('body,main,html,[role="main"],[contenteditable="true"]')||shell.querySelector('[data-message-group-id]'))return clear();
+      if(host!==shell||!el?.isConnected||el.parentElement!==shell||!shell.hasAttribute('data-wish-rp-heart-host')){
+        clear();host=shell;
+        host.setAttribute('data-wish-rp-heart-host',getComputedStyle(host).position==='static'?'relative':'1');
+        el=make();host.appendChild(el);
+      }
+      paint();
+    }catch{clear();}
+  }
+  function inject(room){
+    if(!room||typeof room!=='object')return ()=>{};
+    const token={};injections.set(room,token);refresh();
+    return ()=>{if(injections.get(room)===token)injections.delete(room);refresh();};
+  }
+  function bridge(lost){bridgeLost=lost;refresh();}
+  function set(value){
+    try{localStorage.setItem(key,value?'1':'0');}catch{} show=!!value;
+    if(!show)clear();else WUI?.mountMonitor();
+  }
+  window.addEventListener('storage',event=>{
+    if(event.storageArea!==suiteWindow.localStorage||event.key!==key&&event.key!==null)return;
+    show=enabled();if(!show)clear();WUI?.mountMonitor();WUI?.paint();
+  });
+  window.addEventListener('online',refresh);window.addEventListener('offline',refresh);
+  window.addEventListener('wish:ai-settings-updated',()=>bridge(false));
+  const observe=fn=>(...args)=>{try{return fn(...args);}catch{return undefined;}};
+  return {mount:observe(mount),refresh,inject:observe(inject),bridge:observe(bridge),set:observe(set),
+    queue:observe(map=>{observedQueue=map;refresh();}),visible:()=>show};
+})();
+WSUITE.refreshHeart=WishHeart.refresh;
+
 const WishDisplay=(()=>{
   const key='wish-suite-show-monitor';
   let show=true;
@@ -78578,7 +78711,7 @@ function vSettings(){
     if(S.settingsPage==='history')S.settingsPage='rebuild';
     if(S.settingsPage==='backup')S.settingsPage='transfer';
     if(!pages.some(([k])=>k===S.settingsPage))S.settingsPage='general';
-    let body=S.settingsPage==='general'?`<section class="m3-panel"><b>새 채팅방</b>${tog('주입 자동 시작','injection.autoStartNewChats',WishNewChatInjection.enabled(),'새 방에서 자동으로 켜기 · 기본 ON')}<p class="m3-muted">자료와 주입할 이전 AI 답변이 준비되면 자동으로 적용합니다. 기존 방과 직접 주입을 해제한 방은 유지합니다.</p></section><section class="m3-panel"><b>화면 표시</b>${tog('입력창 상태 버튼 표시','display.monitor',WishDisplay.visible(),'OFF·남은 턴 숫자 버튼')}<p class="m3-muted">모바일 합본의 위시 RP 버튼을 사용하면 숨겨도 됩니다. 변경 즉시 모든 방에 적용됩니다.</p></section>${themeSettingsHtml()}${rpMemoSettingsHtml()}<section class="m3-panel" data-key="settings-diagnostics"><b>점검·저장 관리</b><p class="m3-muted">작업 오류와 저장 공간을 확인합니다. 자료 이동과 복구는 위의 세부 메뉴에서 선택하세요.</p><div class="m3-tool-links">${btn('실패·주의 기록','errorLogs',{cls:'mini',icon:'doc'})}${btn('저장 공간 관리','storageManage',{cls:'mini',icon:'database'})}</div></section>`:vTools(S.settingsPage,false);
+    let body=S.settingsPage==='general'?`<section class="m3-panel"><b>새 채팅방</b>${tog('주입 자동 시작','injection.autoStartNewChats',WishNewChatInjection.enabled(),'새 방에서 자동으로 켜기 · 기본 ON')}<p class="m3-muted">자료와 주입할 이전 AI 답변이 준비되면 자동으로 적용합니다. 기존 방과 직접 주입을 해제한 방은 유지합니다.</p></section><section class="m3-panel"><b>화면 표시</b>${tog('위시 RP 상태 하트','display.heart',WishHeart.visible(),'입력창 오른쪽 위 · 작업 중에는 하트가 반짝여요')}${tog('입력창 상태 버튼 표시','display.monitor',WishDisplay.visible(),'OFF·남은 턴 숫자 버튼')}<p class="m3-muted">모바일 합본의 위시 RP 버튼을 사용하면 숨겨도 됩니다. 변경 즉시 모든 방에 적용됩니다.</p></section>${themeSettingsHtml()}${rpMemoSettingsHtml()}<section class="m3-panel" data-key="settings-diagnostics"><b>점검·저장 관리</b><p class="m3-muted">작업 오류와 저장 공간을 확인합니다. 자료 이동과 복구는 위의 세부 메뉴에서 선택하세요.</p><div class="m3-tool-links">${btn('실패·주의 기록','errorLogs',{cls:'mini',icon:'doc'})}${btn('저장 공간 관리','storageManage',{cls:'mini',icon:'database'})}</div></section>`:vTools(S.settingsPage,false);
     if(S.settingsPage==='rebuild')body+=fold('legacy-all-tools','고급 · 기존 상세 편집기 (위시 RP 매니저)',`<p class="m3-muted">통합본에 포함된 위시 RP 매니저의 상세 화면입니다. 기존 인물·물품의 세부 편집, 수동 업데이트·자료 압축 등 전문 도구를 엽니다. 일반 기억·자료·인물 편집은 각각의 메뉴에서 가능합니다.</p>${btn('위시 RP 매니저 상세 편집기 열기','suiteLegacy',{cls:'mini',icon:'edit'})}`);
     return pageHead('설정')+unifiedTabs(pages,S.settingsPage,'settingsSub')+`<div class="m3-sub" data-key="settings-${S.settingsPage}">${body}</div>`;
   }
@@ -80401,6 +80534,7 @@ function startDrag(e) {
     return w;
   }
   function updateMonitor() {
+    WishHeart.refresh();
     if(AD.streaming?.())return;
     const w = document.getElementById(MON_ID); if (!w) return;
     const m=needsFullView()?{inj:V.inj,memory:V.memory,job:V.job,reviewCount:V.reviews.length}:monitorVm;
@@ -80420,8 +80554,11 @@ function startDrag(e) {
   let lastPath = '';
   function mountMonitor() {
     if (location.pathname !== lastPath) { lastPath = location.pathname; for(const d of [...S.dialogs]){if(d.type==='confirm')closeSheet(d,true);else if(d.editKey&&d.editPath!==location.pathname)closeSheet(d,true,true);} for(const [k,d] of editorDrafts)if(d.editPath!==location.pathname&&!S.dialogs.includes(d)&&!d.busy&&!d.draft?.busy&&JSON.stringify(d.draft)===JSON.stringify(d.baseline?.draft)&&!Object.entries(d.edits||{}).some(([id,text])=>text!==d.initial?.[id]))editorDrafts.delete(k); if (S.quick) closeQuick(); AD.onRoute && AD.onRoute(location.pathname); }
-    if (!WishDisplay.visible() || !(AD.isChatPath ? AD.isChatPath(location.pathname) : CHAT_PATH.test(location.pathname))) { const m = document.getElementById(MON_ID); if (m) m.remove(); if (S.quick) closeQuick(); return; }
-    const mounted=document.getElementById(MON_ID),composer=findCrackComposer(cachedMonitorComposer);
+    const inChat=AD.isChatPath ? AD.isChatPath(location.pathname) : CHAT_PATH.test(location.pathname);
+    const composer=inChat&&(WishHeart.visible()||WishDisplay.visible())?findCrackComposer(cachedMonitorComposer):null;
+    WishHeart.mount(composer,()=>S.jobs.at(-1));
+    if (!WishDisplay.visible() || !inChat) { const m = document.getElementById(MON_ID); if (m) m.remove(); if (S.quick) closeQuick(); return; }
+    const mounted=document.getElementById(MON_ID);
     if(!composer){if(mounted)mounted.remove();cachedMonitorComposer=null;cachedMonitorSend=null;cachedMonitorParent=null;if(S.quick)closeQuick();return;}
     if(mounted?.closest('[data-message-id],[data-message-group-id],.wrtn-markdown,.wish-rp-inline-action-footer,[role="dialog"],dialog'))mounted.remove();
     // Preserve the valid launcher while streaming; misplaced launchers were removed above.
@@ -81552,6 +81689,7 @@ async function manualApplyFrom(room,text,dlgId,confirmed=''){
  }
 }
 
+WUI_ADAPTER.bind['display.heart']=value=>WishHeart.set(value);
 WUI_ADAPTER.bind['display.monitor']=value=>WishDisplay.setVisible(value);
 WUI_ADAPTER.bind['injection.autoStartNewChats']=value=>WishNewChatInjection.setEnabled(value);
 for(const kind of ['accent','surface'])WUI_ADAPTER.bind['theme.'+kind]=value=>{WSUITE.host.setTheme(kind,value);WUI.paint(false);};
@@ -81917,6 +82055,13 @@ Object.assign(WSUITE.host, {
   },
   refinerGenerate: async function(prompt,options={}){
     const cfg=loadAiSettings(),gemini=['gemini','ai-studio','firebase','vertex'].includes(cfg.provider);
+    if(options.museWriter===true){
+      if(cfg.provider!=='gpt-bridge')throw Error('위시 RP에서 GPT 브리지 연결을 확인해 주세요.');
+      const result=await callAiProvider(cfg,String(options.instructions||''),String(prompt),{
+        taskKind:'muse',operationLabel:'Muse Writer',timeoutMs:600000
+      });
+      return {...result,provider:cfg.provider,model:cfg.bridgeModel};
+    }
     const request={...cfg,maxOutputTokens:options.test?2048:Math.max(16384,Math.min(32768,Number(options.maxOutputTokens)||32768))};
     if(cfg.provider!=='gpt-bridge'&&options.model&&options.model!=='shared'){
       const model=String(options.model).trim();if(!model||model.length>200)throw Error('교정 모델명을 확인해 주세요.');
@@ -82574,6 +82719,7 @@ Object.assign(WUI_ADAPTER.act,{
     if(input)input.value='';a.bridgeBusy=true;a.bridgeStatus='계정 모델을 확인하고 있습니다.';WUI.paint();
     try{
       const profile=await WishSubscriptionBridge.probe(address);
+      WishHeart.bridge(false);
       if(WUI.ui.dlg(id)!==d||a.provider!=='gpt-bridge')return;
       const previousId=a.bridgeId;
       WishSubscriptionBridge.staged.set(d,profile);a.bridgeId=profile.id;a.bridgeModels=profile.models;
@@ -83066,6 +83212,7 @@ A correction requires a supported contradiction, a materially relevant persisten
 
   let settings = loadSettings();
   let currentStatus = '대기';
+  let heartStatusAt=0,heartScope='',heartDisconnected=false;
   let connectionOk = false;
   let badge = null;
   let reviewNoticeTimer = 0;
@@ -83246,6 +83393,7 @@ A correction requires a supported contradiction, a materially relevant persisten
       // 연결 상태는 방/모델/provider/키 변경과 무관하게 유지합니다.
       // 사용자가 명시적으로 "연결 종료"를 누를 때만 해제됩니다.
       connectionOk = saved ? saved.ok === true : providerReady();
+      heartDisconnected=saved?.ok===false;WSUITE.refreshHeart?.();
     } catch (_) {
       connectionOk = false;
     }
@@ -83254,7 +83402,7 @@ A correction requires a supported contradiction, a materially relevant persisten
   }
 
   function setConnectionState(ok) {
-    connectionOk = !!ok;
+    connectionOk = !!ok;heartDisconnected=!connectionOk;WSUITE.refreshHeart?.();
     try {
       if (connectionOk) {
         GM_setValue(CONNECTION_STATE_KEY, JSON.stringify({
@@ -83752,6 +83900,7 @@ A correction requires a supported contradiction, a materially relevant persisten
 
   function setStatus(text, kind = 'normal') {
     currentStatus = text;
+    heartStatusAt=Date.now();heartScope=location.href;WSUITE.refreshHeart?.();
     if(settings.showBadge)ensureReviewBadge();
     if (badge) {
       hideReviewNotice();
@@ -86701,7 +86850,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       if(e.code!=='RESPONSE_READBACK_UNVERIFIED')showReviewNotice('응답 검토를 마치지 못했어요',String(e.message||e),'error',6000);
     } finally {
       clearInterval(reviewProgressTimer);reviewProgressTimer=0;
-      workerBusy = false;activeReviewTarget=null;activeReviewMode='';
+      workerBusy = false;activeReviewTarget=null;activeReviewMode='';WSUITE.refreshHeart?.();
       if (badge && !badge.dataset.result && !confirmOverlay) hideReviewNotice();
     }
   }
@@ -87550,7 +87699,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.129',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.130',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ✨ Crack Muse Writer (AI 답변 커스텀)
 // @namespace    muse writer
-// @version      5.2.21
-// @description  Crack 캐릭터챗 입력을 맥락·프로필·유저 노트·참고자료·서사 나침반에 맞춰 다듬고, 단기·장기 기억과 최신 에리 로어를 읽기 전용으로 참고하며 유저 입력 번역까지 처리하는 AI 집필 보조 도구
+// @version      5.3.0
+// @description  GPT 브리지·집필·번역·설정 통합 버튼 지원. Crack 캐릭터챗 입력을 맥락·프로필·유저 노트·참고자료·서사 나침반에 맞춰 다듬고, 단기·장기 기억과 최신 에리 로어를 읽기 전용으로 참고하며 유저 입력 번역까지 처리하는 AI 집필 보조 도구
 // @author       chu
 // @updateURL    https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.meta.js
 // @downloadURL  https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js
@@ -15,10 +15,17 @@
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @connect      generativelanguage.googleapis.com
+// @connect      127.0.0.1
 // @connect      api.deepseek.com
 // @grant        GM_registerMenuCommand
 // @connect      firebaseappcheck.googleapis.com
 // ==/UserScript==
+
+/* 5.3.0 · GPT 브리지와 치이카와 테마
+ * 위시 RP 연결 또는 이 기기의 Termux 주소로 집필·번역·서사 상담을 요청할 수 있습니다.
+ * 입력창의 Muse 버튼을 길게 눌러 기능을 고르고, 다시 한 번 누르면 실행합니다.
+ * 홈에서 한 버튼 모드를 끌 수 있습니다. 기존 API와 방별 설정을 유지합니다.
+ */
 
 /* 5.2.21 · Gemini 4 Argon 지원
  * Google API/Firebase 모델 선택, Low/Medium/High 추론, 32K 비스트리밍 응답 한도를 연결합니다.
@@ -498,6 +505,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
   }
 
   function humanizeMuseError(error) {
+    if (error?.museBridge) return error.message;
     const raw = String(error?.message || error || "").trim();
     const lower = raw.toLowerCase();
     if (/app[ -]?check/i.test(raw)) return CFA.safeMessage(error);
@@ -1362,6 +1370,9 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
 
   function getThinkingRecommendation(total, modelId) {
     const tokens = Math.max(0, Number(total) || 0);
+    if (document.getElementById("cfg-api-provider")?.value === "gpt-bridge") {
+      return {value:"", label:"GPT 브리지", note:"연결된 모델의 추론 강도를 사용해요."};
+    }
     if (modelId.startsWith("deepseek-")) {
       return tokens <= 15000
         ? { value: "off", label: "OFF", note: "짧은 맥락은 비추론으로도 충분할 가능성이 높음" }
@@ -1450,6 +1461,8 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
     if (totalEl) totalEl.textContent = `${total.toLocaleString()} tokens (${exactLabel})`;
     if (statusEl) statusEl.textContent = severity.label;
     if (metaEl) metaEl.textContent = `${modelLabel} · Muse 권장 ${TOKEN_RECOMMENDED.toLocaleString()} · ${isGemini4Model(model) ? `입력·추론·출력 공유 한도 ${limit.toLocaleString()} (응답 여유 ${ARGON_MAX_OUTPUT_TOKENS.toLocaleString()})` : `공식 입력 한도 ${limit.toLocaleString()}`} · 권장량 ${(total / TOKEN_RECOMMENDED * 100).toFixed(1)}%`;
+    if (metaEl && document.getElementById("cfg-api-provider")?.value === "gpt-bridge")
+      metaEl.textContent = `${modelLabel} · Muse 권장 ${TOKEN_RECOMMENDED.toLocaleString()} · 브리지 입력량은 추정치예요.`;
     if (breakdownEl) breakdownEl.innerHTML = rows.map((row) => `<div><span>${row.label}</span><b>${row.tokens.toLocaleString()}</b></div>`).join("");
     if (fillEl) fillEl.style.width = `${Math.min(100, total / TOKEN_RECOMMENDED * 100)}%`;
     if (thinkingEl) thinkingEl.innerHTML = `<b>추천 추론: ${recommendation.label}</b><span>${recommendation.note}</span>`;
@@ -1582,39 +1595,12 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
           src:url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/woff2/PretendardVariable.woff2") format("woff2");
           font-style:normal; font-weight:45 920; font-display:swap;
         }
-        /* === 전송 버튼 좌측 그룹 (margin-left:auto 로 우측 정렬 고정) === */
-        #crack-pure-send-left-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto; margin-right: 6px; }
-        .crack-pure-magic { position:relative; height:1.9rem; width:1.9rem; min-width:1.9rem; border-radius:9999px; background:linear-gradient(160deg,#8560ff,#5a3fd0); color:#fff; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; border:none; padding:0; touch-action:manipulation; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; box-shadow:0 3px 10px rgba(122,90,245,.28); transition:transform .15s, box-shadow .15s; }
-        .crack-pure-magic:hover { transform:scale(1.08); }
-        .crack-pure-trans { position:relative; height:1.9rem; width:1.9rem; min-width:1.9rem; border-radius:9999px; background:linear-gradient(160deg,#3698ee,#236fbe); color:#fff; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; border:none; padding:0; touch-action:manipulation; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; box-shadow:0 3px 10px rgba(46,134,222,.28); transition:transform .15s, box-shadow .15s, opacity .15s; }
-        .crack-pure-trans:hover { transform:scale(1.08); box-shadow:0 4px 14px rgba(46,134,222,.45); }
-        .crack-pure-trans:disabled { cursor:wait; opacity:.72; transform:none; }
-        .crack-pure-trans .trans-glyph { display:inline-block; font-size:14px; line-height:1; }
-        .crack-pure-trans.busy .trans-glyph { animation:crack-spin .8s linear infinite; }
-        @keyframes crack-spin { to { transform:rotate(360deg); } }
-        .crack-pure-magic .mw-icon { width:15px; height:15px; animation:mw-idlesway 3.4s ease-in-out infinite; transition:opacity .16s, transform .16s; }
-        @keyframes mw-idlesway { 0%,100% { transform:translateY(0) rotate(-2deg); } 50% { transform:translateY(-1px) rotate(3deg); } }
-        .crack-pure-magic .mw-ring { position:absolute; inset:-4px; width:calc(100% + 8px); height:calc(100% + 8px); transform:rotate(-90deg); pointer-events:none; }
-        .crack-pure-magic .mw-ring circle { fill:none; stroke:#fff; stroke-width:2.5; stroke-linecap:round; stroke-dasharray:100; stroke-dashoffset:100; opacity:0; transition:none; }
-        .crack-pure-magic.hold .mw-ring circle { opacity:.95; animation:mw-holdfill .20s linear forwards; }
-        @keyframes mw-holdfill { from { stroke-dashoffset:100; } to { stroke-dashoffset:0; } }
-        .crack-pure-magic .mw-loader { position:absolute; width:21px; height:21px; opacity:0; pointer-events:none; transform:rotate(-90deg); transition:opacity .1s; filter:drop-shadow(0 0 3px rgba(255,255,255,.42)); }
-        .crack-pure-magic .mw-loader .track { fill:none; stroke:rgba(255,255,255,.18); stroke-width:2.3; }
-        .crack-pure-magic .mw-loader .arc { fill:none; stroke:#fff; stroke-width:2.7; stroke-linecap:round; stroke-dasharray:31 22; }
-        .crack-pure-magic.gen { animation:mw-workglow 1.15s ease-in-out infinite; box-shadow:0 3px 18px rgba(140,110,255,.7); }
-        .crack-pure-magic.gen .mw-icon { opacity:0; transform:scale(.55); animation:none; }
-        .crack-pure-magic.gen .mw-loader { opacity:1; animation:mw-loader-spin .64s linear infinite; }
-        @keyframes mw-loader-spin { to { transform:rotate(270deg); } }
-        @keyframes mw-corepulse { 0%,100% { transform:scale(.62); } 50% { transform:scale(.82); } }
-        @keyframes mw-workglow { 0%,100% { box-shadow:0 3px 13px rgba(122,90,245,.48); } 50% { box-shadow:0 3px 22px rgba(157,128,255,.9); } }
-        @media (prefers-reduced-motion:reduce) { .crack-pure-magic, .crack-pure-magic .mw-icon, .crack-pure-magic.gen .mw-icon, .crack-pure-magic.gen .mw-loader { animation:none !important; } }
-
         .crack-history-widget { display: none; align-items: center; gap: 8px; background: var(--bg_elevated_primary); border: 1px solid var(--border); border-radius: 12px; padding: 4px 10px; font-size: 13px; font-weight: bold; color: var(--text_primary); }
         .crack-history-btn { cursor: pointer; color: var(--text_secondary); transition: 0.2s; user-select: none; }
         .crack-history-btn:hover { color: var(--text_brand); transform: scale(1.1); }
 
         /* v5.2.17 모바일: 생성 히스토리(◀ 2/2 ▶)를 전송줄 레이아웃에서 분리.
-           번역/마법/전송 버튼의 가로폭을 침범하지 않고 버튼줄 바로 위에 띄우며,
+           Muse/전송 버튼의 가로폭을 침범하지 않고 버튼줄 바로 위에 띄우며,
            v5.2.16보다 살짝 왼쪽으로 조정하고 배경을 더 투명하게 표시한다. */
         @media (max-width: 768px), (pointer: coarse) {
           #crack-pure-send-left-group { position: relative; overflow: visible; }
@@ -1859,7 +1845,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
         .advisor-msg.user { align-self:flex-end; background:color-mix(in srgb, var(--text_brand) 17%, var(--bg_elevated_secondary)); color:var(--text_primary); border-bottom-right-radius:3px; }
         .advisor-msg.assistant { align-self:flex-start; background:var(--bg_elevated_secondary); color:var(--text_primary); border-bottom-left-radius:3px; }
         .advisor-msg.markdown { white-space:normal; }
-        .advisor-msg.markdown p { margin:0 0:.7em; }
+        .advisor-msg.markdown p { margin:0 0 .7em; }
         .advisor-msg.markdown p:last-child { margin-bottom:0; }
         .advisor-msg.markdown h1, .advisor-msg.markdown h2, .advisor-msg.markdown h3, .advisor-msg.markdown h4 { margin:.2em 0 .55em; color:var(--text_primary); font-weight:850; line-height:1.35; }
         .advisor-msg.markdown h1 { font-size:1.28em; }
@@ -2190,7 +2176,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
           }
           .cmw-pane.active { flex:0 0 auto; width:100%; max-width:100%; min-height:auto; overflow-x:hidden; }
           .cmw-rail {
-            order:2; display:grid !important; grid-template-columns:repeat(7,minmax(0,1fr));
+            order:2; display:grid !important; grid-template-columns:repeat(8,minmax(0,1fr));
             flex:0 0 58px; width:100%; min-width:0; height:58px; box-sizing:border-box;
             padding:0 3px; gap:0; border-right:0; border-top:1px solid var(--border);
             align-items:stretch; justify-content:initial; overflow:hidden;
@@ -2226,6 +2212,175 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
           .cmw-sum { max-height:none; overflow:visible; row-gap:5px; }
           .panel-footer #cfg-save-btn { padding:10px 14px; }
         }
+/* 5.3 · 치이카와3에서 제공된 그림. 원격 이미지 요청 없이 표시한다. */
+#crack-pure-send-left-group, #cmw-tool-picker, #crack-ai-panel {
+  --cmw-writer:url("data:image/webp;base64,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"); --cmw-translator:url("data:image/webp;base64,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"); --cmw-config:url("data:image/webp;base64,UklGRgwuAABXRUJQVlA4WAoAAAAQAAAAswAAswAAQUxQSBkLAAABsIZtmyFL0vt9kXXQtmc5tnnttN3jWQ/W3h0bp9e2xrZt27bV9ume6XMyI773Rx9sR0XUde2/iJgA/P9bC9dwOQEgrtFQ55y6mnaltaKmXYgCKBxquxz/5QLaSGhN0K06aCFYVwqBCppqNWDvVxn47N6QhkEUgo1nTpm9/axf7aZQiNvtF3+eO0EhDiMufu31N393IWmVZ+e20AZBFBPa7vIkfUlevyt2PvGFtaTx+aNGYcMXGUgyBJIdnItaYyDizqCRZsZQGqur20krq9ICH2r6AzuCWeW5bsXT0NQQiOB8+jKwWx9oPnDdUHLBEvY48JUWqDQC7ipW7Lk3dm/srfGtn6ABcPg7S65Hs17QAs8YBMmcYJPSGHXo5NEoMufwG/q46HklNG+KrUvGXvEHKHJ3OX1kFa+GIPO1N2lxGRdtCM1d01uReV4+HIrsvR1ZyTY0IfOCfquj+yWKhqvif+Fyp9jOGLfnZdDcCUavpUUVeB+yL+i3OjIavwhtuDwvbsBKnopawxX4Sg2Su77LYiM5Hpo3wL3AEJlxKlzeFHsyeuMXsyYqDrNosXmeDs2XAChwGENsgYfCZUvwuQmtgpvoY/O8BJorh/3Jj277/eu02AIPgsuUYNRCGuvSODVTUjRh8Hya+criI3eG5kcKBYAJC2iM2awr49WiyK0WEIz45i/uY50aO74DcZIVJ4Lhh121iqQZSQuxGJeu6IIMPH8U1InkQkWw9R/fptGXgV1aLGRZdWOeyw7rBxHJgToIvn53SVbeWN/B+MH0zw+CS5+D6u73eVplrH/z7OC/oSpp0wLjTlta0nsmMgTjA7vDuYSJCuYspZlnQo2060bAJUvFbf9HY2VMrPd8bjxU0+Qw+CZaMCbYG38M0QRJga2fYfBMc6h4w6ehyRGH8e+zYrLNc8UuKBKjil8zeKY88OMZKCQlojiDPjDtgStnQCUdirGXsjKm3gLvHARJhWLgw6yYQfM8E5oIwYBHWTGPnn+GpEFxNivmsuIPUEuB4s/0zKZVPAhF/RU4kiUzGjhvW2i9Oey4nJYTet4DqTPBwNcYmFfPH0PrS/F7ema3fQCkngr8lCWz6/kHaD05XMQqP+TaT0PqR3ANAzPseXMdFfgWPXNs7NgUUieC4e/TssSK/4KrE4c/0TPPxlVjIHUh2LRitj0PQVEXDr9jla3Ap4dA6kCx9QpatljxGBR1UOB79Mx34F2oR8XXmPXAA+CiE/RZQstZxd+j2YmTqBxmMjDnxvZNoEBcigvos0bPc3b+/f2nDYXEI+iziJa3Lj3PgovHYTaNuTerSt4NiUdxPn32SHreFpPgjsYgRKXYuaI1Ah08BkU0DlNpbAADHxbE6/B1hkbAn7cNNJ4Cv2SZP+PqfhDEW0NbI0D67WMSyI30+TO2D4zrc51sBAO/DheNq2HcWloDULINtVgEDrNobAA9L4BGIph82Oe/Q98Y3AGJQ7BhOz9+gQ2h522xFDiBHWwQjfMHQ6KooY2lhcYg8ClBnAVOYMUGseJfUMSh2NVIs4bAOL8FEoVg1FpWxoYw8AnEqvgX+dH7tAbA83ZIJBAc89hmf2LVAFQ8Ey4WCBzOoW8IDkcRhwDQAvvQGgDP70YiUAEUu7MhtO2gUaBZRADFlfTZM75ZQ4yCT71/yVAICny3AfC8DRKDwyzy2REQwbC3abmr+G+4GAQDniAvhaKGuSxzF3hQHK7A5xcYvwmnmGbMvPGNIZAYgBr2JQ+BE4x4lCFvFdtQIMJi8uQmh1//FyLoez09s25cNgay/gSDV/HXKABBDaeyZN49r4JivatD60J2TEehggJ/Z5U347LtIhCgwHHkkSggBZrepuXN85twWO/FhB2g2HxTCARoPtQz74EvOMH6VpxOng4RAIpxv15Iy5znF+HWm+Bset67CRSCkfNpxrxXvB6K9S/4JwOXfF2hOJedxrwHvjUKEgEEE5+mcSdgCgMzb1w5FQ5RKPqczzvhsBctdyV/hhoidYL+TXCYlj3PY1FzrigkBohCIBi1gKW3fFnJx9CtSgSAAFDswd4Hn5HAy5tbJ4w/7cgjvj9KRGPoUrDv3y56ldYTM/qQCbPy5CE/eZmBZOC5/SGxQFHgh/TdWKj4/OU0y4J5/mKXJTSzylfeuGQPaCxwzTiUZRfmaVy6GU59kValz8wOm1uxCuzSPOcNh8QCQfOHrKpAkisefmJPFIK/MFjqvPHf/6Y39rDiQXDRQHHgM4EM/OjHo6EQOBR7nFdvFtaT93z/e8+yMvasDbV4IOhz42++XXF5X4goIIVT7E2rK9r6MePVn7mbJXseOAkaEZwAxStcNRACiAOwzcwDO5nw8NAXcAUr9tzzVgjilhb8mpwNB1VsOPt6Jt24D3AwK/b2sc2hkcHhi+RjzXBoPWY1jWbpMn4yEriQvheep8IhdsFGJTkB2P1lhuCZdOMctLxB64WxY2tobAAe5+oNsC/NGxNf8pfY2dhr48Q6KPBzlrviRpZMfsm5GLWG1gvj62MgdfAzcs6mNKbf8xrgToZedPIiKKJ3mEZeejSrDNA4f/L+rHpi3vOVT0PiEwx/j2U78xg4b/vHWZWV98F8ZTTeNw6COhTcS2+ZoOei7W9iYLfLr50lIqjHAn9gaZYJBs7b97u//NUtFz333s2/nT0IUEVd1tBGW7g2Fwz8+PMQoNYEAOpQpw5fJE+5kWUmWPEotIgKpHCCuhUMX8Trdwv0PlgOPG+ACOq/6W36LXe7g0aaheQZ32tGAhz+zWX9gR8/etdCGjMwryUFNbSRB6MGwdDp4/9JS1zFk1Gg/gscT85FzQlQ4Mf0afNWbgRJgMMU46koAEgNFyfMvPf0PAMOCRQMX8NnFOtg05Jp77z/24UgDa3z6LeDAg6zaakyLrjtmi9uAgjSqPg1V2+xjuBW+lRVPA/Y/ZaLWpBIwYbbbCkABP3aaanyvBMbLWF7PxSFpKDLdQr8gJ6pDnwA/yB/CQckQlQBQHF1woyrB9zCcivoV44fBUlB9+5FhmSRYdjvaC9+7R7jmXDpEPRfSkvYJ6e1k2RY8+YkaDoUm3cmrcvgecUoCNIp6Lc6bcG4bmfnLWkZmLhuA9dsDk3IuI4cBN56kCCdgtZ5OSjZhlpCILiBVeqMS547IC0OB9Jb4siOVVcMgSQEiu8xhMRVq8m3N4UmBA57LmUVUraCTz7NxfvBpQQFtn2VZj49FrooX7hvp+L7YyFIq8Ogw94xmvfeWzqssmAkLbCaDgdBalVRbHOakaR5S4QFrrmhrMhyOfmsOkV6xQHY7ai7Lr9sMc37BPiKS64cj+mLyaO3WLpyLgRpVgdAsPktb9JowerJB5qVh6AJ4+k5ERtuCUGytRBVoHbIPZ0kg68XCzTe9v2RcDXMJl/bGApF4kUAfGrSZZ0V64aXzt7DAQLBp4/68gBAFBksBCia9r9vbV1Yxe9DoYUgu+IEDgczxBdKXomiUHQthZN8rFtg9CfscTCz9RY8l587AoKcuxdZ9cBI0gdvNFvHvPUmBG98ZyIcsi4Y8wJ9NyUfPWheh7FLMxpp1hMzI/nkITU4yRsUWz/HECofQuAHY9Ey7LInbnrvk/bVFck1l7bTujGWVj3z0gkKUWRfFf9iIGm8eTQcAEFz/36t2075wozR+Asr30UIYfcZe6CAODSCKm73vX9+2X5fnAIIIApB9w4zKppVwQJPhAJwgsZQBF2romsRgTp1IopZd9Jo/Oi7cE7RSKor1DmH/6lDbdLex+8zoRWKBtopunRorJ0rnAr+jwoAVlA4IMwiAAAQaQCdASq0ALQAPiEOhkIhhSaviwYAgSgDVPfDe/g9+b82iuP5n+z/rP2K/7vrGjZ9rf9T1e/3r/newX9W/8n3Av1Y/2Ppe+pf9vfxV+A/9M/vv7R+8f/pf2A95n+Q9QP+l/5H//9hn6Av7Y+m1+5Pwl/1z/e/tZ8CX7K/+v2APXb6WfqF/Lfw28Ev6H+N/nn+KfI/zf8Zv7J/y/8p8TX8l5Oekf856G/xD6s/V/6r+yH9r/63+1+M/ty8x/jz+9flP8AX4b/GP6N+NH9v/8f+m9uP+v/nfdB7F/j/8Z+G/wBeoPyj+x/3P9kv7p+6ftBf1HoF9gPYA/jH82/xP9m/aT+0f/v6N/uf/Y8Rv6f/i/+p7gH8m/qX+q/vH+V/8n+o+lT+B/1v+F/yn/i/wfs4/M/7h/s/7//lf/B/jf//+AX8d/m3+Q/t/+K/5H+B//3/I+5H1t/sv7F36yf8L88kPLMIcxnODySZ8hhIVizNZLlYjGKPedglsh6KCRXXoeNe0uwG5i1vWTOSoG43f08CNWCs52HIay/9/n+Tl2/GI8Y9e8d2foOf/rDiqb2tR3aTWVnZF/5Z0H28Grsl/h6tAUEeLJ2vMDNF3bdpu2y5p/qcDzkXxtz8fdBI3Fs7z2LGGghPracRbsE3pMW9A4EgomSJ7K8RR33dRIjRciS7ra5q3t/g1kre9lyIfodGT+AsF3wfe3zxToWB0sEHWCCrBThgSiyv63XBjwMJUcRBw7LUTznJkLd/vn26BdpJ1opIYBI09NzLMIDl4SjSBw7RFQBpNPSvqpjE/NMgEMcIN98og9tdo9sE7FwwwdKbilBPrZHBoBj3iVHXKV4SJfFxoPIjYS2ZkZ5zszd+8Ls2ai8rmVIm5NMOT/AboCjgZM/vI2D3qMRXY8cgSkxCxaF6YZ31FIRe6IY1goQnWxQIuXkub3CGa0KiQ7IvqrrcRC1tj6kmiDykroP0HZP4i//yIGgwb8ZxQ/VIsiMDufT8yQm95xaNmcoAKGnnjoEx1ULgD+R1c/h2o9I2nWl4EUut1Ion92AsarGqGT/6dQHPmdOPtPimBMQJYMIO/xonZ4LEL6fsLqSffOsSifukS/cNk130Bgb3AKW26c0FLz9O62AA/v9gGGTC03FkTrD5Mn2uOJ+e1CPNomwCa6OzgD8nfarz1pcsJEd1zPQldZH2bffdiN72TL7RlONGEQMkLnCVaMOgZo/+EiZIiffkpwZ1OfbyNhwz055kHAZqMmEe76nLtoOTbAri7fAh1rSe9He3ubyykxB0CO/P1qp6X7WyFYvE3XHtxHhoe3axROV7NCOey7AHbCy3oKjrhwIxyFUjCnbYUXI2w9N4/nf4QwapdkCBx4sHWuG2vVjGp83Uo8wDCk0RAtTqeBLYtoNfjNXzYuPKvmSShZOaBu19H7SPLXFK8SoaIqz6GHrwzzt4OBxWsn48+CyrSNEHWtIoOpTAWhooxqvjM5eGV2YqFQ2+UGn1iXgS2kwHeQ1fDg9vJYg1HmhgT/Dz+Ao+vt3JSo0DTK+z/4Yra0FHBmyTVpI2KVXOmB3/t6f/9XT9U5ZM0xD6JeF/5SYwz/YFCVnrPm8AATRXBYNk7tZD/+HL6sLck4BEI2cYLwbCa2ya0W4OMW34Gm9x86nzcJQrGvAMZkJzKD/EDgA7YO2jGFKI6CFuQFKdcegNLHMPGP0KUg9oU2OK+BF4ZnWuYlIe0V9Vr1dRlF9v0TF0u22dHEXbtvBV/4xAs7wGZrsYDcyO1TewqENP68vHEJs6eRVwHrsDXfM9nowX2kgmRQB92z04k/CCWVZL+BA/+NgUeJ9tMJF3JZznXADpGC8IdvTwtg8xqGApK7Itl2Irlm64fYRy0r7oINoj0px1Lxfg6Fxqha1O0/0w+bbE6eXDOw2oLlm0Y6uqHHHzn3HV9p5sX/pBxO3pZyMKECky3N0VKDNZTaIzUREbTHFWbmUwSkVeFufoYchIGG1RDN7y0ln1H24a0G5UOa6/kxWiAcPLyLP8MSZVZCgTCvujsF49bFz0SR89lSwkTWBQ0TE+chHOmlzmg4W6VdAFJp6lYoNbW1x3E9G16J7QfUyp/yU9Ubmk7Z89ALj7SuHMaUuqHgngRH5QynlGaQ25jYflWOwz+MVDb6G8dKyxhKQDBO6Q4jtojwfzIeozJDP9NfWi+J9PtexwmJFI03PPB1d8Iuhpv6qjVt0m7an8Pjoz3Bx+uP7OkRIHA+4FlfYCMbJglfFCL6GWalpKZD1cXTxgSCejP27aWgUvwCYgbMarhCMyYWmauT0YIfI+4roIuaAwzkucNe0tvKx4KLptUxY9f9bu7Qh1y8TDAlKOZVN1QA/ks/MnlUh9iZlurtzDinL+FckJQL3PyLS+8W8HaHGYIk1qEsoPV63OUzXhYB3bjKQ/KUM9GpRGQvsbrzLUQt+bceSU0To9FI9eL+m9VtnYXTnCMaiN2sJ3pcHv3C+RONncXezYc7MXuWjV8gnH1qAyh2aQKtwgL0pUWNu5595p9XDgBqsCJjqk7ESWKLFH4DA34gESarYkWvjLcb+12ZNRY1JdAwE0E4WWuYZi16Z/IgfsKl4TLOU++4aayTfyYcuj88/MLGBdlf3uM2ct15PHTH89aXKlJsKEjLe/OSA8Mj0yf1YWAVGuGJEsY20e1xg3HL2/ogk7vZP9GNNUp6wHcrrhUwiprpKYwlKb2lNQ5GyKzD+rz25quMOvEBB4kIhZYSoV4279IfyvIwtW/c7nEq3oYq/gbV7Wi/S88pDhsUVLLt0qfEnZ4zOqVC/N0FhB5TmZgGvYzXeS8gE3gcritK025/4PgoaRdg5cbcFTq223V5D1Xr6gA6R2OI7yQwbkuhlSkjKNjHcbte7P0cmOkvbx3iqQ7+rcPQyeHG9Wc9Z71VtAGK4VnlFlxce4K5ctqPLpHQMF2Xw1x5osRb06PogW2jSP/IdgofIE8ZP/xuvDJT56Fa4k8dS/zcicLwGIhrPXX9gB/ExTeWczK4EBU6CsG49yx0LBD31NxnmH91Q9KHF9of/M5f2UPjgd3eLF/knnu7aDWmDbz/x9A+Fy+DZgU/jLb3ZxlKmGKU4iPnUY9ttUFFMskaOxfwVpBxI/4hnfLFolnD0orh0BXkbN59KiLEukvTqK+w7LFk0ol5PJnbMgYu+GeVUorcg5lcyx/nZXOxkEPpUxhKHZDgY5D5GS7saPgRZtQ8xLTS/DfZ815/VYPXOHiLDb22u6g1ZhufxOKRSYZjW3821mEGM1RmrDp1qzzeyHssxWpl1DsK4GNKk0lqzow+Yh10lIK70c6MbdXYGnvJkP1Ee4YD4kkPVo3RglkFis58mRSAi/fBF5d5AH/P8aGGvaTeePHiQHtFzY0z1NfVu7rwxWcN2YEFq2AqK8UQUAOUsH5nJ1CzPFFL6LVX3AjsoYnkAYWBL55eOQElUbpKR59Qp3/PaZ7jdz5TVuA1N+l1Lw/jTyK4rXYf8lCBtqNXzy63yLkZsa64dJKVcFcT0i2aEWx7COV7A869qAPDETyVhXvAAyaj+HsYpTa/9OTVLhxTVTM8bNe7GajJgasdTSz9rCeWnyJF2uw+22+SibkXWtetpZgjH8wo1bh8J8pIIBe9BGDsdNzenPE/mEx1987xMKAha7DLRz9sSPpr0YnXh7shLvg2s8qbXPQv3fuV4vJ1EHu0gd1vwB2WdRsd0Hl+ZL6rJ78qaBYv5pi4hDiZbnv3YQbRgmeliEzIGlQIR+/5Xf3ay7+7PscUUParLMCwe/8hWoADt0y0H7m++Y9gFz3quc7JoQbZxBP4LGUjmnMNTXTdwp8Eg7qpjs3G81nCoXezR00ywkvibxGZDQUsEm7oLd1sTHS4H9Y7LafFgqTSv68S2r9+BCgBDRU5b1/aLwxztUX6ZvADaip6qNi+U/JrH66pUN1ritBeRf/MCx9phRbRZtubSgmBRLVh7a8coMzYsfFxsXUqWekcC6owJ7lpZCyJm39/iCtuI47Gnt9NVsMTc/lhB2w9IVsCLkfM6KKmcfqPTVvaiMBizvogQtNcflMo2dEHWvzp+F7A7oY4x0LYCWhlU/J2LMy5M32baq/qeyZPN7KwLOOmxyzZszrA7BZorl3PDx4yU9NusofG0krbEH82k4C3jxX8014RGWSugE5wVlbHljHshwGm2dci7CnLDWDARcMxmmG43n+tYGBzP/kFK+/rTYqdK0tRu41iY5iIwFWwzplikCd4fEhYHynP1jsxEAaBzBuhrTEY7MTJZzX/4lT9HdBHukM3xlm6ruCkwQC+0Fa2HKBRKAQLIop/CB4iGnEqHF0jeonviNPlicPig7ig0VU2BN/1muLjWWcImOWPXdDHDLfUM7cdY3+0lvchpzRi1F2m247lahiNi1OdWwjkqcAp6PO/JR72C/61L/+MigQuVqQ1vs7EhJ2P0KZP/tlTOeZ3uMSFVUimOvD/C6Te83gL3p/58GDkwgksoyihuf9FWXoS3kPxUqCjCA9yuyj1mxXVOC8ph9UDl58GJYJEwmJBTjYYdH13all9sd91/Jd4TwbHQN8Fh/Ej6E/UwXVin+9oBF7Jj1EJJavTSg+0+TWY8UqaM0XESbs7D+R1jLepH9vgg9SPMq8qbXoRmBiZ0TVA/q3IvfPS+nXMmgVbZkVuCkIBXmKeUYi7uBWI+QZbh32Y/uvv4RNLZAYf/O/6N8s54x1Rt6b+29NBlcG21tsOsifatnwOUTrPX2lioW3Pex+yZU4bOgg+fFji62+MpS14B14XE4Q2vdwfSayFoG/2ABOODXrNEE2k/8InvElz4zOt2DQdTLMQfOAfpHySWjRgZhRCzIDQwsgmDCV6rBw8eGLAdXK+1IucPofwqEjPGyy4QA/3CGcqPXvpTtJ/bixAH0T8gzjPvXm3CU0Ofb2vZmPFzoq3CxWl3k9pVJK1tOUDw91SXLtNxLe5/piMakdxKInzQUYUyaN4y8vfIQu0n2HJwzt+ClM8qa6A/k29wZzTUZpjle/aL1r+LmZEXDraSUzmHhbKQINaCSFKY5pPAXzB/S+hxP7uJR5xrYCHUmoskT2as+KQciszMyTyh3PzfqFn8zgIwlm1BIsHZBXJdlOwPxlyp77uhWhYOHQSt9A7tvni06m/B4RLjvJAQmGhyHUBSit4OTWQQ7fzXFrvt+G94qPR+QIxB/XJiuDITpAHN/94m56QAAqSz3RJlNKx+Fc0eMC4agiYsgRXYaW+qujUBufk4cyavW2ub8Caf4VRWeSAWj9gNuvTYtc3BPJQq3z8StahhI5eY7Ts1dddBqG2e1tsiI/gREGwCEVxbaZ0nW/IsfcCkvt/pfwg/mTmrQkYaKPMCF2CL47DF+QlgNTzvFn33YixUpZPWCaVsk/bxUGkCGiKPcRm+ijtWjUvSxgdmgGDNtA69qp1s60z3CawD+vKviox6TTOsLZ6aIpPnO2peyCc8MH7WGpzPak7dsb8ZwygjWgVO8TqB08CVWmwnvKeIC3HCqAwsIPRldZBOKBW7Z9PHrR0obQ7qqopOznfqarFSlewyapng7IE0Zu6g6I/1pN3RVlughrJfQu/EZerrg+xRjrJIBOIgoxW8JjAAMPPTgDxwyGajTobhL7MR5ueJlBL/9yMljh+Os+UFiOPWPE4gR3/zK5XMC+wBeMpS+c/5Q4j8yeQxIXOBPd1M3GUvjXgnbXOd+1xfOL1hpWtn/tGfMKUBdzrviqURJlJZCgEEcuxVJkmuI+qsfiMqYp0XRWigGQ+scbbzMBGic2GKvSy+8NBfLNUVHx0C0qjXw0L/zCBlGmoS7lOBMaGgAgo0zWEKbEeVeWCwJumhV0x6LckAKCS+YpcB6GpleBGl2o82ABlkUCTOOHmpu0IBV+Upubfi/PFc4n7zcW/9tfk0qolMqTBjY1+EhG1ICgGB1mZ2pylhAIPUex/RArOUyuPyIk7TAA+ZX9Bk9VZNh1FQdTORo1J/EhynSJETTO3rLRBdexzvenOfW/ZyF51aun2jTdE836UAuzVR3HQDFtiJ7doEbXEubocUth9j1PxM+/H91LdnuJ3ZzfsmY+N1i5Lae/n8bRB+2KdQTo2kmecpHWm4saWwwUnACvE0R1iVenQPdZdUZqi2qNZSTxnqay3eNcBOZfA/O3R5qR8RwAocQ18rVtW0qUjvupHcr3CiW1EcxjLJy/fv2plpWmhe28wbqPw8mo3mSeu3Y/CDLY4ERJ5aKQX/lXMu+RtugbC22O5+QjX5GKX8DFo8i7sHakRcAvFkRBkznNWGOntg9q2BTkvpaRoWiYm84ueGfpK6PfTcEqcTF5YR23IDCaJl9JN7OtJf4ExbccXG18IFDEvY+0j9pw1WRfdUG9hDBwvuEvdlDxMkUL7GVcRnfu1plYzLzFqhNvxeqOahRZKBBBzhWKj+odQNMdKJMEYD+yamsXapUEC/CM1MJ/nQTo9/BTtX6XMCEjn4f5eewbooKHzmhzJCmYdEplcnh3035ZNjXes/lzAmPBYgsJQ1rQSwjA9vsdN4JMUZrXZkgfoXSvxUs91PNKN/jK9dFPkB97/ehgNm7oZff3ny5rZViSAn8iWt8wouHMJ89X4NhQZ3Y29M/YiS1C0QKQOa1jj9rsVdOb7zjEqfSvqtxc27YS22+GV2nZz4iOfdP6e5XRcAq8VXpTpfnok8W//XoWDdXtZCsuUMWFYp1h2gI3iXdh5MZBbN9QhwzmnSgQlxwV8k/eb8KgpnMpXZ69KdICM7EaMLd5xhdzPkguRJ3O9lkb+Dh1V+je0ucM3/g0e5w34j4JqNU3ap/k7jNceu+C/G3CHtE2A9bG7y5gTrYfLILEJqd/drtgqGsV3npD32qw0oYbbXDfbweSkBzGt+whAoOwmYctdq8x1noco5RXFkPxrJwDQoTAW0VITKOxv+3EKejdBpsi3UG+DA0mhdzSOrZ+p0QhimD6zuqaeuD6EYIHWW/7gXXA0SiO6L2hg+hPBKP/f5dGWN9Am1EohgQIv6d8u008f1k9peUUIR+RBL7PrVnVrYYHXLv38Tj4gVK5fKr0NrFIT8hotpJFDwNj0i0Ds0CSVUDJBgca7kj0lXokIILwc2Hp9H9k5gpBT94bo5BisYB8wy2EVVLgrvxqknElin3muAGFyepLHT4lM5ILb48dxB4y5xR4seiW13Jp3EJXjG71fB8V22fSFxSv48RoAqA5lGg96keHBwvx4f5YVR4e2gAvKmHKSLXeEId7O3cnbnoyJcZ/QGsDBUDZhWMMX7p5buIL24C8NaZ8N6W2RLzx42zwVdqPUiJlvpPFAxx48i20u4MRC0KvMu7VrXKdKhCzuR9HmNW/W/FRrCYWBtyq3QqXaQlA7YijHKmKo7iBKFuSk8cXV80RTYc2zaJzlTJYMVX4d7YXnIlzw2n7I7M/HSridbegKcCzRjd4jargMo+oSdYfSSJn62XwwAbv2fShctZNh96SAJ5MPxsBeLQD/8iKdyrrRD3IhVfdf7Bx5WAXkQ/LpCyg9/8EPfMhYoyYtIuNI7872SDrvHdNKJ91j3jtIW7/YUFHLbRnTT3F9VHldDutBiIiahvPI9kFiiJsB/yuZk571AJvBRn9Dj/1NUTf8sgmOR4WDuMxj54YYSILYFoFY/ko+5/Xtxz5Np6PMm223Ti3jSExXzmnWh6ear/tUxk5TEtiv4elCgav09znte6ur43NfVFc8rQZF/ZLQQ4RkxjP/sQ5lM7xtlQ/YrFXk9qUQdsH7A0lf10sRsHRe3ndxFB4SMqqxk1ZtPwIzi9lRdu8GDEkX4abNTo3jjJOmOAlmrOYK+7WUSLEoeEgOx6BX2Dl8pUu+YLHNnV4DaInAdO8HkU2xmo/8h5RVzgiQGSolhhDpWbVHjBpMyrrqjvbIZ2JLIy0YFdaOAUtscApIQVhwms8EdYRtDcmZwxK/ycCiy0sRwoc/vL8nDh+bRjyucOm8yH7vYxlorz+vnzILD/Hszy0bhR/SDnhGwqv1S3UsP3L4rIh/NMIqy9NvAVV4rl2RnFbyDjQoX2xyPbI0IFg6bU3hxsxgEEB1VHiHZkPQBedoppu30x5bUyn7mk3PIwrnWUbugU1bXyzyqKhQTZk88W1uqGSWOXwTJT4DYf4a2ObokAo0CUANynJnpJwRUJkQg3eKfjTqJK/uXB3dmUr/OXKQtrnm90AAyMxkji2Lk8M9elalLe2TyFkzDhjGtU/8EZ7daJlgwG01l2mTRGvHGDo8aK/fhT8prdUScJ69P7J9eT4SN4lA02Y/GIokLzzLUu6cVW5CcSw4GYRJkk+3mubXFAuniBO4XH9kys3FziK2rz8DyDtQPxokJ+m7ONQfy+3FuPJe82A8DG6722CPuZ1bYT449IgB4krCi4E8cf99tyB0ERUJLWkeu85cxOAq7YaCQ1ijy23ViHsb1zsF/Ax+4SUG2rLhWOFo6eEimFhMIcrRPPwsnzbfWFzOsEOzCLGM3sDejN98sT7DrUtnIzhzcQ8OY0C5q8iQtDyZciP/D/hiarX4B+8FYtEocYkmcn9nfsl4eYLroy15a0DOFW3DCXdBo/rLKjKMyHV3sMAomNQ3ou8kiiI2cacoKBrcyIlS0gu9cwavE2XIeb/4Cbgs3AttVR06mEuE1wP9vAFcB4SCXY/g/tzbqcr9EhG7u9azky/dWANIJTRK105xxMWYD8jhRUU3Tnn9JdnLyH+gAv0GChwP/We9d53/WqlwAEESSQHw/K/mvMf7mP9N7HaTxa+rn8LsIOM364efNhjUhhd2XatEDaaPTAJqtfVjoSDXPrlVwl52J6WhwhiA7zR+u3vx6BaY8+EVeO0e71InHOKW3PXjV4VR7eqbDgqo2ZsLy64lnq9LgrFbLcnbyz+guMMEsa6sRQK5gisYNLOL98Jok5wfTI/mY53erphcll/7mORvxK9PK9NMSW59caxNbW968rQVJMY4mqIAmYhU6FPJOO5tNyu0rXnY3izJlX4OBncrt7t8D1aCY0cl0Hjap+YwePbuAcgY898ZSJlL8YTZ84r/0XwoAN5VwKIFSBQSBeEyU94mqIewfKoi7eDqPhQtnBN0PsDZlpOJQdsZbdiPgypi3Ga5seNuDDYe9Vms3Clk5+pRnbgIk2ZsXgtb/1qrJO5itu/Fv4AO7D24UCxfLiQjqEY5T+rivnlAXEwEcyxUKTe7y1s8XXKstxo58FArUC6VapnsIpzgpmitOXV28JvIr1GAAH8++KKtGHhetOLSil/OcGQOwk0C5v1W5Hq1l2hczfj6i475AxV9h21FfYhDNa7iqk60yceNCmkzjvqWIXP9LY5/fzkynllBkC8QMdolUNk22xYokPOEjYNwWZAfp4+Z6Pz5h5/zVW+IN/ZFR7RivY7cKAzKN1Gzvekwx/mK+fYx+vrTuX+/y8jlmPXQ2IOkfzmNPgq0/ZBCx0exhlbuZhjScVPYaZdbofEBat2YHhfK4oPOjuDGa+bpzLOOmFo+D+EN6wEziQV2L9lupOyJr701pmbqMWTkc3fMLUl9RI/iUqvQ6NRw+HDYoLrig4wfjfjwwLUiCpLkQbOtOODEp+/rrX06kA9eyEBkvZWW3/Ip8++RoJS8BCtY/IXFx16Aoqspi9sU0D5zQiSh9xRELBYV+UfCImjUj2OnlMFin9AMEulyMqNhFXFNlsU+IGuh8CcD00cvt5UQ/iFS6jNAByHq9jlX7cTWHAQ19cCOmiOgCmdQzQDM85Ers/oxrd3yHVdDcV2Ts8dee7Dd2kOmBsiJZBfBpP/keucwCWAohl77TRsxKIl5rWljXApRs6VjzmKSvHBwgCPlChpR1rZl6QeO5Wc1vGjE6WLO6UWJHPW5bPTcmYmfLyKkKuAKvvcsmqX/ciAdC5wga4cduZAijWSrVviBTDFUXAW5OfaPehsYBv7AQzd3PF3LJzvoxbZacX4TWulze34myhP9kbeWyU2X5gWe0Y/ZNVx+d7eKAAsKVZka8kDO053nZNYZ4hRbdhrN0D0BxjXtGbSd7JTpGYJSLVKwaKS/WBs01gDSdqi4kJ/xBptFPrZjc41ULV2gHClPi1bZvh6Fro3NlNO75FT9a7hDK1epMtZXDkMn+zMONq+BIujI867QpmpgP8NdTxz1sPCtUi+t5ngU2Skl74/GTaoNec01Sr0aX/+6HpKXqTRGbuxCffmVGnajBIGHU6AyU54nUQg0VMbgV8gY876kFfosctLXsUblasq5/kzjoMnLvl/7KH1kN9+ZsdG1nv+b6ppb2kGvIVXwiaLOac9kmu8kek759id3E3+yZY1MUu3owni14JTLpknHmlmRLpAEiwbJ3LCWZHkxkm/H7Ct7sXGIsv3UVe18/MguJjDonITgHRfla3a3vw6pv0oTF3tluOWdpfWJaz8oGzcUuV0OdaNAMNcADO0f9OFw7IzzICVU/QWQKQWShf/KqEacpxXKve6gdqLICRabtzMJzuNRa7dY6eE9teBrzUBg/CGZ9ka4earqMn0SvaUTa8OzNP+93BqwK5O8QaFFH+gb1I0uUUBf7aIv93ztb+ENSKy+cf98LZ2KdtKxLNtQYd58AZMdKsvNb3bBWxSIGPfSAMpzy0xoY0PlaL57zTm0eXs7JyYmJ4J2Oar3plpule0ZBXvCmgjeGQPBi7g+INVQwMmxEc6sOZ4DcDygGIy5oCiEp2mVR3H87qCco8MiR+caH2KlKzas7sfng1DLS+/r+1LMPNt2s5eTHEpRM6veF9cdGO5RhMgmS6wAMVdGK/AIhR1ib3HVH1m7UV8/DczQlnRcYgCW3EkN6jEpF1Yiq3irSRztTFHZ/KAKSrYFyRt8Al8Amx49ZYsVMEUmF3GToUjqDLOaj1MqJOvakgM+4B0GrG5B+/mmWtFbiK1ZJIxtfWLQyQ3lmMwSqCA/nBXOhdSsMsw8iNR01LxoFF+S5QrV6qMGZ6YFX8005JDP/QL6zQB1PkzRIk6J8GZbuzupNLrtaU6KXhoSOE/SPLUF9a4q2XHrG5anYm5LpMKrK5lQSKS3YdX8LrYC8N4gfRqjKcbuWXRpYCzVSsRIne91LDb54hcdwjPk9mOaPtPnEKGmoJeXqQA4m/bjeLjLXb0cgecDK9Xc/y0gC7xn2NVSThDtHWtz5MDIqxTEBNr3e+KSH0ZRAgfCgqcAYvnB/4DLYRjh9xTsbhSWUqSse2Cqp9VBNiOJ8Vyfd801cvxvgy76qZABI5+t9t4N9BALF6EJpgekt2BAakS7cgoPzxvgIJGOGDHGaB5M4iiu0U+NJUaW0cOUtEc0tS8dG5g2L9FKFiPKn8751OI8c2t7oIgGz7vmEoNUeD7hHnIGf7A3EnhYuVR27tXm7/RnlOtie3ibgy1OTddq0kAmjv7c9tg0H2tstuEn6ywRIOhh2vd8xtwwePiAd9zxrs12T0PCaH1m55qVUiGI8HHcccX+px5NwJ4BP3yT3BzeaII4QGV9cCa0UZe++4nuLIOke22LsCQDBd4B4IllXPc4RjkJvkAk0GRxLMWDxIN5OAAAkXb6awSTi72R0jigzCQsTPj9omOdjy3BX9Wf4/yAIyDkzBKBy6U+I0x3IMRexQKpRbMo0G+OfyUKUN25eCfdQV0m9VuMSNk77bxvQ553H4QWnLbv4fugyl+/SKMZiiRDU2nEIXKz6dZfovvMlc8k5i08y8BsZovls5IVVXMPvNCw6jyhMXz9Jyb5D8gG9xElH2IoLE3pGFph4xKAwjCHAWGivEezxZSpaFQ7NRjFm3ZAPeuYHxgI6yQ7DKB8yGksuj0AACP90td65uAUzXOMrTAdBI0KORiU556VmdjtAVsYb+whDGgM8uCsCuhPxPqQlcmLbSwAAhZAAA");
+}
+#crack-pure-send-left-group { position:relative; overflow:visible; display:flex; align-items:center; gap:7px; flex-shrink:0; margin-left:auto; margin-right:8px; }
+#crack-pure-send-left-group .cmw-action, #cmw-tool-picker .cmw-pick {
+  position:relative; box-sizing:border-box; flex:none; padding:0; margin:0; display:inline-flex; align-items:center;
+  justify-content:center; background:linear-gradient(155deg,#fffdfd,#ffd7e9 85%); border:1px solid #ffb6d1;
+  color:#873457; font-family:inherit; line-height:1; cursor:pointer; touch-action:manipulation;
+  user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none;
+}
+#crack-pure-send-left-group .cmw-action {
+  width:34px; min-width:34px; height:34px; border-radius:50%;
+  box-shadow:inset 0 0 0 1px #ffffffa6,0 0 12px #ff68a94d,0 2px 4px #8a1e4833; transition:box-shadow .18s;
+}
+#crack-pure-send-left-group[data-compact="false"] { gap:5px }
+#crack-pure-send-left-group[data-compact="false"] .cmw-action { width:29px; min-width:29px; height:29px; }
+#crack-pure-send-left-group .cmw-action[aria-expanded="true"], #crack-pure-send-left-group .cmw-action:focus-visible {
+  outline:2px solid #ff89bb; outline-offset:2px; box-shadow:0 0 16px #ff559ba6;
+}
+#crack-pure-send-left-group .cmw-action i, #cmw-tool-picker .cmw-pick i {
+  display:block; position:absolute; inset:1px; pointer-events:none; background:var(--cmw-writer) center/contain no-repeat;
+}
+#crack-pure-send-left-group [data-cmw-tool="translate"] i, #cmw-tool-picker [data-cmw-tool="translate"] i { background-image:var(--cmw-translator); }
+#crack-pure-send-left-group [data-cmw-tool="settings"] i, #cmw-tool-picker [data-cmw-tool="settings"] i { background-image:var(--cmw-config); }
+#crack-pure-send-left-group .cmw-mark, #cmw-tool-picker .cmw-mark {
+  display:grid; place-items:center; position:absolute; bottom:-3px; right:-4px; width:15px; height:15px;
+  border-radius:50%; background:#c13173; color:#fff; box-shadow:0 0 0 1px #fff; pointer-events:none;
+}
+#crack-pure-send-left-group [data-cmw-tool="translate"] .cmw-mark, #cmw-tool-picker [data-cmw-tool="translate"] .cmw-mark { background:#247292; }
+#crack-pure-send-left-group [data-cmw-tool="settings"] .cmw-mark, #cmw-tool-picker [data-cmw-tool="settings"] .cmw-mark { background:#a95925; }
+#crack-pure-send-left-group .cmw-mark svg, #cmw-tool-picker .cmw-mark svg { width:11px; height:11px; display:block; }
+#crack-pure-send-left-group .cmw-action:is(.is-holding,[aria-busy="true"])::before {
+  content:""; position:absolute; inset:-5px; border:2px solid #ff98c6; border-right-color:#fff6; border-radius:50%;
+  opacity:0; animation:cmw-pink-spin .33s ease-out .12s forwards;
+}
+#crack-pure-send-left-group .cmw-action[data-cmw-stage="write"] .cmw-mark {background:#bd3574}
+#crack-pure-send-left-group .cmw-action[data-cmw-stage="write"] .cmw-mark::before {content:"✎";font:700 11px/1 system-ui}
+#crack-pure-send-left-group .cmw-action[data-cmw-stage="write"] .cmw-mark svg {display:none}
+#crack-pure-send-left-group .cmw-action[aria-busy="true"]::before { opacity:1; animation:cmw-pink-spin .8s linear infinite; }
+@keyframes cmw-pink-spin { 0% { transform:rotate(0deg); } 25%,100% { opacity:1; } 100% { transform:rotate(360deg); } }
+#cmw-tool-picker { position:fixed; inset:auto; z-index:2147483647; display:flex; gap:4px; margin:0; padding:4px; box-sizing:border-box;
+  border-radius:19px; border:1px solid #ffb6d5; color-scheme:light; background:#fff5f9; overflow:visible;
+  box-shadow:0 5px 22px #57233e3d,0 0 12px #ff7eb754; animation:cmw-pick-slide .22s cubic-bezier(.2,.85,.25,1) both; }
+#cmw-tool-picker::backdrop { background:transparent; pointer-events:none; }
+#cmw-tool-picker.to-right { --cmw-slide:-22px; }
+@keyframes cmw-pick-slide { from { opacity:0; transform:translateX(var(--cmw-slide,22px)) scale(.9); } to { opacity:1; transform:none; } }
+#cmw-tool-picker .cmw-pick { width:48px; min-width:48px; height:52px; padding:0 0 5px; border:0; border-radius:14px; align-items:flex-end; background:#fff; box-shadow:0 2px 5px #db83ac20; }
+#cmw-tool-picker .cmw-pick:is(:active,:hover,:focus-visible) { background:#ffd8eb; }
+#cmw-tool-picker .cmw-pick i { inset:2px 6px 17px; }
+#cmw-tool-picker .cmw-pick b { font-size:11px; font-weight:650; letter-spacing:0; color:#8c325a; }
+#cmw-tool-picker .cmw-pick .cmw-mark { bottom:17px; right:1px; }
+@media (prefers-reduced-motion:reduce) {
+  #cmw-tool-picker, #crack-pure-send-left-group .cmw-action::before { animation:none !important; }
+}
+#crack-pure-send-left-group #crack-history-widget {
+  font-variant-numeric:tabular-nums; color:#853452; background:rgba(255,243,249,.95); border-color:#ffd1e3; gap:4px; border-radius:999px;
+}
+#crack-pure-send-left-group #crack-history-widget .crack-history-btn { color:#bb306d; min-width:19px; min-height:21px; }
+#crack-pure-send-left-group:has(.cmw-action[aria-expanded="true"]) #crack-history-widget { visibility:hidden; }
+body #cmw-toast[data-tone] { color:#77304c; border-color:#ffaac8; background:#fff5fa; box-shadow:0 4px 16px #87344d2e; }
+body[data-theme] #crack-ai-panel, body #crack-ai-panel, body[data-theme] .advisor-focus-overlay, body .advisor-focus-overlay {
+  --bg_screen:#fff5f8; --bg_elevated_primary:#fff; --bg_elevated_secondary:#fff1f6;
+  --border:#f3cfde; --text_primary:#492d40; --text_secondary:#795669;
+  --text_brand:#b42864; --surface_brand_primary:#ba3169; --text_action_blue_primary:#166488;
+  --cmw-line:#f5d9e6; --cmw-faint:#866075; --cmw-muted:#825a70;
+  --cmw-soft:#604153; --cmw-subtle:#81556d; --cmw-active-text:#9d1e53;
+  --cmw-popup-bg:#fff9fc; --cmw-meter-track:#f9e2ed; --cmw-meter-fill:#db538b;
+  color-scheme:light; color:var(--text_primary);
+}
+body #crack-ai-panel, body[data-theme] #crack-ai-panel {
+  border:1px solid #ffb8d3; border-radius:22px; background:linear-gradient(155deg,#fff4f8,#fff9fb 70%,#ffeff6);
+  box-shadow:0 18px 70px #3512264d,0 0 23px #ff73aa3b; z-index:2147483601;
+  top:12px; right:8px; max-height:calc(var(--cmw-vh,100dvh) - 16px); max-width:calc(var(--cmw-vw,100vw) - 16px);
+}
+#crack-ai-panel, #crack-ai-panel * { font-family:"CMW Pretendard","Noto Sans KR","Noto Sans CJK KR",system-ui,sans-serif !important; }
+#crack-ai-panel :is(button,label,input,textarea,select) { -webkit-tap-highlight-color:transparent; }
+#crack-ai-panel :is(button,input,textarea,select):focus-visible { outline:2px solid #e55d91; outline-offset:1px; }
+body #crack-ai-panel #panel-drag-handle {
+  padding:8px 12px; min-height:56px; background:radial-gradient(ellipse at 12% 10%,#fff5f9 0%,transparent 70%),linear-gradient(125deg,#ffc4dc,#ffe7f1 76%,#fff);
+  border-bottom:1px solid #f5c2d7;
+}
+#crack-ai-panel .panel-title { color:#992657; font-size:17px; letter-spacing:-.45px; gap:8px; font-weight:800; white-space:nowrap; }
+#crack-ai-panel .panel-title::before { content:""; width:39px; height:39px; background:var(--cmw-writer) center/contain no-repeat; filter:drop-shadow(0 2px 3px #ff87b46e); }
+#crack-ai-panel .cmw-ver { letter-spacing:.3px; font-weight:500; padding:2px 6px; margin-left:0; border-color:#f8bbd4; background:#fff9; }
+#crack-ai-panel .cmw-live { min-width:0; gap:4px; margin-right:9px; font-size:10px; }
+#crack-ai-panel .cmw-live i { background:#42a67e; box-shadow:0 0 6px #53cb93; flex-shrink:0; }
+#crack-ai-panel #cmw-live-token { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#crack-ai-panel #close-panel, #crack-ai-panel #cmw-help-btn {
+  width:31px; height:31px; background:#ffffffd9; color:#a53764; padding:0; font-size:16px; line-height:1;
+  border:1px solid #f3bed2; border-radius:50%; display:grid; place-items:center; box-shadow:0 2px 6px #e7589221; flex-shrink:0;
+}
+#crack-ai-panel #cmw-help-btn { font-weight:650; font-size:14px; }
+#crack-ai-panel #cmw-help-pop, body #cmw-style-example-pop, body[data-theme] #cmw-style-example-pop {
+  --cmw-pop-bg:#fff9fc; --cmw-pop-text:#492d40; --cmw-pop-guide:#992657;
+  color:#492d40; background:#fffafd; border-color:#efaacd; box-shadow:0 8px 30px #772d5040;
+}
+body #cmw-style-example-pop { z-index:2147483604; }
+body .advisor-focus-overlay { z-index:2147483605; }
+#crack-ai-panel .cmw-rail-item.active { background:#ffe8f1; color:#ac255b; }
+#crack-ai-panel .cmw-rail-item.active::before { background:#f0609b; box-shadow:0 0 7px #fa79ba87; }
+#crack-ai-panel .cmw-page-head { align-items:center; gap:7px; border-bottom:0; padding-bottom:0; }
+#crack-ai-panel .cmw-page-head h3 { color:#703650; font-size:16px; }
+#crack-ai-panel .cmw-page-head .g, #crack-ai-panel .cmw-rail .g { display:grid; place-items:center; height:19px; }
+#crack-ai-panel .g svg { width:18px; height:18px; display:block; }
+#crack-ai-panel #pane-home .cmw-page-head::after {
+  content:""; width:64px; height:32px; margin:-6px 2px -5px auto;
+  background:var(--cmw-translator) left center/32px auto no-repeat,var(--cmw-config) right center/32px auto no-repeat;
+}
+#crack-ai-panel #pane-home .cmw-page-head p { margin-left:4px; }
+#crack-ai-panel :is(.home-tile,.home-step,.home-switch-row,.home-ref-remote,.ref-card,.dict-card,.setting-group:where(#pane-write > *,#pane-trans > *)) {
+  border-radius:14px; box-shadow:0 2px 5px #a7336410;
+}
+#crack-ai-panel .home-tile .k, #crack-ai-panel .home-step .k { font-size:11px; font-weight:600; letter-spacing:0; color:#895570; }
+#crack-ai-panel .home-step .row button { background:#fff2f8; font-size:15px; color:#a6295e; border-color:#f9bfd5; }
+#crack-ai-panel .home-ref-pill.on { background:#ffe3f0; border-color:#ff9ac5; }
+#crack-ai-panel :is(.home-switch.on,.ref-switch input:checked,.memory-row input:checked,.btn-save) {
+  background:linear-gradient(120deg,#cb3376,#af2860); border-color:#c83974; box-shadow:0 2px 9px #ff6baf52;
+}
+#crack-ai-panel :is(.seg-btn.active,.pace-pills button.active,.choice-group label:has(input:checked),.filter-chip.on,.tone-chip.active) {
+  background:#bd2c6a !important; border-color:#bd2c6a !important; color:white !important;
+}
+#crack-ai-panel .tone-chip[data-group="dir"]:not(.active) { color:#79409c; }
+#crack-ai-panel .tone-chip[data-group="genre"]:not(.active) { color:#235e90; }
+#crack-ai-panel .tone-chip[data-group="emo"]:not(.active) { color:#a42d62; }
+#crack-ai-panel #pane-trans :is(.setting-label,#trans-mode-desc) { color:#9f2d61 !important; }
+#crack-ai-panel #pane-trans, #crack-ai-panel #pane-adv { overflow-wrap:anywhere; }
+#crack-ai-panel :is(textarea,input:not([type=checkbox],[type=radio],[type=range]),select,.expand-input) {
+  min-width:0; max-width:100%; background-color:white !important; color:var(--text_primary) !important;
+}
+#crack-ai-panel :is(input,textarea,select) { accent-color:#c73674; color-scheme:light; }
+#crack-ai-panel #cfg-save-btn { background:linear-gradient(120deg,#c53273,#ac265c); box-shadow:0 3px 15px #ff75b16e; }
+#crack-ai-panel .panel-content { overflow-y:auto; overscroll-behavior:contain; scroll-padding:16px; }
+#crack-ai-panel .cmw-rail { overflow-y:auto; overscroll-behavior:contain; }
+#crack-ai-panel .panel-footer { border-color:#f6d9e4; }
+#crack-ai-panel .home-switch-row .txt span { max-width:100%; }
+#crack-ai-panel .cmw-sum { overflow:auto; max-height:65px; }
+@media (max-width:768px) {
+  #crack-ai-panel .cmw-rail { grid-template-columns:repeat(8,minmax(0,1fr)); height:54px; flex-basis:54px; padding:0 2px; overflow:hidden; }
+  #crack-ai-panel .cmw-rail-item span:last-child { font-size:10px; letter-spacing:-.4px; }
+  #crack-ai-panel .panel-content { padding:12px; }
+  #crack-ai-panel .cmw-pane { gap:10px; }
+  #crack-ai-panel .home-tile { padding:9px 11px; }
+  #crack-ai-panel .home-switch-row { padding:10px 12px; }
+  #crack-ai-panel .home-quick, #crack-ai-panel .home-dash { gap:7px; }
+  #crack-ai-panel .cmw-sum { flex-wrap:nowrap; max-width:100%; gap:4px; scrollbar-width:thin; }
+  #crack-ai-panel .sum-chip { padding:6px 8px; font-size:10.5px; }
+  #crack-ai-panel .panel-footer { gap:9px; padding:9px 12px; }
+  #crack-ai-panel #pane-adv select { width:100%; }
+}
+@media (max-width:340px) {
+  #crack-ai-panel .panel-title { font-size:15px; gap:4px; }
+  #crack-ai-panel .panel-content { padding:9px; }
+  #crack-ai-panel .cmw-rail-item span:last-child { font-size:9px; }
+  #crack-ai-panel .home-ref-pill b { margin-left:1px; }
+}
+@media (max-height:500px) {
+  #crack-ai-panel #panel-drag-handle { min-height:40px; padding-block:4px; }
+  #crack-ai-panel .panel-title::before { width:30px; height:30px; }
+  #crack-ai-panel .cmw-rail-item { padding-block:5px; }
+  #crack-ai-panel .cmw-sum { max-height:36px; }
+}
+#crack-pure-send-left-group[data-compact="true"] .cmw-action { touch-action:none; }
+#crack-ai-panel #cmw-bridge { grid-template-columns:minmax(0,1fr); }
+#crack-ai-panel #cmw-bridge-check { color:#9d2551; border-color:#fcbad3; border-radius:10px; font-size:12px; }
+#crack-ai-panel #cmw-bridge-check:disabled { opacity:.7; cursor:progress; }
+#crack-ai-panel #pane-adv .setting-group { min-width:0; }
+#crack-ai-panel .cmw-pane :is(.home-step,.setting-group,.info-box,.home-ref-remote) { min-width:0; }
+
     `);
 
   // =============================================
@@ -2250,15 +2405,15 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
   panel.id = "crack-ai-panel";
   panel.innerHTML = `
         <div class="panel-header" id="panel-drag-handle">
-            <div class="panel-title">✳ MUSE WRITER <span class="cmw-ver">V5.2.13</span></div>
+            <div class="panel-title">Muse Writer <span class="cmw-ver">v5.3.0</span></div>
             <div class="cmw-live"><i></i><span id="cmw-live-token">—</span></div>
             <button type="button" class="cmw-help-btn" id="cmw-help-btn" aria-label="Muse 사용 방법" aria-expanded="false">?</button>
-            <div class="panel-close" id="close-panel">✕</div>
+            <button type="button" class="panel-close" id="close-panel" aria-label="Muse 닫기">✕</button>
         </div>
         <div class="cmw-help-pop" id="cmw-help-pop" hidden>
             <div class="cmw-help-head"><b>Muse 사용 방법</b><button type="button" class="cmw-help-close" id="cmw-help-close" aria-label="도움말 닫기">×</button></div>
             <div class="cmw-help-list">
-                <div class="cmw-help-item"><b>마법 버튼</b><span>짧게 누르면 집필을 시작하고, 0.55초 길게 누르면 설정창을 열어요. 생성 중에도 길게 눌러 설정을 볼 수 있어요.</span></div>
+                <div class="cmw-help-item"><b>Muse 버튼</b><span>길게 누르면 나머지 두 아이콘이 펼쳐져요. 집필·번역·설정 중 원하는 기능을 고르고, 선택한 버튼을 다시 누르면 실행돼요. 홈에서 세 버튼을 따로 표시할 수도 있어요.</span></div>
                 <div class="cmw-help-item"><b>홈</b><span>현재 모델·입력 토큰·프로필을 확인하고 다듬기·능동성·분량과 참고 자료 반영을 빠르게 조절해요.</span></div>
                 <div class="cmw-help-item"><b>집필</b><span>다듬기, 능동성, 출력 분량, 시점과 문체를 설정해요. 입력칸이 비어 있어도 능동성은 적용돼요.</span></div>
                 <div class="cmw-help-item"><b>번역</b><span>입력한 대사만 목표 언어로 번역하거나, 먼저 Muse로 집필한 뒤 번역해요. 별표 안 서술은 한국어로 유지돼요.</span></div>
@@ -2266,30 +2421,30 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 <div class="cmw-help-item"><b>서사</b><span>장기 방향·이번 흐름·속도·피할 전개를 정하고, 상담 AI와 방향을 함께 다듬어요.</span></div>
                 <div class="cmw-help-item"><b>설정집</b><span>감지된 프로필·유저 노트, 유저 노트 AI 반영 여부, PC 추가 설정, 커스텀 규칙과 세계관 사전을 관리해요.</span></div>
                 <div class="cmw-help-item"><b>참고</b><span>단기 기억·선택한 장기 기억·활성 로어를 읽기 전용으로 참고하고, 후크와 입력 토큰을 관리해요.</span></div>
-                <div class="cmw-help-item"><b>엔진</b><span>API 제공자·키·모델·추론 단계·최근 대화 기억 범위·최대 출력과 비용 관련 설정을 확인해요.</span></div>
+                <div class="cmw-help-item"><b>엔진</b><span>기존 위시 RP의 GPT 브리지를 쓰려면 API 제공자에서 GPT 브리지를 고르고 모델을 확인한 뒤 저장해 주세요. Termux 연결 주소를 직접 입력해도 돼요.</span></div>
                 <div class="cmw-help-item"><b>저장</b><span>하단의 설정 저장을 누르면 현재 패널 설정이 저장돼요. Muse는 기억과 로어 원본을 수정하지 않아요.</span></div>
             </div>
         </div>
         <div class="cmw-body">
             <nav class="cmw-rail">
-                <button class="cmw-rail-item active" data-pane="pane-home"><span class="g">⌂</span><span>홈</span></button>
-                <button class="cmw-rail-item" data-pane="pane-write"><span class="g">✎</span><span>집필</span></button>
-                <button class="cmw-rail-item" data-pane="pane-trans"><span class="g">◎</span><span>번역</span></button>
-                <button class="cmw-rail-item" data-pane="pane-mood"><span class="g">◐</span><span>분위기</span></button>
-                <button class="cmw-rail-item" data-pane="pane-compass"><span class="g">✦</span><span>서사</span></button>
-                <button class="cmw-rail-item" data-pane="pane-lore"><span class="g">▤</span><span>설정집</span></button>
-                <button class="cmw-rail-item" data-pane="pane-reference"><span class="g">◈</span><span>참고</span></button>
-                <button class="cmw-rail-item" data-pane="pane-adv"><span class="g">⛭</span><span>엔진</span></button>
+                <button class="cmw-rail-item active" data-pane="pane-home"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v10H15v-7H9v7H3Z"/></svg></span><span>홈</span></button>
+                <button class="cmw-rail-item" data-pane="pane-write"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l5-1.5L20 7a2.4 2.4 0 0 0-3.5-3.5L5.5 15ZM14 6l4 4M13 20h8"/></svg></span><span>집필</span></button>
+                <button class="cmw-rail-item" data-pane="pane-trans"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h12M8 3v3m3 0Q10 13 3 16M5 9q1 3 5 5m1 7 5-13 5 13m-8-5h6"/></svg></span><span>번역</span></button>
+                <button class="cmw-rail-item" data-pane="pane-mood"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21C-6 10 6-2 12 7 18-2 30 10 12 21Z"/></svg></span><span>분위기</span></button>
+                <button class="cmw-rail-item" data-pane="pane-compass"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-2.5 5.5L8 16l2.5-5.5Z"/></svg></span><span>서사</span></button>
+                <button class="cmw-rail-item" data-pane="pane-lore"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5Q8 3 12 6q4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14"/></svg></span><span>설정집</span></button>
+                <button class="cmw-rail-item" data-pane="pane-reference"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-7-5-7 5ZM9 8h6"/></svg></span><span>참고</span></button>
+                <button class="cmw-rail-item" data-pane="pane-adv"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h12m4 0h2M3 17h2m4 0h12M19 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0M9 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0"/></svg></span><span>엔진</span></button>
             </nav>
             <div class="panel-content">
                 <div class="cmw-pane active" id="pane-home">
-                    <div class="cmw-page-head"><span class="g">⌂</span><h3>홈</h3><p>열자마자 보이는 현재 상태와 리모콘</p></div>
+                    <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v10H15v-7H9v7H3Z"/></svg></span><h3>홈</h3><p>현재 상태와 빠른 설정</p></div>
                     <div class="home-dash">
-                    <div class="home-tile"><span class="k">ENGINE</span><span class="v" id="home-engine">—</span></div>
-                    <button type="button" class="home-tile home-token-action" id="home-token-refresh" aria-label="현재 입력 토큰 다시 계산"><span class="k">INPUT TOKENS · 눌러서 새로고침</span><span class="v" id="home-token">계산 전</span>
+                    <div class="home-tile"><span class="k">모델</span><span class="v" id="home-engine">—</span></div>
+                    <button type="button" class="home-tile home-token-action" id="home-token-refresh" aria-label="현재 입력 토큰 다시 계산"><span class="k">입력 토큰 ↻</span><span class="v" id="home-token">계산 전</span>
                         <div class="home-meter"><i id="home-token-fill"></i></div></button>
-                    <div class="home-tile"><span class="k">PROFILE</span><span class="v" id="home-profile">—</span></div>
-                    <div class="home-tile"><span class="k">REFERENCE</span><span class="v" id="home-ref">—</span></div>
+                    <div class="home-tile"><span class="k">프로필</span><span class="v" id="home-profile">—</span></div>
+                    <div class="home-tile"><span class="k">참고 자료</span><span class="v" id="home-ref">—</span></div>
                 </div>
                 <div class="home-quick">
                     <div class="home-step" data-for="cfg-rewrite"><span class="k">다듬기</span>
@@ -2298,6 +2453,10 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                         <div class="row"><button data-step="-1">−</button><b class="num">2</b><button data-step="1">＋</button></div><span class="s">흐름에 호응</span></div>
                     <div class="home-step" data-for="cfg-len"><span class="k">분량</span>
                         <div class="row"><button data-step="-1">−</button><b class="num">3</b><button data-step="1">＋</button></div><span class="s">1문단 · 약 450자</span></div>
+                </div>
+                <div class="home-switch-row">
+                    <div class="txt"><b>아이콘 하나로 모으기</b><span id="home-button-hint"></span></div>
+                    <button type="button" class="home-switch" id="home-button-toggle" role="switch" aria-label="Muse 아이콘 하나로 모으기"></button>
                 </div>
                 <div class="home-switch-row" id="home-compass-row">
                     <div class="txt"><b>서사 나침반</b><span id="home-compass-goal">비어 있음</span></div>
@@ -2322,7 +2481,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 </div>
                 </div>
                 <div class="cmw-pane" id="pane-write">
-                <div class="cmw-page-head"><span class="g">✎</span><h3>집필</h3><p>입력을 얼마나, 어떻게 다듬을지</p></div>
+                <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l5-1.5L20 7a2.4 2.4 0 0 0-3.5-3.5L5.5 15ZM14 6l4 4M13 20h8"/></svg></span><h3>집필</h3><p>입력을 얼마나, 어떻게 다듬을지</p></div>
                 <div class="setting-group">
                     <span class="setting-label" style="color: var(--text_brand);">다듬기 강도 <em>입력 있을 때</em></span>
                     <div class="seg-group" data-for="cfg-rewrite">
@@ -2384,7 +2543,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 </div>
             </div>
                 <div class="cmw-pane" id="pane-trans">
-                <div class="cmw-page-head"><span class="g">◎</span><h3>유저 입력 번역</h3><p>대사만 번역 · 별표 안 서술은 한국어 유지</p></div>
+                <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h12M8 3v3m3 0Q10 13 3 16M5 9q1 3 5 5m1 7 5-13 5 13m-8-5h6"/></svg></span><h3>유저 입력 번역</h3><p>대사만 번역 · 별표 안 서술은 한국어 유지</p></div>
                 <div class="setting-group trans-wide">
                     <span class="setting-label" style="color:#64aef0;">번역 버튼 동작</span>
                     <div class="choice-group">
@@ -2422,7 +2581,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 </div>
             </div>
                 <div class="cmw-pane" id="pane-mood">
-                <div class="cmw-page-head"><span class="g">◐</span><h3>분위기</h3><p>중복 선택 · 연출 방향은 아래 합산</p></div>
+                <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21C-6 10 6-2 12 7 18-2 30 10 12 21Z"/></svg></span><h3>분위기</h3><p>중복 선택 · 연출 방향은 아래 합산</p></div>
                 <div class="setting-group">
                     <span class="setting-label">분위기 추가 (중복 선택 가능)</span>
                     <div class="tone-group-label"><span class="tone-dot emo"></span>감정·정서</div>
@@ -2457,7 +2616,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 </div>
             </div>
                 <div class="cmw-pane" id="pane-compass">
-                <div class="cmw-page-head"><span class="g">✦</span><h3>서사 나침반</h3><button type="button" class="cmw-inline-help" id="compass-help-btn" aria-label="서사 나침반 도움말" aria-expanded="false">?</button><p>장기 방향과 이번 흐름을 천천히 조율</p></div>
+                <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-2.5 5.5L8 16l2.5-5.5Z"/></svg></span><h3>서사 나침반</h3><button type="button" class="cmw-inline-help" id="compass-help-btn" aria-label="서사 나침반 도움말" aria-expanded="false">?</button><p>장기 방향과 이번 흐름을 천천히 조율</p></div>
                 <div class="ref-card">
                     <div class="ref-card-head">
                         <div>
@@ -2510,7 +2669,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 </div>
             </div>
                 <div class="cmw-pane" id="pane-lore">
-                <div class="cmw-page-head"><span class="g">▤</span><h3>설정집</h3><p>프로필 · 유저 노트 · PC 노트 · 규칙 · 세계관 사전</p></div>
+                <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5Q8 3 12 6q4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14"/></svg></span><h3>설정집</h3><p>프로필 · 유저 노트 · PC 노트 · 규칙 · 세계관 사전</p></div>
                 <div class="info-box">
                     <div>
                         <div class="info-title"><span>프로필 · 유저 노트</span><span class="api-detected-tag">API 감지</span><label class="ref-switch user-note-switch" title="기본값은 OFF입니다. 켠 방에서만 유저 노트를 읽어 AI 집필과 나침반 상담에 반영합니다."><input type="checkbox" id="cfg-user-note-enabled"><span id="user-note-enabled-label">반영 OFF</span></label></div>
@@ -2532,7 +2691,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 </div>
             </div>
                 <div class="cmw-pane" id="pane-reference">
-                <div class="cmw-page-head"><span class="g">◈</span><h3>참고 자료</h3><button type="button" class="cmw-inline-help" id="reference-help-btn" aria-label="참고 자료 도움말" aria-expanded="false">?</button><p>단기·장기 기억과 활성 로어를 읽기 전용으로</p></div>
+                <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-7-5-7 5ZM9 8h6"/></svg></span><h3>참고 자료</h3><button type="button" class="cmw-inline-help" id="reference-help-btn" aria-label="참고 자료 도움말" aria-expanded="false">?</button><p>단기·장기 기억과 활성 로어를 읽기 전용으로</p></div>
 
                 <div class="rf-toolbar">
                     <div class="rf-search"><span>⌕</span><input id="ref-search" placeholder="기억·로어 검색"></div>
@@ -2622,18 +2781,28 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
                 </div>
 </div>
                 <div class="cmw-pane" id="pane-adv">
-                <div class="cmw-page-head"><span class="g">⛭</span><h3>엔진</h3><p>API · 모델 · 추론 · 요금을 한 세트로</p></div>
+                <div class="cmw-page-head"><span class="g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h12m4 0h2M3 17h2m4 0h12M19 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0M9 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0"/></svg></span><h3>엔진</h3><p>API · 모델 · 추론 · 요금을 한 세트로</p></div>
                 <div class="setting-group">
                     <span class="setting-label" style="margin-top:0;">API 제공자</span>
                     <select id="cfg-api-provider" class="expand-input">
                         <option value="google">Google (기본 API)</option>
                         <option value="firebase">Firebase (Vertex API)</option>
+                        <option value="gpt-bridge">GPT 브리지 · 위시 RP / Termux</option>
                         <option value="deepseek">DeepSeek API</option>
                     </select>
                 </div>
                 <div class="setting-group">
                     <span class="setting-label" id="cfg-key-label">GEMINI API KEY</span>
                     <input type="password" id="cfg-api-key" class="expand-input" placeholder="키를 입력하세요">
+                    <div id="cmw-bridge" style="display:none;gap:8px;min-width:0;">
+                        <select aria-label="브리지 연결 방식" id="cmw-bridge-source" class="expand-input">
+                          <option value="wish">위시 RP 연결 사용</option>
+                          <option value="local">이 기기에서 직접 연결</option>
+                        </select>
+                        <input type="password" class="expand-input" id="cmw-bridge-url" aria-label="브리지 연결 주소" placeholder="http://127.0.0.1:포트/#pair=…" autocomplete="off" spellcheck="false" autocapitalize="none">
+                        <button type="button" id="cmw-bridge-check" class="ref-mini-btn" style="padding:9px;width:100%;">모델 확인</button>
+                        <small id="cmw-bridge-status" role="status" aria-live="polite" style="font-size:12px;line-height:1.5;color:var(--text_secondary);overflow-wrap:anywhere;"></small>
+                    </div>
                     <textarea id="cfg-firebase-script" class="expand-input" rows="5" placeholder="파이어베이스에서 복사한 코드 전체를 여기에 그대로 붙여넣어 주세요!" style="display:none; font-family: monospace; font-size:12px;"></textarea>
                      <button type="button" class="ref-mini-btn" id="cmw-appcheck-open" style="display:none;margin-top:8px;width:100%;">Firebase App Check 설정 · 기본 OFF</button>
                 </div>
@@ -2678,10 +2847,248 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
   // =============================================
   // 2-1. API 제공자 / 모델 / 추론 UI
   // =============================================
+  // GPT 브리지. 위시의 연결 주소는 읽지 않는다. 직접 연결은 이 스크립트의 GM 저장소만 사용한다.
+  const museBridge = (() => {
+    const find = id => document.getElementById(id);
+    const source = find("cmw-bridge-source"), url = find("cmw-bridge-url");
+    const probe = find("cmw-bridge-check"), status = find("cmw-bridge-status");
+    const selector = find("cfg-model"), provider = find("cfg-api-provider");
+    const names = {none:"없음",low:"낮음",medium:"보통",high:"높음",xhigh:"매우 높음",max:"최대"};
+    const validModel = id => typeof id === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(id);
+    const fail = message => Object.assign(new Error(message), {museBridge:true});
+    const key = "cmwBridgeV1";
+    const saved = () => readJsonValue(key, {}) || {};
+    let draft, epoch = 0, active = false;
+    function wish() {
+      const api = (typeof unsafeWindow !== "undefined" ? unsafeWindow : window).__WISH_RP_MANAGER_AI_BRIDGE__;
+      const info = api?.status?.();
+      if (!info?.ready || info.provider !== "gpt-bridge" || !validModel(info.model) || typeof api?.call !== "function")
+        throw fail("위시 RP에서 GPT 브리지를 설정하거나 직접 연결을 선택해 주세요.");
+      return {api, info};
+    }
+    function parse(raw) {
+      raw = String(raw || "").trim();
+      if (!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/#pair=[A-Za-z0-9_%-]+$/.test(raw))
+        throw fail("이 기기의 브리지 연결 주소 전체를 붙여넣어 주세요.");
+      let parsed;
+      try { parsed = new URL(raw); } catch { throw fail("브리지 포트 번호를 확인해 주세요."); }
+      const pair = new URLSearchParams(parsed.hash.slice(1)).get("pair");
+      if (!Number(parsed.port) || !/^[A-Za-z0-9_-]{32,256}$/.test(pair || "")) throw fail("연결 코드와 포트 번호를 확인해 주세요.");
+      return {base:parsed.origin, pair};
+    }
+    function request(link, path, payload) {
+      const target = link.base + path;
+      return new Promise((resolve, reject) => {
+        const stop = () => reject(fail("브리지에 연결할 수 없어요. Termux와 127.0.0.1 접속 권한을 확인해 주세요."));
+        try {
+          GM_xmlhttpRequest({
+            method:payload ? "POST" : "GET", url:target, redirect:"error", anonymous:true, timeout:30000,
+            headers:{Authorization:"Bearer " + link.pair, ...(payload ? {"Content-Type":"application/json"} : {})},
+            ...(payload ? {data:JSON.stringify(payload)} : {}),
+            onerror:stop, ontimeout:stop, onabort:stop,
+            onload:r => {
+              if (r.finalUrl && r.finalUrl !== target) return stop();
+              if (r.status < 200 || r.status >= 300) {
+                const why = [401,403].includes(r.status) ? "브리지 로그인과 연결 주소를 확인해 주세요."
+                  : r.status === 413 ? "내용이 너무 길어요. 참고자료를 줄여 주세요."
+                  : r.status === 404 ? "브리지에서 요청을 찾을 수 없어요." : "브리지 관리 화면에서 상태를 확인해 주세요.";
+                return reject(Object.assign(fail(why), {http:r.status}));
+              }
+              try { resolve(JSON.parse(r.responseText)); } catch { reject(fail("브리지 응답을 읽지 못했어요.")); }
+            }
+          });
+        } catch { stop(); }
+      });
+    }
+    function rows(list) {
+      const result = new Map();
+      for (const row of Array.isArray(list) ? list : []) {
+        if (!validModel(row?.slug)) continue;
+        const efforts = [...new Set((Array.isArray(row.efforts) ? row.efforts : []).filter(x => Object.hasOwn(names, x)))];
+        result.set(row.slug, {slug:row.slug, name:String(row.display_name || row.name || row.slug).slice(0,120),
+          efforts, default_effort:efforts.includes(row.default_effort) ? row.default_effort : ""});
+      }
+      return [...result.values()];
+    }
+    function modelUI(preferred = "") {
+      selector.replaceChildren();
+      selector.disabled = source.value === "wish";
+      if (source.value === "wish") {
+        try {
+          const {info} = wish();
+          selector.add(new Option(info.model, info.model));
+          status.textContent = "위시 RP에 저장한 모델과 추론 강도를 사용해요. 연결 코드는 다시 입력하지 않아도 돼요.";
+        } catch (e) {
+          selector.add(new Option("위시 RP 연결 확인 필요", ""));
+          status.textContent = e.message;
+        }
+      } else {
+        const list = rows(draft?.models);
+        if (!list.length) selector.add(new Option("먼저 모델을 확인해 주세요", ""));
+        for (const row of list) selector.add(new Option(row.name, row.slug));
+        if (list.some(row => row.slug === preferred)) selector.value = preferred;
+        else if (list.some(row => row.slug === draft.model)) selector.value = draft.model;
+        else if (list.some(row => row.slug === "gpt-6.1-sol")) selector.value = "gpt-6.1-sol";
+        url.placeholder = draft.address ? "저장된 주소 사용 · 변경할 때만 입력" : "http://127.0.0.1:포트/#pair=…";
+        status.textContent = list.length ? "모델과 추론 강도를 선택한 뒤 설정을 저장해 주세요." : "Termux 주소를 붙여넣고 모델 확인을 눌러 주세요. 확인만으로 글을 생성하지 않아요.";
+      }
+      return selector.value;
+    }
+    function thinking(container) {
+      container.replaceChildren();
+      const title = document.createElement("span");
+      title.className = "setting-label";
+      title.textContent = source.value === "wish" ? "추론 강도 · 위시 RP 설정" : "추론 강도";
+      container.append(title);
+      const row = rows(draft?.models).find(m => m.slug === selector.value);
+      if (source.value === "local" && row?.efforts.length) {
+        const pick = document.createElement("select");
+        pick.className = "expand-input"; pick.id = "cmw-bridge-effort";
+        pick.setAttribute("aria-label","GPT 브리지 추론 강도");
+        pick.add(new Option("모델 기본값",""));
+        row.efforts.forEach(e => pick.add(new Option(names[e], e)));
+        if (draft.model === row.slug && row.efforts.includes(draft.effort)) pick.value = draft.effort;
+        container.append(pick);
+      } else if (source.value === "local") title.textContent += " · 모델 기본값";
+      const note = document.createElement("div");
+      note.style.cssText = "color:var(--text_secondary);font-size:11px;line-height:1.5;margin-top:6px;";
+      note.textContent = "GPT 구독 한도가 적용돼요. 브리지 사용량은 API 요금 합계에서 제외돼요.";
+      container.append(note);
+    }
+    function reset(providerId) {
+      ++epoch;
+      draft = saved(); source.value = draft.source === "local" ? "local" : "wish";
+      url.value = ""; probe.disabled = false;
+      find("cmw-bridge").style.display = providerId === "gpt-bridge" ? "grid" : "none";
+      url.style.display = source.value === "local" ? "block" : "none";
+      selector.disabled = false;
+      if (providerId === "gpt-bridge") find("cost-display-container").style.display = "none";
+      find("token-apply-thinking").style.display = providerId === "gpt-bridge" ? "none" : "";
+    }
+    source.onchange = () => {
+      ++epoch; probe.disabled = false; url.value = "";
+      url.style.display = source.value === "local" ? "block" : "none";
+      modelUI(); updateThinkingUI(); scheduleReferenceTokenPreview();
+    };
+    url.oninput = () => { ++epoch; probe.disabled = false; };
+    probe.onclick = async () => {
+      const seq = ++epoch;
+      probe.disabled = true;
+      try {
+        if (source.value === "local") {
+          const address = url.value.trim() || draft.address;
+          if (url.value.trim()) { draft = {}; modelUI(); updateThinkingUI(); }
+          url.value = "";
+          const link = parse(address);
+          status.textContent = "브리지 모델 확인 중…";
+          const models = rows(await request(link, "/api/models"));
+          if (seq !== epoch) return;
+          if (!models.length) throw fail("이 계정에서 사용할 수 있는 모델이 없어요.");
+          draft = {...draft, address:link.base + "/#pair=" + link.pair, models};
+        }
+        modelUI(selector.value); updateThinkingUI(); scheduleReferenceTokenPreview();
+      } catch (e) {
+        if (seq === epoch) status.textContent = e.message;
+      } finally { if (seq === epoch) probe.disabled = false; }
+    };
+    function collect(addEntry) {
+      const model = selector.value;
+      if (source.value === "wish") {
+        if (wish().info.model !== model) throw fail("위시 RP 연결이 바뀌었어요. 모델 확인을 다시 눌러 주세요.");
+        addEntry(key, JSON.stringify({...saved(), source:"wish"}));
+      } else {
+        if (probe.disabled || url.value.trim() || !draft.address || !rows(draft.models).some(m => m.slug === model))
+          throw fail("브리지 주소를 입력하고 모델 확인을 먼저 눌러 주세요.");
+        parse(draft.address);
+        addEntry(key, JSON.stringify({...draft, source:"local", model, effort:find("cmw-bridge-effort")?.value || ""}));
+      }
+    }
+    async function local(cfg, instructions, input, assertCurrent) {
+      const link = parse(cfg.address);
+      const row = rows(cfg.models).find(m => m.slug === cfg.model);
+      if (!row) throw fail("브리지 모델을 다시 확인해 주세요.");
+      const effort = row.efforts.includes(cfg.effort) ? cfg.effort : row.default_effort;
+      const body = {model:row.slug, instructions, input, ...(effort ? {effort} : {})};
+      // Keep only an opaque job ID. A lost response must not trigger a second paid POST.
+      const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([cfg.address,location.pathname,body])));
+      const receipt = "cmwPending:" + Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,"0")).join("");
+      let id = GM_getValue(receipt,""), job;
+      const path = () => "/api/jobs/" + encodeURIComponent(id);
+      assertCurrent();
+      if (id) {
+        if (!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) throw fail("이전 요청 번호를 확인할 수 없어요.");
+        try { job = await request(link, path()); }
+        catch (e) { if (e.http !== 404) throw e; GM_deleteValue(receipt); throw fail("브리지에 이전 기록이 없어요. 다시 누르면 새로 요청해요."); }
+      } else {
+        const state = await request(link,"/api/status");
+        assertCurrent();
+        if (state?.connected === false) throw fail("브리지에서 계정 연결을 확인해 주세요.");
+        if (state?.paused || state?.settings?.paused) throw fail("브리지가 일시정지 상태예요. 관리 화면에서 재개해 주세요.");
+        id = crypto.randomUUID();
+        GM_setValue(receipt,id);
+        if (GM_getValue(receipt,"") !== id) throw fail("브리지 요청 번호를 저장하지 못했어요.");
+        try { job = await request(link,"/api/jobs",{...body,request_id:id}); }
+        catch (e) { if ([400,401,403,413,422,429].includes(e.http)) GM_deleteValue(receipt); throw e; }
+      }
+      const until = Date.now() + 900000;
+      for (;;) {
+        assertCurrent();
+        if (job?.request_id !== id) throw fail("브리지 응답 번호가 일치하지 않아요.");
+        if (job.status === "completed") { GM_deleteValue(receipt); return job.text; }
+        if (job.status === "blocked_budget") throw fail("브리지 호출 한도에 도달했어요. 브리지에서 요청을 재개한 뒤 같은 입력으로 다시 눌러 주세요.");
+        if (job.wait_reason === "paused") throw fail("브리지가 일시정지 상태예요. 재개 후 같은 입력으로 다시 눌러 주세요.");
+        if (!["running","queued"].includes(job.status)) {
+          if (["error","incomplete","partial_text","refusal","cancelled"].includes(job.status)) GM_deleteValue(receipt);
+          const code = String(job.error_code || job.status);
+          throw fail("GPT 브리지 작업을 완료하지 못했어요. " + (/^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : "관리 화면을 확인해 주세요."));
+        }
+        if (Date.now() >= until) throw fail("브리지 응답 대기가 끝났어요. 같은 입력으로 다시 누르면 기존 요청을 확인해요.");
+        await new Promise(resolve => setTimeout(resolve,1800));
+        assertCurrent(); job = await request(link,path());
+      }
+    }
+    async function generate(system, user, room = getChatRoomId()) {
+      if (active) throw fail("GPT 브리지가 이전 요청을 처리 중이에요.");
+      if (GM_getValue("apiProvider","") !== "gpt-bridge") throw fail("GPT 브리지 설정을 먼저 저장해 주세요.");
+      const cfg = saved(), previous = GM_getValue(key,""), route = location.pathname;
+      const assertCurrent = () => {
+        if (getChatRoomId() !== room || location.pathname !== route || GM_getValue("apiProvider","") !== "gpt-bridge" || GM_getValue(key,"") !== previous)
+          throw fail("방이나 연결 설정이 바뀌어 작업을 멈췄어요.");
+      };
+      const instructions = String(system || ""), input = String(user || "");
+      if (instructions.length > 100000 || instructions.length + input.length > 1000000)
+        throw fail("브리지 입력이 너무 길어요. 대화 수와 참고자료를 줄여 주세요.");
+      active = true;
+      try {
+        assertCurrent();
+        let text;
+        if (cfg.source === "local") {
+          text = await local(cfg,instructions,input,assertCurrent);
+        } else {
+          const {api, info} = wish();
+          const result = info.museWriter
+            ? await api.call(input,{museWriter:true,instructions})
+            : await api.call(instructions + "\n\n" + input,{model:"shared"});
+          if (result?.provider && result.provider !== "gpt-bridge") throw fail("위시 RP의 연결 방식이 바뀌었어요.");
+          text = typeof result === "string" ? result : result?.text;
+        }
+        assertCurrent();
+        if (typeof text !== "string" || !text.trim()) throw fail("GPT 브리지 답변이 비어 있어요.");
+        return text.trim();
+      } catch (e) {
+        if (e?.museBridge) throw e;
+        if (e?.bridgeWait) throw fail("위시 RP의 GPT 브리지가 대기 중이에요. 작업 상태와 한도를 확인해 주세요.");
+        throw fail("GPT 브리지 연결과 최근 작업을 확인해 주세요.");
+      } finally { active = false; }
+    }
+    return {reset,modelUI,thinking,collect,generate};
+  })();
+
   function syncModelOptions(provider, preferredModel = "") {
     const select = document.getElementById("cfg-model");
     if (!select) return "";
 
+    if (provider === "gpt-bridge") return museBridge.modelUI(preferredModel);
     const options = PROVIDER_MODEL_OPTIONS[provider] || PROVIDER_MODEL_OPTIONS.google;
     const current = normalizeModelId(preferredModel || select.value);
     select.innerHTML = options
@@ -2700,6 +3107,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
     const container = document.getElementById("thinking-ui-container");
     if (!container) return;
 
+    if (provider === "gpt-bridge") return museBridge.thinking(container);
     if (provider === "deepseek" || currentModel.startsWith("deepseek-")) {
       const saved = GM_getValue("thinkDeepSeek_" + currentModel, "on");
       container.innerHTML = `
@@ -2792,16 +3200,40 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
     initTop = 0,
     activeDragId = null;
 
+  // 폴드 화면 전환과 키보드 크기 변화 때 현재 보이는 영역을 기준으로 맞춘다.
+  function museBounds() {
+    const v = window.visualViewport;
+    return { x:v?.offsetLeft || 0, y:v?.offsetTop || 0, w:v?.width || innerWidth, h:v?.height || innerHeight };
+  }
   function clampPanelPosition(left, top) {
-    const maxLeft = Math.max(0, window.innerWidth - panel.offsetWidth);
-    const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
-
+    const {x,y,w,h} = museBounds(), gap = 8;
+    const maxLeft = x + w - panel.offsetWidth - gap, maxTop = y + h - panel.offsetHeight - gap;
     return {
-      left: Math.max(0, Math.min(left, maxLeft)),
-      top: Math.max(0, Math.min(top, maxTop)),
+      left: Math.max(x + gap, Math.min(left, maxLeft)),
+      top: Math.max(y + gap, Math.min(top, maxTop)),
     };
   }
-
+  function fitMusePanel() {
+    if (panel.style.display !== "flex") return;
+    const {x,y,w,h} = museBounds();
+    panel.style.setProperty("--cmw-vw", w + "px");
+    panel.style.setProperty("--cmw-vh", h + "px");
+    let left = Number(GM_getValue("panelLeft", -1));
+    let top = Number(GM_getValue("panelTop", -1));
+    if (w < 769 || !(left >= 0 && top >= 0)) {
+      left = x + (w - panel.offsetWidth) / 2;
+      top = y + (h - panel.offsetHeight) / 2;
+    }
+    applyPanelPosition(left,top);
+  }
+  let fitFrame;
+  function queueMuseFit() {
+    cancelAnimationFrame(fitFrame);
+    fitFrame = requestAnimationFrame(fitMusePanel);
+  }
+  window.visualViewport?.addEventListener("resize", queueMuseFit);
+  window.visualViewport?.addEventListener("scroll", queueMuseFit);
+  window.addEventListener("resize", queueMuseFit);
   function applyPanelPosition(left, top, save = false) {
     const pos = clampPanelPosition(left, top);
     panel.style.left = pos.left + "px";
@@ -2910,11 +3342,6 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
     document.addEventListener("touchend", endPanelDrag);
     document.addEventListener("touchcancel", endPanelDrag);
   }
-
-  window.addEventListener("resize", () => {
-    const rect = panel.getBoundingClientRect();
-    applyPanelPosition(rect.left, rect.top, panel.style.display !== "none");
-  });
 
   // =============================================
   // 4. 프로필 스캐너
@@ -3163,7 +3590,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
 
   function saveVisibleKeyForProvider(provider) {
     const keyInput = document.getElementById("cfg-api-key");
-    if (!keyInput || !provider || provider === "firebase") return;
+    if (!keyInput || !["google","deepseek"].includes(provider)) return;
     GM_setValue(getProviderKeyName(provider), keyInput.value.trim());
   }
 
@@ -3178,7 +3605,13 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
     const prevProvider = keyInput?.dataset.provider || "";
     if (prevProvider && prevProvider !== provider) saveVisibleKeyForProvider(prevProvider);
 
-    if (provider === "firebase") {
+    museBridge.reset(provider);
+    if (provider === "gpt-bridge") {
+      keyInput.value = "";
+      keyInput.style.display = "none";
+      document.getElementById("cfg-firebase-script").style.display = "none";
+      document.getElementById("cfg-key-label").innerText = "GPT 브리지 연결";
+    } else if (provider === "firebase") {
       keyInput.style.display = "none";
       document.getElementById("cfg-firebase-script").style.display = "block";
       document.getElementById("cfg-key-label").innerText = "Firebase Config 복붙창:";
@@ -3384,6 +3817,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
   }
 
   function cmwGotoPane(paneId) {
+    panel.querySelector(".panel-content").scrollTop = 0;
     document.querySelectorAll(".cmw-rail-item").forEach((t) => t.classList.toggle("active", t.dataset.pane === paneId));
     document.querySelectorAll(".cmw-pane").forEach((p) => p.classList.toggle("active", p.id === paneId));
     if (paneId === "pane-reference") refreshReferenceData(false).catch(() => scheduleReferenceTokenPreview());
@@ -4310,7 +4744,8 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
       const addEntry = (key, value) => entries.push([key, value]);
 
       addEntry("apiProvider", currentProvider);
-      if (currentProvider !== "firebase") {
+      if (currentProvider === "gpt-bridge") museBridge.collect(addEntry);
+      else if (currentProvider !== "firebase") {
         addEntry(
           getProviderKeyName(currentProvider),
           requireElement("cfg-api-key").value.trim(),
@@ -4468,7 +4903,7 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
       saveButton.textContent = "❌ 저장 실패";
       restoreButtonLater(2800);
       showMuseToast(
-        "설정을 저장하지 못했어요.\n기존 설정은 가능한 범위에서 복구했어요.",
+        error?.museBridge ? error.message :         "설정을 저장하지 못했어요.\n기존 설정은 가능한 범위에서 복구했어요.",
         "error",
         2700,
       );
@@ -4968,12 +5403,17 @@ const CFA = createCrackFirebaseAppCheck({id:'crack-muse',label:'Muse Writer',get
     const provider = document.getElementById("cfg-api-provider")?.value || GM_getValue("apiProvider", "google");
     const model = normalizeModelId(document.getElementById("cfg-model")?.value || GM_getValue("cfgModel", "gemini-3.1-pro-preview"));
     const room = getChatRoomId();
+    const route=location.pathname;
+    const checkAdvisorRoom=()=>{ if(route!==location.pathname || getChatRoomId()!==room) throw new Error("채팅방이 바뀌어 상담을 중단했어요."); };
     const storyHistory = await fetchChatHistory();
+    checkAdvisorRoom();
     const refs = await buildReadOnlyReferenceContext(false).catch(() => ({ shortMemoryText: "", memoryText: "", loreText: "" }));
+    checkAdvisorRoom();
     const profileInfo = await refreshCurrentProfileFromApi(true).catch(() => {
       scanProfileFromDomFallback();
       return readStoredProfile(room);
     });
+    checkAdvisorRoom();
     const profileName = profileInfo?.name || GM_getValue("scannedCharName_" + room, "");
     const profileText = profileInfo?.profile || GM_getValue("scannedCharProfile_" + room, "");
     const userNote = isUserNoteReferenceEnabled(room) ? readStoredUserNote(room) : "";
@@ -5052,6 +5492,8 @@ ${refs.loreText || "없음"}
 [나침반 상담 대화]
 ${conversation}`;
 
+    if (provider === "gpt-bridge") return parseAdvisorResponse(await museBridge.generate(sysPrompt,userContent,room));
+
     if (provider === "deepseek") {
       const key = document.getElementById("cfg-api-key")?.value?.trim() || GM_getValue("deepSeekApiKey", "");
       if (!key) throw new Error("설정에서 DeepSeek API 키를 먼저 입력해주세요.");
@@ -5111,6 +5553,7 @@ ${conversation}`;
         systemInstruction: { parts: [{ text: sysPrompt }] },
         generationConfig: advisorGenerationConfig(model),
       }, geminiRequestOptions(model));
+      checkAdvisorRoom();
       const result = await generativeModel.generateContent(userContent);
       if (result.response?.usageMetadata) updateCostUI(result.response.usageMetadata, model, "advisor");
       return parseAdvisorResponse(readGeminiResponseText(result.response, model));
@@ -5166,12 +5609,15 @@ ${conversation}`;
     renderAdvisorChat();
     narrativeAdvisorBusy = true;
     if (send) { send.disabled = true; send.textContent = "생각 중"; }
+    const requestPath=location.pathname;
     try {
       const result = await requestNarrativeAdvisor();
+      if(location.pathname!==requestPath)return;
       const updated = getAdvisorHistory();
       updated.push({ role: "assistant", text: result.text, proposal: result.proposal || null });
       saveAdvisorHistory(updated);
     } catch (e) {
+      if(location.pathname!==requestPath)return;
       const updated = getAdvisorHistory();
       updated.push({ role: "assistant", text: `상담 요청에 실패했어: ${e?.message || e}` });
       saveAdvisorHistory(updated);
@@ -5183,9 +5629,21 @@ ${conversation}`;
   }
 
   function requestTranslationLLM(sysPrompt, userContent, options = {}) {
-    return new Promise(async (resolve, reject) => {
+    const originPath=location.pathname;
+    const stale=()=>location.pathname!==originPath || (options.isCurrent && !options.isCurrent());
+    const cancelled=()=>new Error("방이 바뀌어 이전 요청을 중단했어요.");
+    return new Promise((resolve, reject) => {
+      (async()=>{
+      if(stale())return reject(cancelled());
       const provider = options.provider || GM_getValue("apiProvider", "google");
       const model = normalizeModelId(options.model || GM_getValue("cfgModel", "gemini-3.1-pro-preview"));
+      if(stale())return reject(cancelled());
+      if (provider === "gpt-bridge") {
+        return museBridge.generate(sysPrompt,userContent)
+          .then(raw => raw.replace(/^```[^\n]*\n([\s\S]*?)\n```\s*$/m,"$1").trim())
+          .then(text => { if (!text) throw new Error("번역 결과가 비어 있어요."); return text; })
+          .then(resolve,reject);
+      }
       const temperature = typeof options.temperature === "number" ? options.temperature : 0.3;
       const genConfig = model.startsWith("deepseek-") ? { temperature: temperature } : geminiGenerationConfig(model, temperature);
       const currentThinkingInput = document.getElementById("cfg-model")?.value === model
@@ -5212,6 +5670,7 @@ ${conversation}`;
         };
         if (thinkingValue !== "off") payload.reasoning_effort = "high";
 
+        if(stale())return reject(cancelled());
         GM_xmlhttpRequest({
           method: "POST",
           url: "https://api.deepseek.com/chat/completions",
@@ -5307,6 +5766,7 @@ ${conversation}`;
             }, geminiRequestOptions(model));
           }
 
+          if(stale())return reject(cancelled());
           const result = await generativeModel.generateContent(userContent);
           if (result.response?.usageMetadata) updateCostUI(result.response.usageMetadata, model);
           const raw = cleanResult(readGeminiResponseText(result.response, model));
@@ -5321,6 +5781,7 @@ ${conversation}`;
       const key = GM_getValue("apiKey", "");
       if (!key) return reject(new Error("설정에서 API 키를 먼저 입력해주세요!"));
 
+      if(stale())return reject(cancelled());
       GM_xmlhttpRequest({
         method: "POST",
         url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
@@ -5346,6 +5807,7 @@ ${conversation}`;
         },
         onerror: () => reject(new Error("번역 네트워크 오류")),
       });
+      })().catch(reject);
     });
   }
 
@@ -5378,20 +5840,27 @@ Example Output: *손을 흔들며* ${example}`;
     return sysPrompt;
   }
 
-  function callTranslate(sourceText) {
-    return requestTranslationLLM(buildTranslateSysPrompt(), sourceText, { temperature: 0.3 });
+  function callTranslate(sourceText, isCurrent) {
+    return requestTranslationLLM(buildTranslateSysPrompt(), sourceText, { temperature: 0.3, isCurrent });
   }
 
   function callGemini(baseText, options = {}) {
-    return new Promise(async (resolve, reject) => {
+    const originPath=location.pathname;
+    const stale=()=>location.pathname!==originPath || (options.isCurrent && !options.isCurrent());
+    const cancelled=()=>new Error("방이 바뀌어 이전 요청을 중단했어요.");
+    return new Promise((resolve, reject) => {
+      (async()=>{
+      if(stale())return reject(cancelled());
       const provider = options.provider || GM_getValue("apiProvider", "google");
       const room = getChatRoomId();
       const history = await fetchChatHistory();
+      if(stale())return reject(cancelled());
       const referenceContext = await buildReadOnlyReferenceContext(false).catch((e) => {
         console.warn("[Muse] 읽기 전용 참고자료를 불러오지 못해 제외합니다.", e);
         return { guidance: "", shortMemoryText: "", memoryText: "", loreText: "", shortMemoryCount: 0, selectedMemoryCount: 0, selectedMemoryTitles: [], loreCount: 0 };
       });
       const model = normalizeModelId(options.model || GM_getValue("cfgModel", "gemini-3.1-pro-preview"));
+      if(stale())return reject(cancelled());
       const profileInfo = await refreshCurrentProfileFromApi(true).catch(() => {
         scanProfileFromDomFallback();
         return readStoredProfile(room);
@@ -5682,11 +6151,14 @@ ${styleInstruction}`);
         "에리 활성 로어": referenceContext.loreText,
         "현재 입력": baseText || "",
       };
+      if(stale())return reject(cancelled());
       updateTokenAnalysis(tokenParts, null, "예상", model);
 
       if (provider === "google") {
         const exactKey = options.key || GM_getValue("apiKey", "");
+        if(stale())return reject(cancelled());
         const exact = await countGeminiTokensExact(model, exactKey, sysPrompt, userContent);
+        if(stale())return reject(cancelled());
         if (Number.isFinite(exact)) updateTokenAnalysis(tokenParts, exact, "API 실측", model);
       }
 
@@ -5701,6 +6173,13 @@ ${styleInstruction}`);
           exact: provider === "google" && Number.isFinite(tokenState?.total),
         });
         return;
+      }
+
+      if(stale())return reject(cancelled());
+      if (provider === "gpt-bridge") {
+        return museBridge.generate(sysPrompt,userContent,room)
+          .then(raw => {if(stale())throw cancelled();return finalizeGeneratedMemoryHooks(raw.replace(/^```[^\n]*\n([\s\S]*?)\n```\s*$/m,"$1").trim(),referenceContext);})
+          .then(resolve,reject);
       }
 
       const genConfig = model.startsWith("deepseek-") ? { temperature: 0.8 } : geminiGenerationConfig(model, 0.8);
@@ -5723,6 +6202,7 @@ ${styleInstruction}`);
         };
         if (thinkingValue !== "off") payload.reasoning_effort = "high";
 
+        if(stale())return reject(cancelled());
         GM_xmlhttpRequest({
           method: "POST",
           url: "https://api.deepseek.com/chat/completions",
@@ -5744,6 +6224,7 @@ ${styleInstruction}`);
                 if (finish === "content_filter") return reject(new Error("딥시크 안전필터에 막혔습니다. 표현 수위를 낮추거나 다른 모델을 써보세요."));
                 return reject(new Error("DeepSeek 응답 본문이 비어 있습니다. (사유: " + (finish || "알 수 없음") + ")"));
               }
+              if(stale())return reject(cancelled());
               resolve(finalizeGeneratedMemoryHooks(raw, referenceContext));
             } catch (e) {
               reject(new Error("DeepSeek 응답 분석 실패"));
@@ -5857,6 +6338,7 @@ ${styleInstruction}`);
             }, geminiRequestOptions(model));
           }
 
+          if(stale())return reject(cancelled());
           const result = await generativeModel.generateContent(userContent);
 
           if (result.response && result.response.usageMetadata) {
@@ -5865,6 +6347,7 @@ ${styleInstruction}`);
 
           let rawResult = readGeminiResponseText(result.response, model);
           rawResult = rawResult.replace(/^```[^\n]*\n([\s\S]*?)\n```\s*$/m, "$1").trim();
+          if(stale())return reject(cancelled());
           resolve(finalizeGeneratedMemoryHooks(rawResult, referenceContext));
         } catch (e) {
           reject(new Error("Firebase Vertex 통신 실패: " + e.message));
@@ -5874,6 +6357,7 @@ ${styleInstruction}`);
         if (!key)
           return reject(new Error("설정에서 API 키를 먼저 입력해주세요!"));
 
+        if(stale())return reject(cancelled());
         GM_xmlhttpRequest({
           method: "POST",
           url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
@@ -5896,6 +6380,7 @@ ${styleInstruction}`);
 
                 let raw = readGeminiResponseText(data, model);
                 raw = raw.replace(/^```[^\n]*\n([\s\S]*?)\n```\s*$/m, "$1").trim();
+                if(stale())return reject(cancelled());
                 resolve(finalizeGeneratedMemoryHooks(raw, referenceContext));
               }
             } catch (e) {
@@ -5905,21 +6390,24 @@ ${styleInstruction}`);
           onerror: () => reject(new Error("네트워크 오류")),
         });
       }
+      })().catch(reject);
     });
   }
 
   // =============================================
-  // 7. UI 자동 주입 (설정=모델버튼 옆 / 히스토리·마법=전송버튼 좌측)
+  // 7. UI 자동 주입 (히스토리·Muse 버튼은 전송 버튼 왼쪽)
   // =============================================
   let currentRoomId = "";
 
   function getChatInput() {
-    return (
-      document.querySelector(".__chat_input_textarea") ||
-      document.querySelector('div[contenteditable="true"][translate="no"]') ||
-      document.querySelector('div[contenteditable="true"]') ||
-      document.querySelector("textarea")
-    );
+    const scope=document.querySelector('main,[role="main"]') || document;
+    for (const sel of ['.__chat_input_textarea','div[contenteditable="true"][translate="no"]','div[contenteditable="true"]','textarea']) {
+      const visible=[...scope.querySelectorAll(sel)].filter(el=>!el.closest(
+        '#crack-ai-panel,#cmu-settings-panel,#wish-rp-root,[role="dialog"],[aria-modal=true],[data-cmu-notes-root],[hidden],[data-message-group-id],.wrtn-markdown') &&
+        el.getClientRects().length && el.getBoundingClientRect().width>0);
+      if (visible.length) return visible.at(-1);
+    }
+    return null;
   }
 
   function updateChatInputFromHistory() {
@@ -5951,6 +6439,7 @@ ${styleInstruction}`);
   }
 
   function resetHistory() {
+    if (musePending) { musePending = null; syncMuseBusy(); }
     generatedHistory = [];
     historyIndex = -1;
 
@@ -5972,7 +6461,8 @@ ${styleInstruction}`);
 
     // 후보 버튼이 "진짜 composer 전송 버튼"인지 위치로 검증
     const isComposerButton = (b) => {
-      if (!b || b.contains(input)) return false;
+      if (!b || b.contains(input) ||
+          b.closest('#crack-pure-send-left-group,#cmw-tool-picker,#crack-ai-panel,#cmu-settings-panel,[role="dialog"],[data-message-group-id],[data-cmu-native-tool],[data-cmu-toolbar-button],[data-cmu-addon-ui],[id^="chud-"],[id^="cmu-"]')) return false;
       if ((b.id || "").startsWith("crack-")) return false;
       const r = b.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return false;       // 비가시
@@ -5984,6 +6474,7 @@ ${styleInstruction}`);
       // fixed로 떠다니는 다른 확프 컨테이너 안이면 배제(HUD/FAB 방어).
       let p = b;
       for (let i = 0; i < 6 && p && p !== document.body; i++, p = p.parentElement) {
+        if (p.contains(input)) break;
         if (getComputedStyle(p).position === "fixed") return false;
       }
       return true;
@@ -6033,9 +6524,7 @@ ${styleInstruction}`);
     return null;
   }
 
-  // ---------------------------------------------
-  // 모델 선택 버튼 탐색 (다단계 폴백)
-  // ---------------------------------------------
+  // 집필·번역·설정은 같은 위치를 공유한다. 펼친 메뉴의 버튼은 선택만 한다.
   function findModelButton() {
     const all = Array.from(document.querySelectorAll("button"));
 
@@ -6063,6 +6552,251 @@ ${styleInstruction}`);
   // ---------------------------------------------
   // 전송 버튼 좌측 wrapper: 히스토리 + 번역 + 마법 버튼
   // ---------------------------------------------
+  const museTools = { write:"집필", translate:"번역", settings:"설정" };
+  const museChoiceKey = "cmwComposerTool", museGroupKey = "cmwCompactTools";
+  let museChosen = GM_getValue(museChoiceKey, "write");
+  if (!Object.hasOwn(museTools, museChosen)) museChosen = "write";
+  let museCompact = GM_getValue(museGroupKey, true) !== false;
+  let musePending = null, closeMusePicker = null;
+  function openMusePanel() {
+    closeMusePicker?.();
+    updateContextDisplay();
+    renderHomeDashboard();
+    renderSumChips();
+    panel.style.display = "flex";
+    fitMusePanel();
+  }
+  function syncMuseGrouping() {
+    const s = panel.querySelector("#home-button-toggle");
+    s.setAttribute("aria-checked", String(museCompact));
+    s.classList.toggle("on", museCompact);
+    panel.querySelector("#home-button-hint").textContent = museCompact
+      ? "길게 눌러 선택하고 다시 누르면 실행돼요" : "각 버튼을 따로 표시해요. 집필을 0.55초 누르면 설정이 열려요";
+  }
+  syncMuseGrouping();
+  panel.querySelector("#home-button-toggle").addEventListener("click", () => {
+    GM_setValue(museGroupKey, !museCompact);
+    museCompact = !museCompact;
+    syncMuseGrouping();
+    const wrapper = document.getElementById("crack-pure-send-left-group");
+    if (wrapper) buildWrapperContents(wrapper);
+  });
+
+  function paintMuseTool(btn, tool, picker = false) {
+    const label = museTools[tool];
+    const compact = !picker && museCompact;
+    btn.className = picker ? "cmw-pick" : "cmw-action";
+    btn.dataset.cmwTool = tool;
+    btn.title = "Muse " + label + (picker ? " 선택" : compact ? " · 길게 눌러 기능 선택" :
+        tool === "write" ? " · 길게 눌러 설정" : "");
+    btn.setAttribute("aria-label", btn.title);
+    const svg = {
+      write:'<path d="m4 20 1.6-5L17 3.6a2.4 2.4 0 1 1 3.4 3.4L9 18.4 4 20Zm10.5-14 3.5 3.5"/>',
+      translate:'<path d="M2 5h12M8 2v3m3 0Q10 13 3 16M5 9q1 3 5 5m1 7 5-13 5 13m-8-5h6"/>',
+      settings:'<circle cx="12" cy="12" r="3.5"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/>',
+    };
+    btn.innerHTML = '<i aria-hidden="true"></i><span class="cmw-mark" aria-hidden="true"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none">' + svg[tool] + '</svg></span>' + (picker ? '<b>' + label + '</b>' : '');
+    if (compact) btn.setAttribute("aria-expanded", "false");
+  }
+  function showMusePicker(anchor, fromKey) {
+    if (closeMusePicker || !anchor.isConnected) return;
+    const menu = document.createElement("div");
+    menu.id = "cmw-tool-picker";
+    menu.setAttribute("aria-label", "Muse 아이콘 변경");
+    menu.setAttribute("role", "group");
+    anchor.setAttribute("aria-expanded", "true");
+    anchor.setAttribute("aria-controls", menu.id);
+    const stop = new AbortController();
+    const opts = { capture:true, signal:stop.signal };
+    const hide = closeMusePicker = () => {
+      stop.abort();
+      menu.remove();
+      anchor.removeAttribute("aria-controls");
+      anchor.setAttribute("aria-expanded", "false");
+      closeMusePicker = null;
+    };
+    for (const key of Object.keys(museTools).filter(k => k !== museChosen)) {
+      const opt = document.createElement("button");
+      opt.type = "button";
+      paintMuseTool(opt, key, true);
+      opt.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); });
+      opt.addEventListener("click", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!anchor.isConnected || !museCompact || !menu.isConnected) return hide();
+        GM_setValue(museChoiceKey, key);
+        museChosen = key;
+        hide();
+        paintMuseTool(anchor, key);
+        syncMuseBusy();
+        if (fromKey) anchor.focus({preventScroll:true});
+      });
+      menu.appendChild(opt);
+    }
+    document.body.appendChild(menu);
+    // 최상위 레이어에서 표시해야 입력창 overflow와 가상 키보드에 잘리지 않는다.
+    try { menu.setAttribute("popover", "manual"); menu.showPopover(); }
+    catch { menu.removeAttribute("popover"); }
+    const rect = anchor.getBoundingClientRect(), vv = window.visualViewport;
+    const x = vv?.offsetLeft || 0, y = vv?.offsetTop || 0;
+    const w = vv?.width || innerWidth, h = vv?.height || innerHeight;
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    let left = rect.left - mw - 7, top = rect.top + (rect.height - mh) / 2;
+    if (left < x + 4) {
+      menu.classList.add("to-right");
+      left = rect.right + 7;
+      if (left + mw > x + w - 4) {
+        top = rect.top - mh - 8;
+        left = rect.left + (rect.width - mw) / 2;
+      }
+    }
+    menu.style.left = Math.max(x+4, Math.min(left, x+w-mw-4)) + "px";
+    menu.style.top = Math.max(y+4, Math.min(top, y+h-mh-4)) + "px";
+    document.addEventListener("pointerdown", e => {
+      if (!menu.contains(e.target) && !anchor.contains(e.target)) hide();
+    }, opts);
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") { e.preventDefault(); hide(); anchor.focus({preventScroll:true}); }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        (menu.firstElementChild === document.activeElement ? menu.lastElementChild : menu.firstElementChild).focus({preventScroll:true});
+      }
+    }, opts);
+    window.addEventListener("resize", hide, opts);
+    window.addEventListener("blur", hide, opts);
+    document.addEventListener("scroll", hide, opts);
+    vv?.addEventListener("resize", hide, opts);
+    vv?.addEventListener("scroll", hide, opts);
+    if (fromKey) menu.firstElementChild.focus({preventScroll:true});
+  }
+  function bindMuseButton(btn, grouped) {
+    let press, block = false, busyAtStart=false;
+    const finish = () => {
+      clearTimeout(press?.timer);
+      press = null;
+      btn.classList.remove("is-holding");
+    };
+    btn.addEventListener("contextmenu", e => e.preventDefault());
+    btn.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || e.isPrimary === false) return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish();
+      block = false;
+      busyAtStart = !!musePending && btn.dataset.cmwTool !== "settings";
+      const classic = !grouped && btn.dataset.cmwTool === "write";
+      if (!grouped && !classic) return;
+      if (closeMusePicker) { block = true; closeMusePicker(); return; }
+      try { btn.setPointerCapture(e.pointerId); } catch {}
+      btn.classList.add("is-holding");
+      press = { id:e.pointerId, x:e.clientX, y:e.clientY, timer:setTimeout(() => {
+        block = true;
+        finish();
+        if (document.visibilityState === "hidden" || !btn.isConnected) return;
+        if (classic) {
+          if(panel.style.display==="flex") panel.style.display="none";
+          else openMusePanel();
+        } else showMusePicker(btn, false);
+      }, classic ? 550 : 450) };
+    });
+    btn.addEventListener("pointermove", e => {
+      if (e.pointerId === press?.id && Math.hypot(e.clientX - press.x,e.clientY - press.y) > 12) {
+        block = true;
+        finish();
+      }
+    });
+    for (const name of ["pointerup","pointercancel","lostpointercapture"]) {
+      btn.addEventListener(name, e => {
+        if (e.pointerId !== press?.id) return;
+        if (name !== "pointerup") block = true;
+        finish();
+      });
+    }
+    btn.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") {block = false;busyAtStart=false;}
+      if (grouped && (e.key === "ArrowDown" || e.key === "ContextMenu")) {
+        e.preventDefault();
+        showMusePicker(btn, true);
+      }
+    });
+    btn.addEventListener("click", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (block || busyAtStart) { block = false; busyAtStart = false; return; }
+      if (closeMusePicker) { closeMusePicker(); return; }
+      const tool = btn.dataset.cmwTool;
+      if (tool === "settings") openMusePanel();
+      else runMuseAction(tool);
+    });
+  }
+  function syncMuseBusy() {
+    document.querySelectorAll("#crack-pure-send-left-group .cmw-action").forEach(btn => {
+      const key = btn.dataset.cmwTool;
+      const running=musePending?.tool === key;
+      btn.setAttribute("aria-busy", String(running));
+      const stage = running ? (musePending.stage || key) : "";
+      btn.dataset.cmwStage=stage;
+      if(running) btn.setAttribute("aria-label", stage==="write" ? "Muse 집필 중" : "Muse 번역 중");
+      else btn.setAttribute("aria-label",btn.title);
+      if (musePending && key !== "settings") btn.setAttribute("aria-disabled", "true");
+      else btn.removeAttribute("aria-disabled");
+    });
+  }
+  async function runMuseAction(tool) {
+    if (musePending || !isAllowedStoryChatPath()) return;
+    const input = getChatInput();
+    if (!input) return showMuseToast("채팅 입력창을 찾을 수 없어요.", "warning");
+    const base = input.tagName === "TEXTAREA" ? input.value : input.innerText;
+    const trans = tool === "translate";
+    const writeFirst = !trans || GM_getValue(getTransConfigKey("mode"), "only") === "write";
+    if (!writeFirst && !base.trim()) return showMuseToast("번역할 텍스트를 먼저 입력해 주세요.", "warning");
+    const task = musePending = { room:getChatRoomId(), tool, stage:writeFirst?"write":"translate" };
+    const active = () => task === musePending && getChatRoomId() === task.room && isAllowedStoryChatPath();
+    let expected = base;
+    const storeResult = text => {
+      const field = getChatInput();
+      if (!field || (field.tagName === "TEXTAREA" ? field.value : field.innerText) !== expected) {
+        showMuseToast("입력 내용이 바뀌어 자동으로 덮어쓰지 않았어요. 이전 결과는 기록에서 확인해 주세요.", "warning");
+        if (!generatedHistory.length) generatedHistory.push(base);
+        generatedHistory.push(text);
+        generatedHistory.push(field ? (field.tagName === "TEXTAREA" ? field.value : field.innerText) : "");
+        historyIndex = generatedHistory.length - 1;
+        const nav = document.getElementById("crack-history-widget");
+        if (nav) {
+          nav.style.display = "flex";
+          nav.querySelector("#history-text").textContent = "기록";
+        }
+        return false;
+      }
+      if (!generatedHistory.length) generatedHistory.push(base);
+      generatedHistory.push(text);
+      historyIndex = generatedHistory.length - 1;
+      updateChatInputFromHistory();
+      const w = document.getElementById("crack-history-widget");
+      if (w) w.style.display = "flex";
+      expected = field.tagName === "TEXTAREA" ? field.value : field.innerText;
+      return true;
+    };
+    syncMuseBusy();
+    try {
+      let source = base;
+      if (writeFirst) {
+        source = await callGemini(base,{isCurrent:active});
+        if (!active()) return;
+        if (!storeResult(source)) return;
+      }
+      if (trans) {
+        task.stage="translate";syncMuseBusy();
+        const translated = await callTranslate(source,active);
+        if (active()) storeResult(translated);
+      }
+    } catch (err) {
+      if (active()) showMuseError(err, trans ? "번역 요청 실패" : "AI 생성 실패");
+    } finally {
+      if (musePending === task) { musePending = null; syncMuseBusy(); }
+    }
+  }
+
   function buildWrapperContents(wrapper) {
     wrapper.replaceChildren();
 
@@ -6096,191 +6830,35 @@ ${styleInstruction}`);
       }
     });
 
-    // 2) 유저 입력 번역 버튼 (번역만 / 집필 후 번역)
-    const tBtn = document.createElement("button");
-    tBtn.id = "crack-pure-trans-btn";
-    tBtn.type = "button";
-    tBtn.className = "crack-pure-trans";
-    tBtn.title = "유저 입력 번역 (설정의 번역 탭에서 모드 변경)";
-    tBtn.setAttribute("aria-label", "유저 입력 번역");
-    tBtn.innerHTML = `<span class="trans-glyph" aria-hidden="true">🌐</span>`;
-    tBtn.addEventListener("click", async (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-
-      const chatInput = getChatInput();
-      if (!chatInput) return showMuseToast("채팅 입력창을 찾을 수 없어요.\n페이지를 새로고침한 뒤 다시 시도해주세요.", "warning", 2700);
-
-      const baseText = chatInput.tagName === "TEXTAREA"
-        ? chatInput.value
-        : chatInput.innerText;
-      const mode = GM_getValue(getTransConfigKey("mode"), "only");
-
-      if (mode === "only" && !baseText.trim()) {
-        return showMuseToast("번역할 텍스트를 먼저 입력해주세요.\n빈 입력으로 이어쓰려면 ‘집필 후 번역’을 선택해주세요.", "warning", 2700);
-      }
-      if (tBtn.disabled) return;
-
-      const glyph = tBtn.querySelector(".trans-glyph");
-      const setGlyph = (value, spinning = false) => {
-        if (glyph) glyph.textContent = value;
-        tBtn.classList.toggle("busy", spinning);
-      };
-      tBtn.disabled = true;
-      tBtn.setAttribute("aria-busy", "true");
-      setGlyph("◌", true);
-
-      try {
-        if (generatedHistory.length === 0) generatedHistory.push(baseText);
-
-        let sourceText = baseText;
-        if (mode === "write") {
-          setGlyph("✎", false);
-          sourceText = await callGemini(baseText);
-          generatedHistory.push(sourceText);
-          historyIndex = generatedHistory.length - 1;
-          updateChatInputFromHistory();
-          setGlyph("◌", true);
-        }
-
-        const translated = await callTranslate(sourceText);
-        generatedHistory.push(translated);
-        historyIndex = generatedHistory.length - 1;
-        updateChatInputFromHistory();
-        if (generatedHistory.length > 1) hWidget.style.display = "flex";
-      } catch (error) {
-        showMuseError(error, "번역 요청 실패");
-      } finally {
-        tBtn.disabled = false;
-        tBtn.removeAttribute("aria-busy");
-        setGlyph("🌐", false);
-      }
-    });
-
-    // 3) 뮤즈 원버튼 (탭=생성 / 550ms 길게=설정)
-    const gBtn = document.createElement("button");
-    gBtn.id = "crack-pure-magic-btn";
-    gBtn.type = "button";
-    gBtn.className = "crack-pure-magic";
-    gBtn.setAttribute("aria-label", "Muse — 짧게: 생성, 길게: 설정");
-    gBtn.innerHTML = `
-      <svg class="mw-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.9"/></svg>
-      <svg class="mw-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M12 2.5l1.9 5.7a1 1 0 0 0 .64.63l5.7 1.9-5.7 1.9a1 1 0 0 0-.63.64L12 19l-1.9-5.7a1 1 0 0 0-.64-.63L3.8 10.7l5.7-1.9a1 1 0 0 0 .63-.64L12 2.5z"/>
-        <circle cx="19" cy="5" r="1.3"/><circle cx="5.5" cy="18.5" r="1"/>
-      </svg>
-      <svg class="mw-loader" viewBox="0 0 24 24" aria-hidden="true">
-        <circle class="track" cx="12" cy="12" r="8.4"/>
-        <circle class="arc" cx="12" cy="12" r="8.4"/>
-      </svg>`;
-
-    const HOLD_MS = 550;
-    const RING_DELAY_MS = 300;
-    let holdTimer = 0;
-    let ringTimer = 0;
-    let holdFired = false;
-    let pressing = false;
-    let activePointerId = null;
-    let pressStartX = 0;
-    let pressStartY = 0;
-    let pressStartedDuringGeneration = false;
-    let loaderMotion = null;
-
-    const startLoaderMotion = () => {
-      loaderMotion?.cancel?.();
-      const loader = gBtn.querySelector(".mw-loader");
-      if (!loader?.animate) return;
-      loaderMotion = loader.animate(
-        [{ transform: "rotate(-90deg)" }, { transform: "rotate(270deg)" }],
-        { duration: 640, iterations: Infinity, easing: "linear" },
-      );
-    };
-    const stopLoaderMotion = () => {
-      loaderMotion?.cancel?.();
-      loaderMotion = null;
-    };
-
-    gBtn.addEventListener("contextmenu", (e) => e.preventDefault());
-
-    const clearPressState = (pointerId = activePointerId) => {
-      clearTimeout(holdTimer);
-      clearTimeout(ringTimer);
-      gBtn.classList.remove("hold");
-      pressing = false;
-      if (pointerId != null) {
-        try {
-          if (gBtn.hasPointerCapture?.(pointerId)) gBtn.releasePointerCapture(pointerId);
-        } catch (_) {}
-      }
-      activePointerId = null;
-    };
-
-    gBtn.addEventListener("pointerdown", (e) => {
-      if (e.button !== undefined && e.button !== 0) return;
-      e.preventDefault();
-      clearPressState();
-      pressing = true;
-      holdFired = false;
-      pressStartedDuringGeneration = gBtn.classList.contains("gen");
-      activePointerId = e.pointerId;
-      pressStartX = e.clientX;
-      pressStartY = e.clientY;
-      try { gBtn.setPointerCapture(e.pointerId); } catch (_) {}
-      // 짧은 클릭에는 링을 전혀 보여주지 않고, 누르기를 유지할 때만 표시한다.
-      ringTimer = setTimeout(() => {
-        if (pressing && !holdFired) gBtn.classList.add("hold");
-      }, RING_DELAY_MS);
-      holdTimer = setTimeout(() => {
-        holdFired = true;
-        clearPressState(e.pointerId);
-        updateContextDisplay();
-        renderHomeDashboard();
-        renderSumChips();
-        panel.style.display = panel.style.display === "flex" ? "none" : "flex";
-      }, HOLD_MS);
-    });
-
-    // 손가락/마우스가 크게 움직이면 탭·롱프레스를 모두 취소한다.
-    gBtn.addEventListener("pointermove", (e) => {
-      if (!pressing || e.pointerId !== activePointerId) return;
-      if (Math.hypot(e.clientX - pressStartX, e.clientY - pressStartY) > 14) clearPressState(e.pointerId);
-    });
-    gBtn.addEventListener("pointercancel", (e) => clearPressState(e.pointerId));
-
-    gBtn.addEventListener("pointerup", async (e) => {
-      if (activePointerId != null && e.pointerId !== activePointerId) return;
-      const shouldGenerate = pressing && !holdFired && !pressStartedDuringGeneration;
-      clearPressState(e.pointerId);
-      if (!shouldGenerate) return;
-      e.preventDefault();
-
-      const chatInput = getChatInput();
-      if (!chatInput) return showMuseToast("채팅 입력창을 찾을 수 없어요.\n페이지를 새로고침한 뒤 다시 시도해주세요.", "warning", 2700);
-      if (gBtn.classList.contains("gen")) return;
-      const baseText = chatInput.tagName === "TEXTAREA" ? chatInput.value : chatInput.innerText;
-      gBtn.classList.add("gen");
-      gBtn.setAttribute("aria-busy", "true");
-      startLoaderMotion();
-      try {
-        if (generatedHistory.length === 0) generatedHistory.push(baseText);
-        const result = await callGemini(baseText);
-        generatedHistory.push(result);
-        historyIndex = generatedHistory.length - 1;
-        updateChatInputFromHistory();
-        if (generatedHistory.length > 1) hWidget.style.display = "flex";
-      } catch (err) {
-        showMuseError(err, "AI 생성 실패");
-      } finally {
-        stopLoaderMotion();
-        gBtn.removeAttribute("aria-busy");
-        gBtn.classList.remove("hold");
-        gBtn.classList.remove("gen");
-      }
-    });
-
+    // 기존 모바일 유틸의 AI 설정 바로가기와 호환한다.
+    closeMusePicker?.();
+    if (generatedHistory.length > 1) {
+      hWidget.style.display = "flex";
+      hWidget.querySelector("#history-text").textContent = (historyIndex+1) + "/" + generatedHistory.length;
+    }
     wrapper.appendChild(hWidget);
-    wrapper.appendChild(tBtn);
-    wrapper.appendChild(gBtn);
+    const launcher = document.createElement("button");
+    launcher.id = "crack-pure-settings-btn";
+    launcher.type = "button";
+    launcher.hidden = true;
+    launcher.style.setProperty("display","none","important");
+    launcher.addEventListener("click", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      openMusePanel();
+    });
+    wrapper.appendChild(launcher);
+    for (const tool of museCompact ? [museChosen] : ["settings","translate","write"]) {
+      const btn = document.createElement("button");
+      btn.id = museCompact || tool === "write" ? "crack-pure-magic-btn"
+        : tool === "translate" ? "crack-pure-trans-btn" : "cmw-tool-settings";
+      btn.type = "button";
+      paintMuseTool(btn, tool);
+      bindMuseButton(btn, museCompact);
+      wrapper.appendChild(btn);
+    }
+    wrapper.dataset.compact = String(museCompact);
+    queueMicrotask(syncMuseBusy);
   }
 
   function injectSendLeftGroup() {
@@ -6290,6 +6868,7 @@ ${styleInstruction}`);
     let wrapper = document.getElementById("crack-pure-send-left-group");
 
     if (!wrapper || !wrapper.isConnected) {
+      closeMusePicker?.();
       wrapper = document.createElement("div");
       wrapper.id = "crack-pure-send-left-group";
       buildWrapperContents(wrapper);
@@ -6298,7 +6877,8 @@ ${styleInstruction}`);
       // 내용물 유실 시에만 재생성
       if (
         !wrapper.querySelector("#crack-history-widget") ||
-        !wrapper.querySelector("#crack-pure-trans-btn") ||
+        !wrapper.querySelector("#crack-pure-settings-btn") ||
+        wrapper.querySelectorAll(".cmw-action").length !== (museCompact ? 1 : 3) ||
         !wrapper.querySelector("#crack-pure-magic-btn")
       ) {
         buildWrapperContents(wrapper);
@@ -6335,21 +6915,12 @@ ${styleInstruction}`);
   }
 
   function cleanupInjectedUI() {
-    const wrapper = document.getElementById("crack-pure-send-left-group");
-    const historyWidget = document.getElementById("crack-history-widget");
-    const transBtn = document.getElementById("crack-pure-trans-btn");
-    const magicBtn = document.getElementById("crack-pure-magic-btn");
-
-    document.getElementById("crack-pure-settings-btn")?.remove();
-    if (historyWidget) historyWidget.remove();
-    if (transBtn) transBtn.remove();
-    if (magicBtn) magicBtn.remove();
-    if (wrapper && wrapper.childElementCount === 0) wrapper.remove();
+    closeMusePicker?.();
+    document.getElementById("crack-pure-send-left-group")?.remove();
     panel.style.display = "none";
     hideStyleExample();
-
-    generatedHistory = [];
-    historyIndex = -1;
+    musePending = null;
+    resetHistory();
   }
 
   function injectUI() {
@@ -6363,6 +6934,10 @@ ${styleInstruction}`);
 
     const newRoomId = getChatRoomId();
     if (currentRoomId !== newRoomId) {
+      closeMusePicker?.();
+      musePending = null;
+      resetHistory();
+      syncMuseBusy();
       currentRoomId = newRoomId;
       loadCfg();
     }
