@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.131
+// @version      0.5.132
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.132 · 작은 상태 하트의 중심에 글자 수와 관계없이 문구를 맞춥니다. */
 /* 0.5.131 · 상태 하트를 작고 둥글게 다듬고, 긴 상태 문구를 한 줄에 맞춥니다. */
 /* 0.5.130 · 입력창에 주입·교정·연결 상태를 표시하는 하트와 Muse Writer의 GPT 브리지 연결을 추가합니다. */
 
@@ -856,7 +857,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.131'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.132'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50171,7 +50172,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.131-suite';
+  const SCRIPT_VERSION = '0.5.132-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -76355,7 +76356,7 @@ const WUI_CSS = `/* Keep the indicator out of the editable content and touch han
 [data-wish-rp-heart-host="relative"]{position:relative!important}
 #wish-rp-status-heart{
   all:initial!important;position:absolute!important;display:block!important;top:3px!important;right:5px!important;
-  width:33px!important;height:28px!important;z-index:34!important;pointer-events:none!important;
+  width:28px!important;height:24px!important;z-index:34!important;pointer-events:none!important;
   filter:drop-shadow(0 1px 1px #9f386228) drop-shadow(0 0 2px #ff9fb933)!important;
   user-select:none!important;-webkit-user-select:none!important
 }
@@ -76363,22 +76364,23 @@ const WUI_CSS = `/* Keep the indicator out of the editable content and touch han
 #wish-rp-status-heart>span{all:initial!important;display:block!important;position:absolute!important;inset:0!important;pointer-events:none!important;user-select:none!important;-webkit-user-select:none!important}
 #wish-rp-status-heart>span:first-child{
   background:
-    radial-gradient(ellipse 2.45px 1.45px at 7.4px 3.6px,#fffc 0%,#fffb 46%,#fff0 100%),
-    radial-gradient(circle 1.05px at 4.35px 6px,#fffd 0%,#fff0 100%),
-    radial-gradient(ellipse 19px 16px at 15px 9px,#fff1f680 0%,#fff3f800 98%),
+    radial-gradient(ellipse 2.08px 1.24px at 6.28px 3.09px,#fffc 0%,#fffb 46%,#fff0 100%),
+    radial-gradient(circle .9px at 3.69px 5.14px,#fffd 0%,#fff0 100%),
+    radial-gradient(ellipse 16.1px 13.7px at 12.73px 7.71px,#fff1f680 0%,#fff3f800 98%),
     linear-gradient(165deg,#ffe9f2 4%,#ffd3e4 44%,#ffb6d2 81%,#ffabc7 100%)!important;
-  clip-path:path('M16.5 5.25 C15.5 5.25 14.1 0.65 8.9 0.65 C3.7 0.65 0.3 4.4 0.3 9.65 C0.3 16.75 8.05 23.1 14.7 26.8 Q16.5 27.85 18.3 26.8 C24.95 23.1 32.7 16.75 32.7 9.65 C32.7 4.4 29.3 0.65 24.1 0.65 C18.9 0.65 17.5 5.25 16.5 5.25 Z')!important;
+  clip-path:path('M14 4.5 C13.15 4.5 11.96 .56 7.55 .56 C3.14 .56 .25 3.77 .25 8.27 C.25 14.8 6.28 19.8 12.47 22.97 Q14 23.87 15.53 22.97 C21.72 19.8 27.75 14.8 27.75 8.27 C27.75 3.77 24.86 .56 20.45 .56 C16.04 .56 14.85 4.5 14 4.5 Z')!important;
   overflow:hidden!important
 }
 #wish-rp-status-heart[data-working]>span:first-child:after{content:"";display:block;position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,#ffffffa8 45%,#fffc 51%,transparent 72%);animation:wish-rp-heart-shine 1.35s linear infinite}
 #wish-rp-status-heart>span:last-child{
-  font:600 10px/12px "Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif!important;
-  text-align:center!important;white-space:nowrap!important;letter-spacing:-.35px!important;
+  font:600 9px/10px "Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif!important;
+  text-align:center!important;white-space:nowrap!important;letter-spacing:-.3px!important;
   color:#812e52!important;text-shadow:0 .5px 0 #ffffffaa!important;
-  inset:6px -10px auto!important;height:12px!important;transform:scale(.88,.92)!important;
+  inset:0 -10px!important;display:flex!important;align-items:center!important;justify-content:center!important;
+  transform-origin:center!important;transform:scale(.77,.84)!important;
   -webkit-text-fill-color:#812e52!important;-webkit-text-size-adjust:none!important
 }
-#wish-rp-status-heart[data-long]>span:last-child{transform:scale(.72,.86)!important}
+#wish-rp-status-heart[data-long]>span:last-child{transform:scale(.58,.8)!important}
 @keyframes wish-rp-heart-shine{from{transform:translateX(-90%)}to{transform:translateX(90%)}}
 @media(prefers-reduced-motion:reduce){#wish-rp-status-heart[data-working]>span:first-child:after{animation:none}}
 /* ===== 연표 · 연도 차트 (기억 탭 부탭 · 시안 v5 승인본 − ↩ · 카드 점 줄 없음; 토큰·곡선·시간은 기존 값, 새 keyframe은 wp-tl-grow·wp-tl-rise 둘) ===== */
@@ -87710,7 +87712,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.131',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={version:'1.3.26-suite-0.5.132',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});

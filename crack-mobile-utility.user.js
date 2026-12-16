@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.17.1
+// @version      4.17.2
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.1' || page.__CMU_4171_BOOT_PENDING__) return;
-    page.__CMU_4171_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.2' || page.__CMU_4172_BOOT_PENDING__) return;
+    page.__CMU_4172_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.17.1';
+    const VERSION = '4.17.2';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -12624,6 +12624,7 @@ function cmuMain() {
                 scrollbar-width:thin;scrollbar-color:#aad9ed transparent;touch-action:auto!important;
                 user-select:text!important;-webkit-user-select:text!important;overscroll-behavior:contain;
             }
+            html body :is([data-cmu-notes-root],.cmu-memory-dialog[data-cmu-memory-kind="note"]) textarea {margin-bottom:8px!important}
             html body [data-cmu-notes-root] :is([data-cmu-notes-native],.cmu-notes-editor)::placeholder {
                 color:#7391a7!important;-webkit-text-fill-color:#7391a7!important;
             }
@@ -12643,6 +12644,7 @@ function cmuMain() {
             html body [data-cmu-notes-root][data-cmu-notes-preset] [data-cmu-notes-switch] {pointer-events:none!important;opacity:.45!important}
             @media(max-height:480px) {
                 html body [data-cmu-notes-root] {padding:8px 12px!important;gap:5px!important}
+                html body :is([data-cmu-notes-root],.cmu-memory-dialog[data-cmu-memory-kind="note"]) textarea {margin-bottom:6px!important}
                 html body [data-cmu-notes-root] [data-cmu-notes-title]::before {width:30px;height:24px;flex-basis:30px}
                 html body [data-cmu-notes-root] [data-radix-dialog-description] {display:none!important}
             }
@@ -37956,7 +37958,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4171_BOOT_PENDING__;
+        delete page.__CMU_4172_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
