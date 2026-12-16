@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.17.2
+// @version      4.17.3
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.2' || page.__CMU_4172_BOOT_PENDING__) return;
-    page.__CMU_4172_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.3' || page.__CMU_4173_BOOT_PENDING__) return;
+    page.__CMU_4173_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.17.2';
+    const VERSION = '4.17.3';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1338,6 +1338,7 @@ function cmuMain() {
         dashboard: true,
         dashboardNumberAnimation: true,
         dashboardSidebar: true,
+        sideButtonText: false,
         showUnavailableIntegrations: true,
         badgeChars: true,
         badgeTime: true,
@@ -1737,6 +1738,7 @@ function cmuMain() {
     function normalizeCmuSettings(raw = {}) {
         const source = raw && typeof raw === 'object' ? raw : {};
         const merged = { ...DEFAULTS, ...source };
+        merged.sideButtonText = source.sideButtonText === true;
         merged.radiosondeShape = ['circle', 'heart', 'star', 'note', 'flower', 'wings'].includes(source.radiosondeShape)
             ? source.radiosondeShape : 'circle';
         merged.keyboardComposerMode = source.keyboardComposerMode === 'manual' ? 'manual' : 'auto';
@@ -4616,6 +4618,7 @@ function cmuMain() {
         const userNoteOpen = syncCmuUserNoteDialogState();
         const layoutActive = active && !userNoteOpen;
         html.classList.toggle('cmu-enabled', layoutActive);
+        cmuSyncSideDisplay();
         setRootAttribute('data-cmu-rs-skin',settings.radiosondeSkin!==false?'on':'off');
         document.getElementById('igx-live-popup')?.removeAttribute('data-sgb-radiosonde-skin');
         setRootAttribute('data-cmu-model-skin',settings.modelUiSkin!==false?'on':'off');
@@ -9348,7 +9351,7 @@ function cmuMain() {
         { id: 'message', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M14 5l5 5 M4 20l5-1L21 7l-4-4L5 15z"/></svg>', label: '편집', keys: ['pinsetEnabled', 'messageLongPressMenu', 'editPasteFix', 'editTextCleaner', 'messageDoubleClickEdit', 'messageWordWrap'] },
         { id: 'memory', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 3h16v18H4z M8 3v18 M11 8h5 M11 12h4"/></svg>', label: '기억', keys: ['modeNotes', 'modeNoteExpansion', 'profileManager', 'memoryUi', 'userNoteUi', 'memoryDraftOverflow'] },
         { id: 'nativemodel', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"/></svg>', label: '모델', keys: ['hideInputModelButton', 'nativeModelFilter', 'outputModelFilter', 'outputLayout'] },
-        { id: 'dashboard', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"/></svg>', label: '도구바', keys: ['dashboard', 'dashboardNumberAnimation', 'dashboardSidebar'] },
+        { id: 'dashboard', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"/></svg>', label: '도구바', keys: ['dashboard', 'dashboardNumberAnimation', 'dashboardSidebar', 'sideButtonText'] },
         { id: 'theme', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 0 18c5 0 0-6 4-6h2a4 4 0 0 0 4-4c0-5-5-8-10-8z M8 10v.5 M12 7v.5 M17 9v.5"/></svg>', label: '테마', keys: ['themeSkin'] },
         { id: 'badge', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 4h10l8 8-10 10-8-8z M9 9h.2"/></svg>', label: '배지', keys: ['badgeChars', 'badgeTime', 'modelIcon', 'answerCost'] },
         { id: 'notify', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 10a6 6 0 0 1 12 0v4l3 3H3l3-3z M10 20q2 3 4 0"/></svg>', label: '알림', keys: ['notifyDone', 'notifySound', 'notifySummary', 'notifyCrack', 'notifyAttend', 'notifyAttendAuto', 'notifySettings'] },
@@ -12949,6 +12952,29 @@ function cmuMain() {
       #cmu-unavailable-integrations .lbl { opacity: .65; }
     `);
 
+    // The presentation preference is independent of shortcut visibility and order.
+    function cmuSyncSideDisplay(panel) {
+        const korean = settings.sideButtonText === true;
+        document.documentElement.classList.toggle('cmu-side-korean', korean);
+        if (!panel) return;
+        const selected = korean ? 'sideButtonText::ko' : 'sideButtonText::icon';
+        for (const chip of panel.querySelectorAll('[data-action="q-side-display"]')) {
+            const on = chip.dataset.key === selected;
+            chip.classList.toggle('ck', on);
+            chip.setAttribute('aria-pressed', String(on));
+        }
+    }
+    function cmuChooseSideDisplay(panel, key) {
+        if (key !== 'sideButtonText::ko' && key !== 'sideButtonText::icon') return;
+        const korean = key === 'sideButtonText::ko';
+        if (settings.sideButtonText !== korean) {
+            settings.sideButtonText = korean;
+            saveSettings('sideButtonText');
+            cmuSyncSideDisplay(panel);
+            cmuSyncTabDots(panel);
+            cmuNoteSetting('sideButtonText', korean ? '한글' : '기존 아이콘', '상단 버튼 표시');
+        }
+    }
     function renderSettingsDashboardPage() {
         const sideRows = renderSidebarPartRows();
         const sideSection = hasMiniSidebarButtons()
@@ -12960,6 +12986,10 @@ function cmuMain() {
         `)}`
             : '';
         return qPage('dashboard', `
+      <div class="sec">입력창 도구바</div>
+      ${qCard(qChoice('q-side-display', 'sideButtonText', '상단 버튼 표시', [
+          { value:'icon', label:'기존 아이콘' }, { value:'ko', label:'한글' }
+      ], settings.sideButtonText ? 'ko' : 'icon', '기존 아이콘 또는 한글을 선택해요. 네 글자는 두 줄로 보여요.'))}
       <div class="sec">정보바</div>
       ${qCard(`
         ${qSwitch('dashboard', '정보바 표시', '턴수 · 누적 사용 · 잔여 · 차감', { group: 'g-info' })}
@@ -13148,6 +13178,7 @@ function cmuMain() {
           ${renderSettingsBody()}
         </div>
       </div>`;
+        cmuSyncSideDisplay(panel);
         cmuIndexSettingsSearch(panel);
         cmuApplySettingsSearch(panel);
         cmuPanelPlaceTabIndicator(panel, true);
@@ -13226,6 +13257,10 @@ function cmuMain() {
                 if (!settings.inputWrapper) { showToast('선택한 글 감싸기를 먼저 켜 주세요.'); return true; }
                 toggleSettingsPanel(false);
                 setTimeout(() => CMU_TEXT_TOOLS.wrapper?.open(), 260);
+                return true;
+            }
+            if (action === 'q-side-display') {
+                cmuChooseSideDisplay(panel, key);
                 return true;
             }
             if (action === 'q-panel-palette') {
@@ -18578,6 +18613,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!button) return;
             if (button.dataset.cmuQuickIcon !== key) {
                 button.dataset.cmuQuickIcon = key;
+                cmuSetSideLabel(button, button === buttons.themeButton
+                    ? (key === 'dark' ? '다크' : '밝음')
+                    : (key === 'novel' ? '소설' : '채팅'));
                 button.innerHTML = icon;
             }
             if (button.title !== label) {
@@ -18607,6 +18645,29 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
       #${ID.composerExpandButton}.cmu-composer-expand-overlay { top: 4px !important; right: 4px !important; width: 28px !important; height: 28px !important; }
       html:has(#${ID.composerExpandButton}) #chud-side-content { padding-right: 32px; box-sizing: border-box; }
       #chud-sidebar .chud-action-btn:disabled { opacity: .35; cursor: default; }
+      /* Preserve the existing hit boxes, scroll width and ::before tap feedback. */
+      html.cmu-side-korean body :is(#chud-side-content,#chud-utility-actions) .chud-action-btn[data-cmu-side-label] > * {
+        opacity:0!important; pointer-events:none!important;
+      }
+      html.cmu-side-korean body :is(#chud-side-content,#chud-utility-actions) .chud-action-btn[data-cmu-side-label]::after {
+        content:attr(data-cmu-side-label)!important;
+        position:absolute!important; inset:1px 0 0!important; display:flex!important;
+        align-items:center!important; justify-content:center!important;
+        margin:0!important; padding:0!important; border:0!important;
+        font:500 9.5px/10px 'GMarketSans','Apple SD Gothic Neo','Noto Sans KR',system-ui,sans-serif!important;
+        color:inherit!important; -webkit-text-fill-color:currentColor!important;
+        white-space:pre!important; text-align:center!important; letter-spacing:-.35px!important;
+        font-synthesis:none!important; -webkit-text-size-adjust:none!important;
+        user-select:none!important; -webkit-user-select:none!important; pointer-events:none!important;
+      }
+      @media (max-width:520px) {
+        html.cmu-side-korean body :is(#chud-side-content,#chud-utility-actions) .chud-action-btn[data-cmu-side-label]::after {
+          font-size:8.5px!important; line-height:9.5px!important;
+        }
+      }
+      html.cmu-side-korean body #chud-side-content #chud-model-btn:has(> .cmu-character-mode[data-mode=pro])::after {
+        color:#f46d72!important;
+      }
       #chud-sidebar .chud-action-btn:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
     `);
 
@@ -18619,6 +18680,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         b.title = title;
         b.setAttribute('aria-label', title);
         b.dataset.sideKey = key;
+        cmuSetSideLabel(b, CMU_SIDE_TEXT[key]);
         b.innerHTML = icon;
         b.addEventListener('pointerdown', e => e.preventDefault());
         b.addEventListener('click', e => {
@@ -18627,6 +18689,24 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             onclick();
         });
         return b;
+    }
+    // The label lives on the button so changing its SVG or model image is safe.
+    const CMU_SIDE_TEXT = Object.freeze({
+        modelButton:'모델', themeButton:'테마', episodeModeButton:'형식',
+        inputWrapperButton:'기호묶기', shortcutSorterButton:'단축정렬', pinsetButton:'핀셋',
+        guideButton:'안내', profileButton:'인물정보', profileBoxButton:'인물목록',
+        noteButton:'유저노트', proseStyleButton:'문체', outputButton:'출력',
+        summaryButton:'요약', imageButton:'상황그림', archiveButton:'그림보관',
+        roomBackgroundButton:'배경', scenePainterButton:'삽화', wishManagerButton:'위시',
+        sceneBlurButton:'삽화배경', startButton:'시작', loreButton:'로어', translatorButton:'번역',
+        aiSummaryButton:'자동요약', gptAdvisorButton:'상담', aiWriterButton:'답변',
+        gameHudButton:'게임정보', 'jump-top':'상단', 'jump-bottom':'하단', 'utility-settings':'설정'
+    });
+    function cmuSetSideLabel(button, text) {
+        if (!text) return;
+        const lines = text.length === 4 ? text.slice(0,2) + '\n' + text.slice(2) : text;
+        if (button.getAttribute('data-cmu-side-label') !== lines)
+            button.setAttribute('data-cmu-side-label', lines);
     }
     function ensureDashboardSidebar(shell, input = findChatInput()) {
         if (!isChatRoomPath() || !shell) {
@@ -35104,6 +35184,12 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
     cmuListen(window, 'storage', e => {
         if (e.key !== LS.settings && e.key !== null) return;
         const saved = loadSettings();
+        if (settings.sideButtonText !== saved.sideButtonText) {
+            settings.sideButtonText = saved.sideButtonText;
+            const panel = document.getElementById(ID.panel);
+            cmuSyncSideDisplay(panel);
+            if (panel) cmuSyncTabDots(panel);
+        }
         settings.notifyAttend = saved.notifyAttend; settings.notifyAttendAuto = saved.notifyAttendAuto;
         cmuAttendSync(); cmuNoteAttendRender();
     });
@@ -37958,7 +38044,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4172_BOOT_PENDING__;
+        delete page.__CMU_4173_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
