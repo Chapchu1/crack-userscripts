@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.17.0
+// @version      4.17.1
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.0' || page.__CMU_4170_BOOT_PENDING__) return;
-    page.__CMU_4170_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.1' || page.__CMU_4171_BOOT_PENDING__) return;
+    page.__CMU_4171_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.17.0';
+    const VERSION = '4.17.1';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -5971,7 +5971,7 @@ function cmuMain() {
         function reset(){
             if(scan)cancelAnimationFrame(scan);scan=0;
             clear();shell?.removeAttribute('data-cmu-heart-host');shell?.removeAttribute('data-cmu-draft-scrolled');shell=scope=null;
-            document.getElementById('chud-utility-actions')?.remove();
+            cmuSyncBarExtras(null);
             document.documentElement.removeAttribute('data-cmu-show-native-arrows');
             document.querySelectorAll('[data-cmu-chat-jump]').forEach(b=>b.removeAttribute('data-cmu-chat-jump'));
         }
@@ -5990,6 +5990,26 @@ function cmuMain() {
         gear.setAttribute('data-cmu-toolbar-button','settings');
         gear.tabIndex=0;box.append(gear);
         return box;
+    }
+    // A new sidebar is detached during its first render. Keep one live group
+    // across both hosts, including its handlers, instead of finding it by ID twice.
+    let cmuLiveActions = null;
+    function cmuSyncBarExtras(bar, input) {
+        const enabled = bar && !settings.classicComposerControls;
+        if (!enabled || (cmuLiveActions && (cmuLiveActions.children.length !== 3 ||
+            cmuLiveActions.children[2].id !== ID.settingsButton))) {
+            cmuLiveActions?.remove();
+            cmuLiveActions = null;
+        }
+        // Stale groups can be left in either host by older versions or a cloned form.
+        for (const group of document.querySelectorAll('#chud-utility-actions')) {
+            if (group !== cmuLiveActions) group.remove();
+        }
+        if (!enabled) return;
+        const target = (input?.scrollTop > 2 && document.getElementById(ID.toolbarWrapper)) || bar;
+        const actions = cmuLiveActions || (cmuLiveActions = cmuBarExtras());
+        actions.toggleAttribute('data-cmu-arrows-off', !settings.chatJumpIcons || settings.enabled === false);
+        if (actions.parentElement !== target) target.appendChild(actions);
     }
 
     addStyle(`
@@ -6032,8 +6052,11 @@ function cmuMain() {
         }
         html body #chud-sidebar[data-cmu-side-off] #chud-side-content,
         html body #chud-utility-actions[data-cmu-arrows-off] :is(#chud-jump-top,#chud-jump-bottom) {display:none!important}
-        html body [data-cmu-heart-host] {--cmu-heart-space:54px}
-        html body [data-cmu-heart-host="classic"] {--cmu-heart-space:90px}
+        html body [data-cmu-heart-host] {--cmu-heart-space:41px;--cmu-heart-pad:33px}
+        html body [data-cmu-heart-host="classic"] {--cmu-heart-space:77px}
+        /* Keep room for the larger heart if Wish has not updated yet. */
+        html body [data-cmu-heart-host]:has(> #wish-rp-status-heart:not([data-wish-compact])) {--cmu-heart-space:54px;--cmu-heart-pad:42px}
+        html body [data-cmu-heart-host="classic"]:has(> #wish-rp-status-heart:not([data-wish-compact])) {--cmu-heart-space:90px}
         html body [data-cmu-heart-host="classic"] #wish-rp-status-heart {right:40px!important}
         html body [data-cmu-heart-host] #chud-sidebar {--cmu-reserve:calc(var(--cmu-heart-space) - 6px)}
         html body [data-cmu-heart-host] #chud-infobar {padding-right:var(--cmu-heart-space)!important}
@@ -6041,7 +6064,6 @@ function cmuMain() {
         html body [data-cmu-heart-host] #cmu-composer-expand-button:disabled {visibility:hidden!important;pointer-events:none!important}
         html body [data-cmu-heart-host] #cmu-composer-expand-button.cmu-composer-expand-overlay {right:var(--cmu-heart-space)!important}
         html body [data-cmu-heart-host]:has(#cmu-composer-expand-button:enabled) #chud-sidebar {padding-right:calc(36px + var(--cmu-reserve))!important}
-        html body [data-cmu-heart-host]:not(:has(#chud-infobar)) [data-cmu-dashboard-adjusted] {padding-top:42px!important}
     `);
 
     function createFullscreenToolbarButton(baseBtn) {
@@ -18652,15 +18674,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             DASH_SIDE.btns = buttons;
             content.append(buttons.modelButton, buttons.themeButton, buttons.episodeModeButton, buttons.inputWrapperButton, buttons.shortcutSorterButton, buttons.pinsetButton, buttons.guideButton, buttons.profileButton, buttons.profileBoxButton, buttons.noteButton, buttons.proseStyleButton, buttons.outputButton, buttons.summaryButton, buttons.imageButton, buttons.archiveButton, buttons.roomBackgroundButton, buttons.scenePainterButton, buttons.wishManagerButton, buttons.sceneBlurButton, buttons.startButton, buttons.loreButton, buttons.translatorButton, buttons.aiSummaryButton, buttons.gptAdvisorButton, buttons.aiWriterButton, buttons.gameHudButton);
             bar.append(content);
-            if(!settings.classicComposerControls) {
-                document.getElementById('chud-utility-actions')?.remove();
-                bar.append(cmuBarExtras());
-            }
         }
         bar.toggleAttribute('data-cmu-side-off',!settings.dashboardSidebar);
-        if(!settings.classicComposerControls && !document.getElementById('chud-utility-actions'))bar.append(cmuBarExtras());
-        const actions=document.getElementById('chud-utility-actions');
-        actions?.toggleAttribute('data-cmu-arrows-off',!settings.chatJumpIcons || settings.enabled===false);
+        cmuSyncBarExtras(bar, input);
         if (bar.parentElement !== shell)
             shell.insertBefore(bar, shell.firstChild || null);
         DASH_SIDE.el = bar;
@@ -18806,7 +18822,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
       #chud-model-btn .chud-model-img {object-fit:contain;flex-shrink:0}
     `);
     function removeDashboardSidebar() {
-        document.getElementById('chud-utility-actions')?.remove();
+        cmuSyncBarExtras(null);
         cmuResetSideModelTracking();
         closeCompactModelPicker({ closeNative: true });
         document.getElementById(ID.dashboardSidebar)?.remove();
@@ -19008,7 +19024,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             resetDashboardLayout();
             DASH_LAYOUT.input = input;
         }
-        for (const [prop, value] of [['padding-top', `${pad}px`], ['min-height', `${pad + 40}px`]]) {
+        // A single row must also clear the tip of the badge when the info row is off.
+        const topPad = hasBar ? `${pad}px` : `max(${pad}px, var(--cmu-heart-pad, 33px))`;
+        for (const [prop, value] of [['padding-top', topPad], ['min-height', `${pad + 40}px`]]) {
             const previous = DASH_LAYOUT.styles.get(prop);
             if (!previous || input.style.getPropertyValue(prop) !== previous.applied || input.style.getPropertyPriority(prop) !== 'important')
                 DASH_LAYOUT.styles.set(prop, { value: input.style.getPropertyValue(prop), priority: input.style.getPropertyPriority(prop), applied: value });
@@ -37938,7 +37956,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4170_BOOT_PENDING__;
+        delete page.__CMU_4171_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
