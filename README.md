@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.17.5 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.132 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,13 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 16일 모바일 유틸 4.18.0 메시지 · 스크롤
+
+- 설정 → 화면 → 메시지 · 스크롤에서 긴 글 잘림 방지, 내 메시지 바로 복사, 메시지 바로 삭제, 생성 실패 답변 삭제 보정, 자동 스크롤 방지, 읽던 위치 복원, 편집 커서 보호를 각각 설정합니다. 새 항목은 기본으로 켜지며 기존 자동 스크롤 설정은 유지합니다.
+- 바로 삭제는 휴지통을 누르면 추가 확인 없이 실행됩니다. 기존 길게 누르기 메뉴도 유지됩니다. 생성 지연 오류는 사용자가 삭제를 요청했을 때만 현재 방의 마지막 오류와 서버의 빈 답변을 대조합니다.
+- 입력창 뒤로 들어간 바로가기 아이콘과 터치를 숨깁니다. 한글 조합과 글자 수 변경에 불필요하게 본문 위치를 변경하지 않도록 조정했습니다.
+- 업데이트한 뒤 기존 단독판인 텍스트 잘림 방지, 메시지 바로 복사·삭제, 생성 실패 메시지 삭제 보정, Chasm Anti-Scroll Jacking은 꺼 두고 채팅방을 새로고침하세요. 같은 기능이 두 번 실행될 수 있습니다.
 
 ## 2026년 12월 16일 모바일 유틸 4.17.5 입력창 상단 고정
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.17.5
+// @version      4.18.0
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.17.5' || page.__CMU_4175_BOOT_PENDING__) return;
-    page.__CMU_4175_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.0' || page.__CMU_4180_BOOT_PENDING__) return;
+    page.__CMU_4180_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.17.5';
+    const VERSION = '4.18.0';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1279,6 +1279,12 @@ function cmuMain() {
         notifyDone: true, notifySound: false, notifySummary: true, notifyCrack: true, notifyAttend: true, notifyAttendAuto: false, notifySettings: true,
         chatList: true, chatListCurrent: true, chatListColors: true, chatListBranch: true,
         scrollLock: true,
+        wrapMessageText: true,
+        quickMessageCopy: true,
+        quickMessageDelete: true,
+        failedDeleteRepair: true,
+        restoreReading: true,
+        editCaretGuard: true,
         chatJumpIcons: true, compactInputTools: true, inputToolChoice: 0, classicComposerControls: false,
         modeNotes: true, modeNoteExpansion: false,
         profileManager: false, drawerSwitch: true,
@@ -1739,6 +1745,12 @@ function cmuMain() {
     function normalizeCmuSettings(raw = {}) {
         const source = raw && typeof raw === 'object' ? raw : {};
         const merged = { ...DEFAULTS, ...source };
+        merged.wrapMessageText = source.wrapMessageText !== false;
+        merged.quickMessageCopy = source.quickMessageCopy !== false;
+        merged.quickMessageDelete = source.quickMessageDelete !== false;
+        merged.failedDeleteRepair = source.failedDeleteRepair !== false;
+        merged.restoreReading = source.restoreReading !== false;
+        merged.editCaretGuard = source.editCaretGuard !== false;
         merged.sideButtonText = source.sideButtonText === true;
         merged.pinComposerBars = source.pinComposerBars !== false;
         merged.radiosondeShape = ['circle', 'heart', 'star', 'note', 'flower', 'wings'].includes(source.radiosondeShape)
@@ -1923,11 +1935,11 @@ function cmuMain() {
         return /^\/stories\/[^/?#]+\/episodes\/[^/?#]+/.test(location.pathname || '');
     }
     function cmuIsCharacterChatPath(path = location.pathname || '') {
-        return /^\/(?:characters\/[^/?#]+\/chats?|chats?|character-chats|u\/[^/?#]+\/c)\/[^/?#]+/i.test(path);
+        return /^\/(?:characters\/[^/?#]+\/chats?|characters\/chat|chats?|character-chats|u\/[^/?#]+\/c)\/[^/?#]+/i.test(path);
     }
     function isChatRoomPath() {return !!getChatId();}
     function getChatIdFromPath(path = '') {
-        const match=String(path).match(/^\/(?:stories\/[^/?#]+\/episodes|episodes|characters\/[^/?#]+\/chats?|chats?|character-chats|u\/[^/?#]+\/c)\/([^/?#]+)/i);
+        const match=String(path).match(/^\/(?:stories\/[^/?#]+\/episodes|episodes|characters\/[^/?#]+\/chats?|characters\/chat|chats?|character-chats|u\/[^/?#]+\/c)\/([^/?#]+)/i);
         if(!match)return null;
         try{return decodeURIComponent(match[1]);}catch(_){return match[1];}
     }
@@ -4527,25 +4539,49 @@ function cmuMain() {
     }
     `);
     addStyle(`
-    /* Soft wrap changes presentation only; copied source and indentation stay intact. */
-    html.cmu-enabled[data-cmu-theme] main [data-message-group-id] :is(.wrtn-codeblock, pre),
-    html.cmu-enabled[data-cmu-theme] main [data-message-group-id] .wrtn-codeblock > div {
-      min-width: 0 !important;
-      max-width: 100% !important;
-      box-sizing: border-box !important;
-      overflow-x: hidden !important;
+    /* Keep the hit box in place so hiding a control cannot itself move the conversation. */
+    html.cmu-enabled [data-message-group-id] [data-cqa-controls] { z-index:auto !important; }
+    [data-cqa-controls][data-cmu-obscured],
+    [data-cqa-controls][data-cmu-obscured] * {
+      visibility:hidden !important; opacity:0 !important; pointer-events:none !important; transition:none !important;
     }
-    html.cmu-enabled[data-cmu-theme] main [data-message-group-id] pre,
-    html.cmu-enabled[data-cmu-theme] main [data-message-group-id] :is(.wrtn-codeblock, pre) :is(pre, code, .line, span, em, i, strong, b, a) {
-      white-space: pre-wrap !important;
-      overflow-wrap: anywhere !important;
-      word-break: normal !important;
+    /* Wrap rendered messages only. The editable, clipboard text and code indentation stay intact. */
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .wrtn-markdown,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .wrtn-codeblock,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .wrtn-codeblock *,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] pre,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .shiki,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .shiki .line {
+      min-width:0 !important; max-width:100% !important; box-sizing:border-box !important;
     }
-    html.cmu-enabled[data-cmu-theme] main [data-message-group-id] pre > code {
-      display: block !important;
-      min-width: 0 !important;
-      max-width: 100% !important;
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .wrtn-markdown,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .wrtn-markdown a {
+      overflow-wrap:anywhere !important;
     }
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] pre,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] pre *,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .wrtn-markdown code,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .wrtn-codeblock code,
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .shiki, html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .shiki .line, html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .shiki .line * {
+      white-space:pre-wrap !important; overflow-wrap:anywhere !important;
+      word-break:normal !important; max-width:100% !important;
+    }
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] pre > code { display:block !important; min-width:0 !important; }
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .shiki .line { display:inline !important; }
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .katex-display, html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .katex-display > .katex, html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .katex-html {
+      max-width:100% !important; white-space:normal !important; overflow-wrap:anywhere !important;
+    }
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .katex-display { overflow-x:auto !important; overflow-y:hidden; padding-block:2px; }
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .katex:not(.katex-display > .katex) {
+      white-space:normal !important; overflow-wrap:anywhere !important;
+    }
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .katex-html > .base:not(:has(.vlist-t,.mfrac,.sqrt,.stretchy,.op-limits,.mtable)),
+    html.cmu-enabled.cmu-wrap-messages main [data-message-group-id] .katex-html > .base:not(:has(.vlist-t,.mfrac,.sqrt,.stretchy,.op-limits,.mtable)) .mord {
+      display:inline !important; white-space:pre-wrap !important; overflow-wrap:anywhere !important;
+    }
+    html.cmu-enabled [data-cmu-heart-host] { overflow-anchor:none; }
+    html.cmu-enabled [data-cmu-heart-host] .__chat_input_textarea,
+    html.cmu-enabled [data-cmu-heart-host] [data-cmu-dashboard-adjusted] { overscroll-behavior-y:contain; }
     /* 4.5.5: scoped light palette; native dark highlighting remains intact. */
     html.cmu-theme-active[data-cmu-theme="light"] main [data-cmu-theme-message-group] :is(.wrtn-markdown, .markdown-body, .prose) {
       color: var(--cmu-theme-readable-text) !important;
@@ -4630,6 +4666,7 @@ function cmuMain() {
             cmuReleaseHeaders();
         html.classList.toggle('cmu-hide-ending', active && settings.hideEndingHint);
         html.classList.toggle('cmu-wide', layoutActive && settings.wideView);
+        html.classList.toggle('cmu-wrap-messages', layoutActive && settings.enabled !== false && !!settings.wrapMessageText);
         const cmuTheme = detectCmuTheme();
         const externalThemeProvider = detectCmuExternalThemeProvider();
         const externalThemeLocked = !!externalThemeProvider;
@@ -4704,6 +4741,7 @@ function cmuMain() {
         cmuSyncModelMoved();
         syncCmuDomWatchOptions();
         scheduleCmuInputCounterSync();
+        cmuSyncMessageTools();
         cmuFoldSync();
         cmuNotifySync();
         cclSync();
@@ -5933,7 +5971,7 @@ function cmuMain() {
         }
         function jump(dir){
             if(!isChatRoomPath()||!settings.chatJumpIcons)return;
-            cmuScrollLockFree(dir==='bottom'?2500:450);
+            cmuScrollLockFree(dir==='bottom'?2500:450, dir);
             if(dir==='top'&&CMU_FOLD?.count){CMU_FOLD.reading=true;cmuUnfoldAll();}
             const original=Array.from(document.querySelectorAll('[data-cmu-chat-jump="'+dir+'"]')).find(b=>
                 !b.matches(':disabled,[aria-disabled=true],[aria-hidden=true]')&&b.getClientRects().length);
@@ -6266,8 +6304,8 @@ function cmuMain() {
         setComposerExpandStyle(target, 'height', `${desiredHeight}px`);
         setComposerExpandStyle(target, 'max-height', `${desiredHeight}px`);
         setComposerExpandStyle(target, 'overflow-y', 'auto');
-        if (contentHeight <= desiredHeight + 3)
-            target.scrollTop = 0;
+        if (contentHeight <= desiredHeight + 3 && target.scrollTop && !target.contains(document.activeElement) &&
+            !COMPOSER_EXPAND.input?.contains(document.activeElement)) target.scrollTop = 0;
         scheduleDashboardScrollSync();
     }
     function collapseComposerInput({ immediate = false, scrollToEnd = true } = {}) {
@@ -6324,9 +6362,19 @@ function cmuMain() {
         COMPOSER_EXPAND.animationRaf = requestAnimationFrame(() => {
             COMPOSER_EXPAND.animationRaf = 0;
             updateExpandedComposerHeight();
+            COMPOSER_EXPAND.restoreTimer = setTimeout(() => {
+                COMPOSER_EXPAND.restoreTimer = 0;
+                if (COMPOSER_EXPAND.target === target && COMPOSER_EXPAND.expanded) delete target.dataset.cmuComposerExpandAnimating;
+            }, 220);
         });
         setComposerExpandButtonState(true, true);
     }
+    function stopComposerGrowthAnimation(event) {
+        const { input, target, expanded } = COMPOSER_EXPAND;
+        if (expanded && target && input?.contains(event.target)) delete target.dataset.cmuComposerExpandAnimating;
+    }
+    cmuListen(document, 'beforeinput', stopComposerGrowthAnimation, true);
+    cmuListen(document, 'compositionstart', stopComposerGrowthAnimation, true);
     function setComposerExpandContext(input, target) {
         if (COMPOSER_EXPAND.input === input && COMPOSER_EXPAND.target === target)
             return;
@@ -9355,7 +9403,7 @@ function cmuMain() {
     const CMU_TAB_ICONONLY_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>`;
     const CMU_SEARCH_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>`;
     const CMU_TABS = Object.freeze([
-        { id: 'ui', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 5h20v13H2z M8 22h8 M12 18v4"/></svg>', label: '화면', keys: ['classicComposerControls', 'chatJumpIcons', 'compactInputTools', 'scrollLock', 'autoHideHeader', 'wideView', 'hideStatBar', 'fullscreenButton', 'composerExpandButton', 'inputCharacterCounter', 'keyboardComposerAssist', 'keyboardComposerMotionGuard', 'shortcutEditor', 'shortcutSorterEnabled', 'inputWrapper', 'selectionTextCounter', 'mobileMenuSwipeZone', 'mobileLeftMenuButton', 'mobileRightMenuButton', 'emptySendGuard', 'draftAutoSave', 'hideEndingHint'] },
+        { id: 'ui', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 5h20v13H2z M8 22h8 M12 18v4"/></svg>', label: '화면', keys: ['classicComposerControls', 'chatJumpIcons', 'compactInputTools', 'wrapMessageText', 'quickMessageCopy', 'quickMessageDelete', 'failedDeleteRepair', 'restoreReading', 'editCaretGuard', 'scrollLock', 'autoHideHeader', 'wideView', 'hideStatBar', 'fullscreenButton', 'composerExpandButton', 'inputCharacterCounter', 'keyboardComposerAssist', 'keyboardComposerMotionGuard', 'shortcutEditor', 'shortcutSorterEnabled', 'inputWrapper', 'selectionTextCounter', 'mobileMenuSwipeZone', 'mobileLeftMenuButton', 'mobileRightMenuButton', 'emptySendGuard', 'draftAutoSave', 'hideEndingHint'] },
         { id: 'chatlist', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6"/></svg>', label: '채팅방', keys: ['drawerSwitch', 'chatList', 'chatListCurrent', 'chatListColors', 'chatListBranch'] },
         { id: 'message', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M14 5l5 5 M4 20l5-1L21 7l-4-4L5 15z"/></svg>', label: '편집', keys: ['pinsetEnabled', 'messageLongPressMenu', 'editPasteFix', 'editTextCleaner', 'messageDoubleClickEdit', 'messageWordWrap'] },
         { id: 'memory', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 3h16v18H4z M8 3v18 M11 8h5 M11 12h4"/></svg>', label: '기억', keys: ['modeNotes', 'modeNoteExpansion', 'profileManager', 'memoryUi', 'userNoteUi', 'memoryDraftOverflow'] },
@@ -11060,9 +11108,19 @@ function cmuMain() {
         ${qSwitch('pauseAnimatedThumbs', '썸네일 움짤 정지', '목록의 움직이는 이미지를 정적 썸네일로 표시')}
       `)}
 
+      <div class="sec">메시지 · 스크롤</div>
+      ${qCard(`
+        ${qSwitch('wrapMessageText', '긴 글 잘림 방지', '긴 주소와 코드, 수식을 화면 폭에 맞춰 보여줘요.')}
+        ${qSwitch('quickMessageCopy', '내 메시지 바로 복사', '복사 아이콘을 누르면 보낸 글의 원문 전체를 복사해요.')}
+        ${qSwitch('quickMessageDelete', '메시지 바로 삭제', '휴지통을 한 번 누르면 내 글이나 AI 답변을 추가 확인 없이 삭제해요.')}
+        ${qSwitch('failedDeleteRepair', '생성 실패 답변 삭제 보정', '직접 삭제할 때 마지막 오류와 서버의 빈 답변이 일치하는지 확인해요.')}
+        ${qSwitch('scrollLock', '자동 스크롤 방지', '이전 대화를 읽는 동안 새 답변이 와도 읽던 자리를 지켜요.')}
+        ${qSwitch('restoreReading', '읽던 위치 복원', '같은 탭에서 30분 안에 새로고침하면 읽던 문단으로 돌아가요.')}
+        ${qSwitch('editCaretGuard', '편집 커서 보호', '보낸 메시지를 수정할 때 입력 위치가 키보드에 가려지지 않게 해요.')}
+      `)}
+
       <div class="sec">긴 방 가볍게</div>
       ${qCard(`
-        ${qSwitch('scrollLock', '답변 완성 때 자동 스크롤 막기', '읽던 위치 유지 · 방 진입/전송/맨 아래 버튼은 잠시 허용')}
         ${qSwitch('foldOldTurns', '오래된 대화 숨기기', '최근 대화만 그림 · 맨 위까지 올리고 손을 떼면 다 펼침')}
         ${qStepper('foldKeepTurns', '남길 최근 대화', 3, 50, 1, '턴')}
         ${qSwitch('renderSkip', '화면 밖 메시지 그리기 생략', '자리 잡은 메시지만 · 스크롤이 가벼워짐')}
@@ -19160,6 +19218,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const rules = pinned
             ? [[viewport,'margin-top',space], [input,'padding-top','0px'], [input,'min-height','40px']]
             : [[input,'padding-top',space], [input,'min-height',`${pad + 40}px`]];
+        // Stop a swipe at the edge of the draft without moving the conversation behind it.
+        const draftPort = pinned ? viewport : cmuDraftViewport(input, shell);
+        if (draftPort !== input) rules.push([draftPort, 'overscroll-behavior-y', 'contain']);
         // An unbordered block form can collapse the first child's margin through
         // its top edge. One pixel of padding keeps the reserved space inside.
         if (pinned) {
@@ -23341,6 +23402,950 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 cmuQueueBadgeTargets(chatId, affected);
         }, ms));
     }
+    // Shared by the integrated quick actions and the older, separately installed buttons.
+    function cmuActionCovered(bar, rect) {
+        if (!bar?.isConnected) return true;
+        if (rect === undefined) rect = cmuRsBox()?.getBoundingClientRect() || null;
+        if (!rect?.height || !rect.width) return false;
+        const r = bar.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.right > rect.left && r.left < rect.right &&
+            r.bottom > rect.top - 2 && r.top < rect.bottom + 2;
+    }
+    const CMU_COVER = (() => {
+        const selector = '[data-cqa-controls]';
+        const tracked = new Set(), nearby = new Set();
+        let box = null, frame = 0, active = false, io = null, resize = null, rescan = false;
+        function mark(bar) {
+            if (tracked.has(bar) || !bar.isConnected) return;
+            tracked.add(bar); nearby.add(bar); io?.observe(bar);
+        }
+        function scan(root) {
+            if (root.matches(selector)) mark(root);
+            for (const bar of root.querySelectorAll(selector)) mark(bar);
+        }
+        function forget(bar) {
+            io?.unobserve(bar); tracked.delete(bar); nearby.delete(bar);
+            bar.removeAttribute('data-cmu-obscured');
+        }
+        function measure() {
+            frame = 0;
+            if (!active) return;
+            if (rescan || !box?.isConnected) {
+                rescan = false;
+                const found = cmuRsBox();
+                if (found !== box) {
+                    resize?.disconnect(); box = found;
+                    if (box) resize?.observe(box);
+                }
+            }
+            const rect = box?.getBoundingClientRect() || null, changes = [];
+            for (const bar of nearby) {
+                if (!bar.isConnected) { forget(bar); continue; }
+                const hide = cmuActionCovered(bar, rect);
+                if (hide !== bar.hasAttribute('data-cmu-obscured')) changes.push([bar, hide]);
+            }
+            for (const [bar, hide] of changes) bar.toggleAttribute('data-cmu-obscured', hide);
+        }
+        function schedule() {
+            if (active && !frame && (nearby.size || rescan)) frame = requestAnimationFrame(measure);
+        }
+        const mounts = new MutationObserver(records => {
+            let dirty = false;
+            for (const record of records) {
+                for (const node of record.addedNodes) {
+                    if (node.nodeType !== 1) continue;
+                    if (node.matches(selector) || node.querySelector(selector)) scan(node);
+                    if (!node.closest('[data-message-group-id]') && (node.matches('form,textarea,[contenteditable]') ||
+                        node.querySelector('textarea,[contenteditable]'))) rescan = true;
+                    dirty = true;
+                }
+                for (const node of record.removedNodes) {
+                    if (node.nodeType !== 1) continue;
+                    if (node.matches(selector) && !node.isConnected) forget(node);
+                    for (const bar of node.querySelectorAll(selector)) if (!bar.isConnected) forget(bar);
+                    dirty = true;
+                }
+                if (!dirty && record.target.closest?.('[data-message-group-id]')) dirty = true;
+            }
+            if (dirty || !box?.isConnected) schedule();
+        });
+        function reset() {
+            active = false; mounts.disconnect(); io?.disconnect(); resize?.disconnect();
+            cancelAnimationFrame(frame); frame = 0;
+            tracked.forEach(forget); box = null; rescan = false;
+        }
+        function sync() {
+            if (!shouldRun() || settings.enabled === false || !isChatRoomPath() || !document.body) {
+                if (active) reset();
+                return;
+            }
+            if (!active) {
+                active = true;
+                if (typeof ResizeObserver === 'function' && !resize) resize = cmuSharedResizeClient(schedule);
+                if (typeof IntersectionObserver === 'function' && !io)
+                    io = new IntersectionObserver(entries => {
+                        for (const {target, isIntersecting} of entries) if (tracked.has(target)) {
+                            if (isIntersecting) nearby.add(target);
+                            else { nearby.delete(target); target.removeAttribute('data-cmu-obscured'); }
+                        }
+                        schedule();
+                    }, { rootMargin: '160px' });
+                scan(document.body);
+                mounts.observe(document.body, { subtree: true, childList: true });
+            }
+            rescan = true; schedule();
+        }
+        function shield(event) {
+            const bar = active && event.target?.closest?.(selector);
+            if (!bar || !(bar.hasAttribute('data-cmu-obscured') || cmuActionCovered(bar))) return;
+            event.preventDefault(); event.stopImmediatePropagation(); schedule();
+        }
+        for (const type of ['pointerdown','click']) cmuListen(window, type, shield, true);
+        for (const node of [window, window.visualViewport]) for (const type of ['scroll','resize'])
+            cmuListen(node, type, schedule, { capture: true, passive: true });
+        for (const type of ['input','focusin','focusout','transitionend'])
+            cmuListen(document, type, schedule, { capture: true, passive: true });
+        return { sync, reset, schedule };
+    })();
+    // Integrated Crack Message Quick Actions 1.0.4. Keep the shared bar marker
+    // for overlap detection, but isolate actions from the standalone listener.
+    const CMU_QUICK = (() => {
+        const w = getPublicWindow();
+        const OWN = '[data-cqa-controls][data-cmu-quick]', ACTION = '[data-cmu-quick-action]';
+        const EDITOR = 'textarea, input:not([type="button"]):not([type="submit"]), [role="textbox"], [contenteditable]:not([contenteditable="false"])';
+        const GROUP = '[data-message-group-id]', CONTROLS = '[data-cqa-controls]';
+        const DIALOGS = '[role="dialog"], [role="alertdialog"], dialog';
+        const bars = new WeakMap(), userLayouts = new WeakMap(), managed = new Set(), queued = new Set();
+        let frame = 0, flow = null, route = '', toastTimer = 0, session = 0;
+        let active = false, disposed = false, gesture = null, lastDelete = 0, mode = '', notice = null;
+        let composing = false;
+        const listeners = [];
+        const enabled = () => !!(!disposed && settings.enabled && (settings.quickMessageCopy || settings.quickMessageDelete) && roomId());
+        const editing = () => composing || !!document.activeElement?.closest?.(EDITOR);
+        const blocked = bar => !bar?.isConnected || bar.hasAttribute('data-cmu-obscured') || cmuActionCovered(bar) ||
+            document.documentElement.matches('.cmu-pinset-selecting,.cmu-logcap-mode');
+        function listen(target, type, fn, passive = false) {
+            target.addEventListener(type, fn, {capture: true, passive});
+            listeners.push(() => target.removeEventListener(type, fn, true));
+        }
+        const text = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+        const roomId = () => {
+            const id = getChatId();
+            return typeof id === 'string' && /^[a-f\d]{24}$/i.test(id) ? id : '';
+        };
+        const style = document.createElement('style');
+        style.textContent = `
+          [data-cqa-controls][data-cmu-quick]{display:inline-flex;align-items:center;gap:2px;vertical-align:middle;flex-shrink:0;margin-inline-end:3px;line-height:1;z-index:auto}
+          [data-cqa-controls][data-cmu-quick][data-cqa-absolute]{position:absolute;right:100%;top:50%;transform:translateY(-50%);white-space:nowrap}
+          [data-cmu-quick-user-layout]{display:flex!important;flex-direction:column!important;align-items:stretch!important}
+          [data-cmu-quick-user-anchor]{display:inline-flex!important;align-items:center;align-self:flex-end;justify-content:flex-end;flex:0 0 auto;gap:2px;width:max-content!important;height:auto!important;margin-inline-start:auto}
+          [data-cmu-quick-user-menu]{position:static!important;flex:0 0 auto}
+          [data-cmu-quick-action]{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;min-width:32px;padding:6px;border:0;border-radius:8px;background:transparent;color:inherit;opacity:.65;cursor:pointer;touch-action:manipulation;vertical-align:middle}
+          [data-cmu-quick-action]:hover,[data-cmu-quick-action]:focus-visible{opacity:1;background:color-mix(in srgb,currentColor 10%,transparent)}
+          [data-cmu-quick-action]:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+          [data-cmu-quick-action]:disabled{opacity:.3;cursor:wait}
+          [data-cmu-quick-action] svg{width:18px;height:18px;display:block;pointer-events:none}
+          [data-cqa-role="user"] [data-cmu-quick-action]{width:28px;height:28px;min-width:28px;padding:5px}
+          [data-cqa-role="user"] [data-cmu-quick-action] svg{width:16px;height:16px}
+          [data-cmu-quick-pending]{visibility:hidden!important}
+          #cmu-quick-notice{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 12px);transform:translateX(-50%);z-index:2147483647;max-width:calc(100vw - 28px);box-sizing:border-box;padding:10px 14px;border-radius:12px;background:#272b34;color:#fff;font:14px/1.5 system-ui,sans-serif;text-align:center;pointer-events:none}
+          [data-cmu-quick-report-save]{display:block;margin:8px auto 0;padding:6px 12px;border:1px solid #aaa;border-radius:6px;background:#393f4b;color:#fff;font:inherit;pointer-events:auto;touch-action:manipulation}
+        `;
+        function notify(message, report = null) {
+            if (!active || !enabled() || route !== location.pathname) return;
+            notice?.remove(); notice = null; clearTimeout(toastTimer);
+            if (!report) { showToast(message); return; }
+            const node = document.createElement('div'); notice = node;
+            node.id = 'cmu-quick-notice'; node.setAttribute('role', 'status'); document.body.appendChild(node);
+            node.textContent = message;
+            if (report) {
+                const save = document.createElement('button'); save.type = 'button'; save.dataset.cmuQuickReportSave = '';
+                save.textContent = '진단 저장';
+                save.addEventListener('click', event => {
+                    event.preventDefault(); event.stopPropagation();
+                    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+                    const link = document.createElement('a'); link.href = url; link.download = `crack-quick-actions-${VERSION}-report.json`;
+                    document.body.appendChild(link); link.click(); link.remove();
+                    w.setTimeout(() => URL.revokeObjectURL(url), 1000); node.remove();
+                });
+                node.appendChild(save);
+            }
+            toastTimer = setTimeout(() => { node.remove(); notice = null; }, 8000);
+        }
+        function fiberOf(node) {
+            for (let el = node, i = 0; el && i < 15; el = el.parentElement, i++) {
+                const raw = el.wrappedJSObject || el;
+                const key = Object.keys(raw).find(k => k.startsWith('__reactFiber$'));
+                if (key) return raw[key];
+            }
+            return null;
+        }
+        function liveProps(fiber) {
+            if (!fiber.alternate) return fiber.memoizedProps;
+            let root = fiber;
+            for (let i = 0; root?.return && i < 3000; i++) root = root.return;
+            return (fiber.alternate && root?.stateNode?.current && root.stateNode.current !== root ? fiber.alternate : fiber).memoizedProps;
+        }
+        function resolve(group) {
+            if (!group?.isConnected || !roomId()) return null;
+            try {
+                let state = null, store = null, ids = null, shown = null;
+                const markdowns = group.querySelectorAll('.wrtn-markdown');
+                for (let f = fiberOf(markdowns[0] || group), depth = 0; f && depth < 500; f = f.return, depth++) {
+                    const props = liveProps(f), value = props?.value;
+                    if (!ids && Array.isArray(props?.messageIds)) ids = Array.from(props.messageIds);
+                    if (shown === null && typeof props?.content === 'string' && 'isUserMessage' in props) shown = props.content;
+                    if (!value || typeof value !== 'object') continue;
+                    if (!state && typeof value.status === 'string' && 'chatId' in value && 'selectedMessageId' in value) state = value;
+                    if (!store && typeof value.getState === 'function' && typeof value.getState()?.messages?.get === 'function') store = value;
+                }
+                if (!state || state.chatId !== roomId() || !store) return null;
+                const local = store.getState(), groupId = group.getAttribute('data-message-group-id');
+                const members = Array.isArray(local.messageGroups) &&
+                    local.messageGroups.find(list => Array.isArray(list) && list[0] === groupId);
+                if (members && ids && JSON.stringify(ids) !== JSON.stringify(members)) return null;
+                if (!ids) ids = members || [groupId];
+                if (!groupId || ids[0] !== groupId || new Set(ids).size !== ids.length) return null;
+                // A selected alternative must be the one displayed. An exact text
+                // match alone cannot authorize a different or unselected version.
+                const id = ids.length === 1 ? groupId : state.selectedMessageId;
+                if (!id || !ids.includes(id)) return null;
+                const row = local.messages.get(id);
+                if (!row || row._id !== id || typeof row.content !== 'string' || !['user','assistant'].includes(row.role)) return null;
+                if (ids.length > 1 && markdowns.length === 1 && shown !== null && shown !== row.content) return null;
+                return { id: row._id, content: row.content, role: row.role, ids: JSON.stringify(ids),
+                    selection: state.selectedMessageId || '', state, store, groupId };
+            } catch (_) { return null; }
+        }
+        function triggerButton(group) {
+            const buttons = Array.from(group.querySelectorAll('button, [role="button"]')).filter(button => button.closest(GROUP) === group && !button.closest(CONTROLS) && visible(button, true) && !button.matches(':disabled,[aria-disabled=true]') &&
+                /메시지\s*(?:옵션|메뉴)/.test(text(button.getAttribute('aria-label') || button.querySelector('[aria-label]')?.getAttribute('aria-label') || button.title)));
+            return buttons.length === 1 ? buttons[0] : null;
+        }
+        function triggerOf(group) {
+            const button = triggerButton(group);
+            const wrapper = button?.closest('.dropdown-button[aria-haspopup="menu"]');
+            return wrapper?.closest(GROUP) === group ? wrapper : button;
+        }
+        function editOf(group) {
+            return Array.from(group.querySelectorAll('button')).find(button => button.closest(GROUP) === group && !button.closest(CONTROLS) &&
+                (/수정|편집/.test(text([button.getAttribute('aria-label'), button.title, button.textContent].join(' '))) ||
+                    button.querySelector('svg.lucide-pencil, svg.lucide-square-pen'))) || null;
+        }
+        function visible(node, trigger = false) {
+            return !!node?.isConnected && !node.hidden && node.getAttribute('aria-hidden') !== 'true' &&
+                (trigger === true || node.getAttribute('data-state') !== 'closed') && node.getClientRects().length > 0 && getComputedStyle(node).display !== 'none' &&
+                (getComputedStyle(node).visibility === 'visible' || !!node.closest('[data-cmu-quick-pending]'));
+        }
+        function icon(kind) {
+            const button = document.createElement('button'); button.type = 'button'; button.dataset.cmuQuickAction = kind;
+            const label = kind === 'copy' ? '보낸 메시지 전체 복사' : '메시지 바로 삭제';
+            button.setAttribute('aria-label', label); button.title = kind === 'copy' ? label : '메시지 바로 삭제 (되돌릴 수 없음)';
+            const path = kind === 'copy' ? '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'
+                : '<path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7M14 10v7"/>';
+            button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+            return button;
+        }
+        function clearUserLayout(group) {
+            const previous = userLayouts.get(group);
+            if (!previous) return;
+            for (const [node, attribute] of previous) node.removeAttribute(attribute);
+            userLayouts.delete(group);
+        }
+        function unmount(group) {
+            clearUserLayout(group);
+            bars.get(group)?.remove(); bars.delete(group); managed.delete(group);
+        }
+        function mount(group) {
+            if (!active || !group.isConnected || !group.matches(GROUP) || !enabled() || route !== location.pathname ||
+                [...group.querySelectorAll(CONTROLS)].some(node => node !== bars.get(group))) { unmount(group); return; }
+            const info = resolve(group), trigger = info && triggerOf(group);
+            const copy = settings.quickMessageCopy && info?.role === 'user';
+            if (!info || !trigger || (!copy && !settings.quickMessageDelete)) { unmount(group); return; }
+            clearUserLayout(group);
+            let bar = bars.get(group);
+            if (!bar || bar.dataset.cqaRole !== info.role) {
+                bar?.remove(); bar = document.createElement('span');
+                bar.dataset.cqaControls = ''; bar.dataset.cmuQuick = ''; bar.dataset.cqaRole = info.role;
+                if (copy) bar.appendChild(icon('copy'));
+                if (settings.quickMessageDelete) bar.appendChild(icon('delete'));
+                bars.set(group, bar);
+            }
+            const edit = info.role === 'assistant' ? editOf(group) : null;
+            const anchor = edit || trigger.closest('.dropdown-button') || trigger;
+            if (!edit && !anchor.matches('button,[role="button"]') && ['absolute', 'fixed'].includes(getComputedStyle(anchor).position)) {
+                bar.dataset.cqaAbsolute = '';
+                if (bar.parentElement !== anchor) anchor.appendChild(bar);
+            } else if (info.role === 'user' && anchor.matches('.dropdown-button') && !anchor.matches('button,[role="button"]')) {
+                // A display:contents trigger exposes our bar as another flex item.
+                // Keep the native button first, and give its compact action row its
+                // own line below the text instead of narrowing the message body.
+                const nativeButton = Array.from(anchor.querySelectorAll('button,[role="button"]')).find(node => !node.closest(CONTROLS));
+                const markdown = group.querySelector('.wrtn-markdown');
+                let layout = anchor.parentElement;
+                while (layout && layout !== group && markdown && !layout.contains(markdown)) layout = layout.parentElement;
+                const placements = [[anchor, 'data-cmu-quick-user-anchor']];
+                if (nativeButton) placements.push([nativeButton, 'data-cmu-quick-user-menu']);
+                if (markdown && layout?.contains(markdown)) placements.push([layout, 'data-cmu-quick-user-layout']);
+                for (const [node, attribute] of placements) node.setAttribute(attribute, '');
+                userLayouts.set(group, placements);
+                delete bar.dataset.cqaAbsolute;
+                if (bar.parentElement !== anchor) anchor.appendChild(bar);
+            } else {
+                delete bar.dataset.cqaAbsolute;
+                if (bar.parentElement !== anchor.parentElement || bar.nextElementSibling !== anchor) anchor.before(bar);
+            }
+            managed.add(group);
+        }
+        function queue(group) {
+            if (!active || !group) return;
+            queued.add(group);
+            if (!frame) frame = requestAnimationFrame(() => { frame = 0; const batch = [...queued]; queued.clear(); batch.forEach(mount); });
+        }
+        function scan(node) {
+            if (node.nodeType !== 1 || node.closest?.(CONTROLS)) return;
+            if (node.matches(GROUP)) queue(node);
+            node.querySelectorAll(GROUP).forEach(queue);
+        }
+        function stable(now, old) {
+            return !!now && !!old && now.store === old.store && now.groupId === old.groupId &&
+                now.id === old.id && now.role === old.role && now.content === old.content && now.ids === old.ids &&
+                (now.selection === old.selection || now.selection === old.id);
+        }
+        function sameTarget(job) {
+            if (!active || !enabled() || !settings.quickMessageDelete || location.pathname !== job.path ||
+                document.hidden || editing() || !job.group.isConnected || !job.trigger.isConnected ||
+                job.trigger.closest(GROUP) !== job.group || !job.button.isConnected ||
+                job.button.closest(OWN) !== bars.get(job.group) || blocked(bars.get(job.group))) return false;
+            const now = resolve(job.group);
+            return stable(now, job.info) && now.state.status === 'IDLE' && !now.state.isEdit && !now.state.isEditing && !job.group.querySelector(EDITOR);
+        }
+        function dialogMatches(job, dialog, button) {
+            // An explicit different target always rejects, even with a linked menu.
+            const ids = new Set(), rooms = new Set();
+            const add = value => { if (typeof value === 'string' && value) ids.add(value); };
+            const inspect = props => {
+                if (!props || typeof props !== 'object') return;
+                add(props.messageId); add(props.targetMessageId);
+                for (const message of [props.message, props.targetMessage, props.messageToDelete]) {
+                    if (message && typeof message === 'object') add(message._id || message.id || message.messageId);
+                }
+                if (typeof props.chatId === 'string' && props.chatId) rooms.add(props.chatId);
+            };
+            try {
+                for (const node of [dialog, button]) {
+                    add(node.getAttribute('data-message-id')); add(node.getAttribute('data-target-message-id'));
+                    if (node.dataset.messageGroupId && node.dataset.messageGroupId !== job.info.groupId) return false;
+                    if (node.dataset.chatId) rooms.add(node.dataset.chatId);
+                    // Only this actual dialog/button's own props are evidence. A
+                    // surrounding page/provider's messageId may describe another UI.
+                    const raw = node.wrappedJSObject || node;
+                    const key = Object.keys(raw).find(name => name.startsWith('__reactFiber$'));
+                    const props = key ? liveProps(raw[key]) : null;
+                    inspect(props); inspect(props?.data); inspect(props?.payload);
+                }
+            } catch (_) { return false; }
+            if ([...rooms].some(id => id !== roomId())) return false;
+            return ids.size ? ids.size === 1 && ids.has(job.info.id) : null;
+        }
+        function ownedMenuItem(job, item) {
+            // Native portals retain their React owner path. Require this exact
+            // message-group host, not a common page/provider's message metadata.
+            try {
+                let exactRow = false;
+                for (const el of [item, item.closest('[role="menu"]')]) {
+                    if (!el || el.dataset.chatId && el.dataset.chatId !== roomId()) return false;
+                    if (el.dataset.messageGroupId && el.dataset.messageGroupId !== job.info.groupId) return false;
+                    for (const id of [el.dataset.messageId, el.dataset.targetMessageId]) {
+                        if (id && id !== job.info.id) return false;
+                        if (id) exactRow = true;
+                    }
+                }
+                for (let f = fiberOf(item), depth = 0; f && depth < 500; f = f.return, depth++) {
+                    const props = liveProps(f);
+                    for (const p of [props, props?.data, props?.payload]) {
+                        if (!p || typeof p !== 'object') continue;
+                        if (typeof p.chatId === 'string' && p.chatId && p.chatId !== roomId()) return false;
+                        const ids = [p.messageId, p.targetMessageId];
+                        for (const message of [p.message, p.targetMessage, p.messageToDelete]) {
+                            if (message && typeof message === 'object') ids.push(message._id || message.id || message.messageId);
+                        }
+                        for (const id of ids) if (typeof id === 'string' && id) {
+                            if (id !== job.info.id) return false;
+                            exactRow = true;
+                        }
+                    }
+                    if (f.stateNode?.matches?.(GROUP)) return f.stateNode === job.group &&
+                        (exactRow || job.info.id === job.info.groupId && job.info.ids === JSON.stringify([job.info.id]));
+                }
+            } catch (_) {}
+            return false;
+        }
+        function nativeDialogCommit(job, dialog, records) {
+            job.dialogCommit = { boundItem: !!job.boundItem, menuVisible: visible(job.menu), closeMutation: false, addMutation: false };
+            if (!job.boundItem || job.dialogCommit.menuVisible) return false;
+            const contains = (node, target) => node === target || node.nodeType === 1 && node.contains(target);
+            const menuClosed = records.some(record =>
+                record.type === 'attributes' && record.target === job.menu && record.attributeName === 'data-state' && job.menu.getAttribute('data-state') === 'closed' ||
+                record.type === 'childList' && [...record.removedNodes].some(node => contains(node, job.menu)));
+            const dialogAdded = records.some(record => record.type === 'childList' && [...record.addedNodes].some(node => contains(node, dialog)));
+            job.dialogCommit.closeMutation = menuClosed; job.dialogCommit.addMutation = dialogAdded;
+            return menuClosed && dialogAdded;
+        }
+        function menuLinked(job, menu) {
+            const labels = text(menu.getAttribute('aria-labelledby'));
+            const controls = text(job.trigger.getAttribute('aria-controls'));
+            if (controls && controls !== menu.id) return false;
+            if (labels && job.trigger.id && !labels.split(/\s+/).includes(job.trigger.id)) return false;
+            return !!(controls || labels && job.trigger.id);
+        }
+        function failureReport(job, code = '') {
+            // A bounded, failure-only snapshot: never serialize text, IDs, URLs,
+            // cookies, React objects or function source. No background recorder.
+            const report = { version: VERSION, phase: job.phase, code, role: job.info.role };
+            try {
+                const shape = node => {
+                    if (!node) return null;
+                    const raw = node.wrappedJSObject || node;
+                    const key = Object.keys(raw).find(k => k.startsWith('__reactProps$'));
+                    const fk = Object.keys(raw).find(k => k.startsWith('__reactFiber$'));
+                    const props = key ? raw[key] : fk ? liveProps(raw[fk]) : null;
+                    return { tag: ['BUTTON', 'DIV', 'SPAN'].includes(node.tagName) ? node.tagName.toLowerCase() : 'other',
+                        visible: visible(node), disabled: !!node.disabled || node.getAttribute('aria-disabled') === 'true',
+                        dropdown: node.classList.contains('dropdown-button'), hasId: !!node.id,
+                        customControl: !!node.closest(CONTROLS), nativeMenuLabel: /메시지\s*(?:옵션|메뉴)/.test(text(node.getAttribute('aria-label') || node.querySelector('[aria-label]')?.getAttribute('aria-label'))),
+                        popupMenu: node.getAttribute('aria-haspopup') === 'menu', hasControls: !!node.getAttribute('aria-controls'),
+                        expanded: node.getAttribute('aria-expanded') === 'true', closed: node.getAttribute('data-state') === 'closed',
+                        hiddenByQuickActions: node.hasAttribute('data-cmu-quick-pending'),
+                        handlers: ['onPointerDown', 'onKeyDown', 'onClick'].filter(name => typeof props?.[name] === 'function') };
+                };
+                const all = [...document.querySelectorAll('[role="menu"]')], shown = all.filter(visible);
+                const linked = shown.filter(menu => !job.oldMenus.has(menu) && menuLinked(job, menu));
+                const dialogs = [...document.querySelectorAll(DIALOGS)];
+                if (!report.code) report.code = job.phase === 'menu' ? !shown.length ? 'M0' : linked.length !== 1 ? 'M1' : 'M2' : job.phase === 'dialog' ? 'D0' : 'W0';
+                report.targetStable = sameTarget(job); report.pointerEvents = typeof PointerEvent === 'function';
+                report.trigger = shape(job.trigger); report.openEvent = job.openEvent || null;
+                report.openTarget = shape(job.openTarget);
+                report.menuMutations = job.menuMutations || { added: false, removed: false };
+                report.dialogTarget = job.dialogTarget || 'unchecked'; report.dialogCommit = job.dialogCommit || null;
+                report.counts = { menus: all.length, visibleMenus: shown.length, linkedMenus: linked.length,
+                    dialogs: dialogs.length, freshVisibleDialogs: dialogs.filter(node => visible(node) && !job.oldDialogs.has(node)).length,
+                    controlsInGroup: job.group.querySelectorAll(CONTROLS).length };
+                report.selectedMenu = shape(job.menu); report.selectedItem = shape(job.item);
+                report.boundItem = !!job.boundItem;
+                const score = menu => (menuLinked(job, menu) ? 4 : 0) + (visible(menu) ? 2 : 0) + (!job.oldMenus.has(menu) ? 1 : 0);
+                report.menus = all.sort((a, b) => score(b) - score(a)).slice(0, 6).map(menu => {
+                    const items = [...menu.querySelectorAll('[role="menuitem"],button')];
+                    return { ...shape(menu), linked: menuLinked(job, menu), hasLabel: !!menu.getAttribute('aria-labelledby'),
+                        owned: ownedMenuItem(job, menu), itemCount: items.length,
+                        items: items.slice(0, 12).map(item => ({ visible: visible(item), disabled: !!item.disabled || item.getAttribute('aria-disabled') === 'true',
+                            exactDelete: /^삭제(?:하기)?$/.test(text(item.textContent || item.getAttribute('aria-label'))),
+                            containsDelete: /삭제/.test(text(item.textContent || item.getAttribute('aria-label'))) })) };
+                });
+            } catch (_) { if (!report.code) report.code = 'E0'; report.captureError = true; }
+            return report;
+        }
+        function finish(message, report = null) {
+            const job = flow; flow = null;
+            if (!job) return;
+            watch();
+            clearTimeout(job.timer); clearTimeout(job.start);
+            job.menu?.removeAttribute('data-cmu-quick-pending'); job.dialog?.removeAttribute('data-cmu-quick-pending');
+            job.button.disabled = false; job.button.removeAttribute('aria-busy');
+            if (message) notify(message + (report ? ` [${VERSION} · ${report.code}]` : ''), report);
+        }
+        function deadline(job, ms) {
+            clearTimeout(job.timer);
+            job.timer = setTimeout(() => {
+                if (flow !== job) return;
+                const report = failureReport(job);
+                const labels = { M0: '메뉴가 열렸는지 확인하지 못했어요.', M1: '메뉴와 선택한 글의 연결을 확인하지 못했어요.',
+                    M2: '메뉴에서 삭제 항목을 확인하지 못했어요.', D0: '삭제 확인창이 열렸는지 확인하지 못했어요.', W0: '삭제 처리 완료를 확인하지 못했어요.' };
+                finish(labels[report.code] || '삭제 상태를 확인하지 못했어요.', report);
+            }, ms);
+        }
+        function activate(node) {
+            const opening = flow?.trigger === node;
+            const target = opening ? triggerButton(flow.group) : node;
+            if (!target || !node.contains(target) || !visible(target, opening) || target.matches(':disabled,[aria-disabled=true]')) return;
+            if (flow?.trigger === node) flow.openTarget = target;
+            const rect = target.getBoundingClientRect();
+            const options = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, pointerId: 735, pointerType: 'touch', isPrimary: true,
+                clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+            if (opening && node.matches('[aria-haspopup="menu"]')) {
+                // The phone's native handler opens on pointerdown. A subsequent
+                // synthetic click can reach a different element after the portal opens.
+                if (typeof PointerEvent === 'function') {
+                    const event = new PointerEvent('pointerdown', options); target.dispatchEvent(event);
+                    if (flow?.trigger === node) flow.openEvent = { kind: 'pointerdown', defaultPrevented: event.defaultPrevented };
+                    target.dispatchEvent(new PointerEvent('pointerup', { ...options, buttons: 0 }));
+                } else {
+                    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowDown' }); node.dispatchEvent(event);
+                    if (flow?.trigger === node) flow.openEvent = { kind: 'keydown', defaultPrevented: event.defaultPrevented };
+                }
+                return;
+            }
+            // A menu item requires a single activation. Pointer-up and click
+            // together can invoke two independent native handlers.
+            node.click();
+        }
+        function advance(records = []) {
+            const job = flow; if (!job || !job.started) return;
+            if (!enabled() || !settings.quickMessageDelete || job.path !== location.pathname || document.hidden) { finish(); return; }
+            if (job.phase !== 'working' && !sameTarget(job)) { finish('대화 상태가 바뀌어 삭제를 멈췄어요. 다시 선택해 주세요.'); return; }
+            if (job.phase === 'menu') {
+                const menus = Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
+                const own = menus.filter(menu => !job.oldMenus.has(menu) && menuLinked(job, menu));
+                if (own.length !== 1) return;
+                if (menus.length !== 1) { finish('열린 메뉴가 여러 개라 삭제를 멈췄어요.'); return; }
+                const items = Array.from(own[0].querySelectorAll('[role="menuitem"], button')).filter(item =>
+                    visible(item) && !item.disabled && item.getAttribute('aria-disabled') !== 'true' && /^삭제(?:하기)?$/.test(text(item.textContent || item.getAttribute('aria-label'))));
+                if (items.length !== 1) return;
+                job.boundItem = ownedMenuItem(job, items[0]);
+                job.item = items[0];
+                if (!job.boundItem || [...document.querySelectorAll(DIALOGS)].some(visible)) {
+                    finish('삭제 메뉴의 대상을 확인하지 못해 멈췄어요.', failureReport(job, 'M3')); return;
+                }
+                job.menu = own[0]; job.menu.setAttribute('data-cmu-quick-pending', ''); job.phase = 'dialog';
+                deadline(job, 1000); activate(items[0]);
+                return; // Inspect the native action's next DOM commit, not the menu-open batch.
+            }
+            if (flow !== job) return;
+            if (job.phase === 'dialog') {
+                const shown = Array.from(document.querySelectorAll(DIALOGS)).filter(visible);
+                const fresh = shown.filter(node => !job.oldDialogs.has(node));
+                if (!fresh.length) return;
+                const dialog = fresh[0];
+                const headings = Array.from(dialog.querySelectorAll('h1,h2,h3,[role="heading"]'));
+                for (const id of (dialog.getAttribute('aria-labelledby') || '').split(/\s+/)) { const label = document.getElementById(id); if (label) headings.push(label); }
+                const title = headings.some(node => /^(?:스토리|대화) 내용을 삭제하시겠어요\?$|^메시지를 삭제하시겠어요\?$/.test(text(node.textContent)));
+                const buttons = Array.from(dialog.querySelectorAll('button')).filter(node => visible(node) && !node.disabled &&
+                    node.getAttribute('aria-disabled') !== 'true' && /^삭제(?:하기)?$/.test(text(node.textContent)));
+                if (shown.length !== 1 || fresh.length !== 1 || !title || buttons.length !== 1 || dialog.querySelector('input,textarea,[contenteditable="true"]')) {
+                    finish('삭제 확인창을 정확히 구분하지 못해 멈췄어요.'); return;
+                }
+                const match = dialogMatches(job, dialog, buttons[0]);
+                job.dialogTarget = match === null ? 'absent' : match ? 'match' : 'mismatch';
+                if (match !== true && (match === false || !nativeDialogCommit(job, dialog, records))) {
+                    finish('확인창의 삭제 대상을 확인하지 못해 자동 삭제를 멈췄어요.', failureReport(job, 'D1')); return;
+                }
+                if (!sameTarget(job)) { finish('대화가 바뀌어 삭제를 멈췄어요.'); return; }
+                job.dialog = dialog; job.confirm = buttons[0]; job.phase = 'working'; dialog.setAttribute('data-cmu-quick-pending', '');
+                deadline(job, 18000);
+                job.confirm.click(); // Exactly once. The native handler and CMU repair layer own the request.
+            }
+            if (flow !== job || job.phase !== 'working') return;
+            if (!job.dialog.isConnected || job.dialog.getAttribute('data-state') === 'closed') { finish(); return; }
+            const repairNotice = job.dialog.querySelector('[data-crack-delete-repair]');
+            if (repairNotice && /못|멈췄/.test(repairNotice.textContent)) finish();
+        }
+        function deleteNow(group, button) {
+            if (flow || !settings.quickMessageDelete || Date.now() - lastDelete < 800) return;
+            const info = resolve(group), trigger = triggerOf(group);
+            if (!info || !trigger) { notify('삭제할 메시지를 정확히 찾지 못했어요.'); return; }
+            const oldDialogs = new Set(document.querySelectorAll(DIALOGS));
+            if ([...oldDialogs].some(visible)) { notify('열린 창을 먼저 닫아 주세요.'); return; }
+            if (Array.from(document.querySelectorAll('[role="menu"]')).some(visible)) { notify('열린 메뉴를 먼저 닫아 주세요.'); return; }
+            const job = { group, button, info, trigger, path: location.pathname, oldDialogs,
+                oldMenus: new Set(Array.from(document.querySelectorAll('[role="menu"]')).filter(visible)), phase: 'menu', timer: 0 };
+            if (!sameTarget(job)) { notify('답변 생성이나 편집이 끝난 뒤 삭제해 주세요.'); return; }
+            lastDelete = Date.now(); flow = job; watch(); button.disabled = true; button.setAttribute('aria-busy', 'true');
+            deadline(job, 1000);
+            // Let the initiating click finish before opening/confirming native UI.
+            // Otherwise a later listener (including the error repair) can mistake
+            // that original icon click for a new click cancelling its pending work.
+            job.start = setTimeout(() => {
+                if (flow !== job) return;
+                if (!sameTarget(job) || triggerOf(group) !== trigger ||
+                    [...document.querySelectorAll(DIALOGS + ', [role="menu"]')].some(visible)) { finish(); return; }
+                job.started = true;
+                activate(trigger);
+            }, 0);
+        }
+        function pendingGroup(button) {
+            const job = flow;
+            if (job?.phase !== 'working' || job.confirm !== button || !job.dialog.isConnected ||
+                job.dialog.getAttribute('data-state') === 'closed' || button.closest(DIALOGS) !== job.dialog ||
+                !sameTarget(job) || dialogMatches(job, job.dialog, button) === false) return null;
+            return job.group;
+        }
+        async function copyAll(info) {
+            const id = session;
+            let copied = false;
+            try { copied = await copyTextToClipboard(info.content); } catch (_) {}
+            if (session === id && settings.quickMessageCopy)
+                notify(copied ? '보낸 글 전체를 복사했어요.' : '클립보드에 복사하지 못했어요. 브라우저의 복사 권한을 확인해 주세요.');
+        }
+        function onClick(event) {
+            const button = event.target?.closest?.(ACTION);
+            if (!button) { if (flow && event.isTrusted) finish(); return; }
+            const bar = button.closest(OWN), group = bar?.closest(GROUP);
+            if (!group || bars.get(group) !== bar) return;
+            const tap = gesture; gesture = null;
+            const cancelled = event.defaultPrevented;
+            event.preventDefault(); event.stopPropagation();
+            if (!event.isTrusted || cancelled || !active || !enabled() || route !== location.pathname || document.hidden ||
+                editing() || flow || button.disabled || blocked(bar) || event.button > 0 || event.detail > 1 ||
+                event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            const info = resolve(group);
+            if (!info || info.role !== bar.dataset.cqaRole) return;
+            if (event.detail && (!tap || tap.button !== button || !stable(info, tap.info) ||
+                Date.now() - tap.at > 650 || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 12)) return;
+            if (button.dataset.cmuQuickAction === 'copy' && settings.quickMessageCopy && info.role === 'user') void copyAll(info);
+            else if (button.dataset.cmuQuickAction === 'delete' && settings.quickMessageDelete) deleteNow(group, button);
+        }
+        function onPointer(event) {
+            if (event.isTrusted) {
+                gesture = null;
+                if (flow && event.target?.closest?.(ACTION) !== flow.button) finish();
+            }
+            const group = event.target?.closest?.(GROUP);
+            if (group && !bars.get(group)?.isConnected) queue(group);
+            const bar = event.target?.closest?.(OWN);
+            if (!bar || !group || bars.get(group) !== bar) return;
+            event.stopPropagation();
+            const button = event.target.closest(ACTION);
+            if (!event.isTrusted || !button || flow || event.defaultPrevented || event.button !== 0 ||
+                event.isPrimary === false || editing() || blocked(bar)) { event.preventDefault(); return; }
+            gesture = { button, info: resolve(group), x: event.clientX, y: event.clientY, at: Date.now() };
+        }
+        function onKey(event) {
+            if (flow && event.isTrusted) finish();
+            if (!event.target?.closest?.(OWN)) return;
+            event.stopPropagation();
+            if (event.repeat || event.isComposing) event.preventDefault();
+        }
+        function cancelGesture() { gesture = null; }
+        function cancelIntent() { gesture = null; finish(); }
+        const observer = new MutationObserver(records => {
+            if (route !== location.pathname) { sync(); return; }
+            for (const record of records) {
+                const group = record.target.closest?.(GROUP);
+                if (record.type === 'attributes') {
+                    if (record.attributeName === 'data-message-group-id') queue(record.target);
+                    continue;
+                }
+                if (group && !record.target.closest(OWN) && (!bars.get(group)?.isConnected ||
+                    [...record.addedNodes].some(node => node.nodeType === 1 && !node.matches(OWN) &&
+                        (node.matches(CONTROLS) || node.querySelector(CONTROLS))))) queue(group);
+                for (const node of record.addedNodes) scan(node);
+            }
+            if (records.some(record => record.removedNodes.length))
+                for (const group of managed) if (!group.isConnected) unmount(group);
+            if (flow?.phase === 'menu') {
+                if (!flow.menuMutations) flow.menuMutations = { added: false, removed: false };
+                const hasMenu = node => node.nodeType === 1 && (node.matches('[role="menu"]') || !!node.querySelector('[role="menu"]'));
+                for (const record of records) if (record.type === 'childList') {
+                    if ([...record.addedNodes].some(hasMenu)) flow.menuMutations.added = true;
+                    if ([...record.removedNodes].some(hasMenu)) flow.menuMutations.removed = true;
+                }
+            }
+            advance(records);
+        });
+        function watch() {
+            if (!active || !document.body) return;
+            observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+                attributeFilter: flow ? ['data-message-group-id', 'data-state'] : ['data-message-group-id'] });
+        }
+        function reset() {
+            active = false; ++session; cancelIntent(); composing = false;
+            cancelAnimationFrame(frame); frame = 0; queued.clear(); observer.disconnect();
+            for (const off of listeners.splice(0)) off();
+            for (const group of managed) unmount(group);
+            clearTimeout(toastTimer); notice?.remove(); notice = null; style.remove();
+            route = mode = '';
+        }
+        function sync() {
+            const next = [!!settings.quickMessageCopy, !!settings.quickMessageDelete].join('/');
+            if (!document.body || !enabled()) { if (active) reset(); return; }
+            if (active && route === location.pathname && mode === next) return;
+            reset(); active = true; route = location.pathname; mode = next;
+            (document.head || document.documentElement).appendChild(style);
+            listen(document, 'click', onClick);
+            listen(document, 'pointerdown', onPointer);
+            listen(document, 'pointercancel', cancelGesture, true);
+            listen(document, 'contextmenu', cancelGesture, true);
+            listen(document, 'scroll', cancelGesture, true);
+            listen(document, 'keydown', onKey);
+            listen(document, 'focusin', event => { if (event.target?.closest?.(EDITOR)) cancelIntent(); });
+            listen(document, 'compositionstart', () => { composing = true; cancelIntent(); });
+            listen(document, 'compositionend', () => { composing = false; });
+            listen(document, 'visibilitychange', () => { if (document.hidden) cancelIntent(); });
+            listen(w, 'load', () => scan(document.body));
+            watch(); scan(document.body);
+        }
+        return { sync, reset, pendingGroup, dispose() { disposed = true; reset(); } };
+    })();
+    function cmuCreateDeleteRepair() {
+        const w = getPublicWindow();
+        const originalFetch = w.fetch;
+        const enabled = () => shouldRun() && settings.enabled !== false && !!settings.failedDeleteRepair && typeof originalFetch === 'function';
+        const dialogs = '[role="dialog"], [role="alertdialog"], dialog';
+        let epoch = 0;
+        function matchesOwner(el, id) {
+            return (!el.getAttribute('data-chat-id') || el.getAttribute('data-chat-id') === here()?.id) &&
+                ['data-message-id','data-message-group-id','data-target-message-id'].every(k => !el.getAttribute(k) || el.getAttribute(k) === id);
+        }
+        function confirmable(dialog, button, id) {
+            if (!dialog?.isConnected || !button?.isConnected || button.closest(dialogs) !== dialog ||
+                dialog.getAttribute('data-state') === 'closed' || !/^삭제(?:하기)?$/.test(normalize(button.textContent)) ||
+                !/스토리 내용.*삭제/.test(normalize(dialog.textContent))) return false;
+            const open = Array.from(document.querySelectorAll(dialogs)).filter(el =>
+                el.getAttribute('data-state') !== 'closed' && el.getAttribute('aria-hidden') !== 'true' &&
+                getComputedStyle(el).display !== 'none' && (getComputedStyle(el).visibility !== 'hidden' || (el === dialog && CMU_QUICK.pendingGroup(button))));
+            return open.length === 1 && open[0] === dialog &&
+                [dialog, button].every(el => matchesOwner(el, id));
+        }
+        const OBJECT_ID = /^[a-f\d]{24}$/i;
+        const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+        const NOTICE = 'AI 답변 생성이 지연되어 요청을 완료하지 못했어요. (크래커는 차감되지 않습니다.)';
+        const normalize = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+        const groupOf = node => node?.closest?.('[data-message-group-id]') || null;
+        let lastGroup = null, pending = null, permit = null, permitTimer = 0;
+
+        function here() {
+            const match = location.pathname.match(/^\/stories\/[^/]+\/episodes\/([a-f\d]{24})(?:\/|$)/i);
+            return match ? { id: match[1], path: location.pathname,
+                base: `https://crack-api.wrtn.ai/crack-gen/v3/chats/${match[1]}/messages` } : null;
+        }
+        function fiberOf(node) {
+            for (let el = node, i = 0; el && i < 15; el = el.parentElement, i++) {
+                const raw = el.wrappedJSObject || el;
+                const key = Object.keys(raw).find(k => k.startsWith('__reactFiber$'));
+                if (key) return raw[key];
+            }
+            return null;
+        }
+        function liveProps(fiber) {
+            let root = fiber;
+            for (let i = 0; root?.return && i < 3000; i++) root = root.return;
+            return (fiber.alternate && root?.stateNode?.current && root.stateNode.current !== root
+                ? fiber.alternate : fiber).memoizedProps;
+        }
+        function bridge(group) {
+            let store = null, state = null;
+            for (let f = fiberOf(group?.querySelector('.wrtn-markdown') || group), i = 0; f && i < 500; f = f.return, i++) {
+                const value = liveProps(f)?.value;
+                if (!value || typeof value !== 'object') continue;
+                try {
+                    if (!store && typeof value.getState === 'function' && typeof value.getState()?.messages?.get === 'function') store = value;
+                    if (!state && typeof value.status === 'string' && 'chatId' in value && 'selectedMessageId' in value) state = value;
+                } catch (_) { /* An unrelated provider is not a chat bridge. */ }
+            }
+            return { store, state };
+        }
+        function timeoutMessage(row) {
+            return row?.role === 'assistant' && typeof row._id === 'string' && row._id.length === 26 &&
+                !OBJECT_ID.test(row._id) && !row.turnId && !row.parentTurnId && normalize(row.content) === NOTICE;
+        }
+        function capture(group, room) {
+            if (!group?.isConnected || !room) return null;
+            const { store, state } = bridge(group);
+            if (!store || state?.chatId !== room.id || state.status !== 'IDLE' || state.isEdit || state.isEditing) return null;
+            const messages = store.getState().messages;
+            const id = group.getAttribute('data-message-group-id'), target = messages.get(id);
+            if (target?._id !== id || !timeoutMessage(target) || (state.selectedMessageId && state.selectedMessageId !== id)) return null;
+            if (normalize(group.querySelector('.wrtn-markdown')?.textContent) !== NOTICE) return null;
+            if (Array.from(messages.values()).filter(timeoutMessage).length !== 1) return null;
+            // Both normal and column-reverse containers occur. Use actual vertical order,
+            // not Map insertion order or an assumed DOM direction. Only the visible tail qualifies.
+            const groups = Array.from(document.querySelectorAll('[data-message-group-id]'))
+                .map(node => ({ node, rect: node.getBoundingClientRect() }))
+                .filter(entry => entry.rect.height > 0).sort((a, b) => a.rect.top - b.rect.top);
+            const index = groups.findIndex(entry => entry.node === group);
+            if (index < 1 || index !== groups.length - 1) return null;
+            const userGroup = groups[index - 1].node;
+            const userId = userGroup.getAttribute('data-message-group-id'), user = messages.get(userId);
+            if (!OBJECT_ID.test(userId) || user?._id !== userId || user.role !== 'user' ||
+                typeof user.turnId !== 'string' || typeof user.content !== 'string' || !UUID.test(user.turnId)) return null;
+            return { room, group, id, at: Date.now(), content: target.content, userGroup, userId, userContent: user.content,
+                userTurn: user.turnId, ids: new Set(messages.keys()), store };
+        }
+        function stillCurrent(snapshot) {
+            if (!enabled() || here()?.path !== snapshot.room.path) return false;
+            const now = capture(snapshot.group, snapshot.room);
+            return !!now && now.store === snapshot.store && now.id === snapshot.id && now.content === snapshot.content &&
+                now.userId === snapshot.userId && now.userContent === snapshot.userContent && now.userTurn === snapshot.userTurn &&
+                now.ids.size === snapshot.ids.size && Array.from(now.ids).every(id => snapshot.ids.has(id));
+        }
+        function serverTarget(rows, snapshot) {
+            if (!Array.isArray(rows) || !rows.length || rows.length > 40 || new Set(rows.map(row => String(row?._id).toLowerCase())).size !== rows.length) return null;
+            if (rows.some(row => typeof row?._id !== 'string' || !row._id || [row.chatId, row.chat_id].some(id => id != null && id !== snapshot.room.id))) return null;
+            const user = rows.find(row => row?._id === snapshot.userId);
+            if (user?.role !== 'user' || user.content !== snapshot.userContent || !UUID.test(snapshot.userTurn) ||
+                user.turnId !== snapshot.userTurn) return null;
+            if (rows.filter(row => row?.turnId === user.turnId).length !== 1) return null;
+            const children = rows.filter(row => row?.parentTurnId === user.turnId);
+            if (children.length !== 1) return null;
+            const target = children[0];
+            // Restrict a head-page lookup to its newest answer/user pair. Never search
+            // older rows for an otherwise plausible blank reply.
+            if (rows[0] !== target || rows[1] !== user || rows.filter(row => row?.turnId === target.turnId).length !== 1) return null;
+            if (target.role !== 'assistant' || target.content !== '' || typeof target.turnId !== 'string' || !OBJECT_ID.test(target._id) || !UUID.test(target.turnId) ||
+                snapshot.ids.has(target._id) || rows.some(row => row?.parentTurnId === target.turnId)) return null;
+            return target._id;
+        }
+        function notice(dialog, text) {
+            if (!dialog.isConnected) return;
+            let node = dialog.querySelector('[data-crack-delete-repair]');
+            if (!node) {
+                node = document.createElement('p'); node.setAttribute('data-crack-delete-repair', '');
+                node.setAttribute('role', 'status');
+                node.style.cssText = 'margin:10px 0;font-size:14px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;color:inherit';
+                dialog.appendChild(node);
+            }
+            node.textContent = text;
+        }
+        function clearPermit() {
+            permit = null; clearTimeout(permitTimer); permitTimer = 0;
+        }
+        function cancel() {
+            epoch++; lastGroup = null;
+            if (pending) {
+                const job = pending; pending = null; job.cancelled = true; job.controller.abort();
+                job.button.disabled = job.wasDisabled;
+                job.dialog.querySelector('[data-crack-delete-repair]')?.remove();
+            }
+            clearPermit();
+        }
+        async function prepare(job) {
+            const { snapshot, button, dialog } = job;
+            const timer = setTimeout(() => job.controller.abort(), 18000);
+            try {
+                const headers = apiHeaders();
+                const response = await originalFetch.call(w, snapshot.room.base + '?limit=40', {
+                    method: 'GET', headers, credentials: 'include', cache: 'no-store', signal: job.controller.signal
+                });
+                if (!response.ok) throw new Error('read-failed');
+                const json = cmuAssertPayload(await response.json());
+                const id = serverTarget(json?.data?.messages, snapshot);
+                if (job.cancelled || pending !== job || !confirmable(dialog, button, snapshot.id)) return;
+                if (job.controller.signal.aborted || (job.quick && CMU_QUICK.pendingGroup(button) !== snapshot.group)) {
+                    notice(dialog, '삭제 대상을 확인하지 못해 멈췄어요.'); return;
+                }
+                if (!stillCurrent(snapshot)) {
+                    notice(dialog, '대화 상태가 바뀌어 삭제를 멈췄어요. 현재 메시지를 다시 선택해 주세요.'); return;
+                }
+                if (!id) {
+                    notice(dialog, '서버에서 삭제할 답변을 하나로 확인하지 못했어요. 대화는 변경하지 않았어요.'); return;
+                }
+                clearPermit(); permit = { snapshot, id, epoch, until: Date.now() + 5000 };
+                permitTimer = setTimeout(clearPermit, 5000);
+                job.replaying = true;
+                button.disabled = false;
+                dialog.querySelector('[data-crack-delete-repair]')?.remove();
+                button.click(); // The site's original confirmed deletion owns the write and success UI.
+            } catch (_) {
+                if (!job.cancelled) notice(dialog, '삭제할 답변을 확인하지 못했어요. 연결 상태를 확인한 뒤 다시 눌러 주세요.');
+            } finally {
+                clearTimeout(timer);
+                if (!job.cancelled && !job.replaying && button.isConnected) button.disabled = job.wasDisabled;
+                if (pending === job) pending = null;
+            }
+        }
+
+        function remember(group) {
+            cancel();
+            lastGroup = { group, id: group.getAttribute('data-message-group-id'), path: location.pathname, at: Date.now(), intent: false };
+        }
+        cmuListen(document, 'pointerdown', event => {
+            if (!enabled() || !event.isTrusted) return;
+            const group = groupOf(event.target);
+            if (group && !event.target.closest(dialogs)) remember(group);
+        }, { capture: true, passive: true });
+        cmuListen(document, 'click', event => {
+            if (!enabled()) return;
+            const button = event.target?.closest?.('button, [role="button"], [role="menuitem"]');
+            if (pending?.replaying && button === pending.button) return;
+            if (pending && button !== pending.button) cancel();
+            const dialog = button?.closest(dialogs);
+            if (!dialog) {
+                if (!event.isTrusted) return;
+                const group = groupOf(event.target);
+                if (group) remember(group);
+                const item = event.target?.closest?.('[role="menuitem"]') || button;
+                if (lastGroup && item && (group || item.closest('[role="menuitem"], [role="menu"]')) &&
+                    /^삭제(?:하기)?$/.test(normalize(item.textContent))) {
+                    const { group: origin, id } = lastGroup;
+                    const menu = item.closest('[role="menu"]');
+                    const labels = (menu?.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+                    const linked = labels.length ? labels.every(k => origin.contains(document.getElementById(k))) :
+                        menu?.id && Array.from(origin.querySelectorAll('[aria-controls]')).some(n => n.getAttribute('aria-controls') === menu.id);
+                    const explicit = node => node && ['data-message-id','data-message-group-id','data-target-message-id'].some(k => node.getAttribute(k) === id);
+                    let owner = null;
+                    for (let f = fiberOf(item), depth = 0; f && depth < 100; depth++, f = f.return) {
+                        const host = f.stateNode;
+                        if (host?.getAttribute?.('data-message-group-id')) { owner = host; break; }
+                    }
+                    lastGroup.intent = !!(matchesOwner(item, id) && (!menu || matchesOwner(menu, id)) &&
+                        (!owner || owner === origin) && (!labels.length || linked) &&
+                        (group === origin || linked || owner === origin || explicit(item) || explicit(menu)));
+                } else if (!group) lastGroup = null;
+                return;
+            }
+            if (event.isTrusted && !/^삭제(?:하기)?$/.test(normalize(button.textContent))) { cancel(); return; }
+            const quick = CMU_QUICK.pendingGroup(button);
+            const native = event.isTrusted && lastGroup?.intent && lastGroup.path === location.pathname &&
+                Date.now() - lastGroup.at < 15000 && lastGroup.id === lastGroup.group.getAttribute('data-message-group-id');
+            const group = quick || (native && lastGroup.group);
+            if (!group || !confirmable(dialog, button, group.getAttribute('data-message-group-id'))) return;
+            let snapshot;
+            try { snapshot = capture(group, here()); } catch (_) { return; }
+            if (!snapshot || button.getAttribute('aria-disabled') === 'true') return;
+            event.preventDefault(); event.stopImmediatePropagation();
+            if (pending || button.disabled) return;
+            clearPermit(); epoch++;
+            const job = { snapshot, button, dialog, controller: new w.AbortController(), wasDisabled: button.disabled,
+                quick: !!quick, cancelled: false, replaying: false };
+            pending = job; button.disabled = true;
+            notice(dialog, '삭제할 답변을 확인하고 있어요…');
+            void prepare(job);
+        }, true);
+        cmuListen(w, 'pagehide', cancel);
+        cmuListen(w, 'popstate', cancel);
+        function valid(entry) {
+            try { return entry.epoch === epoch && entry.until > Date.now() && stillCurrent(entry.snapshot); }
+            catch (_) { return false; }
+        }
+        function correctedURL(method, input) {
+            if (!permit || String(method).toUpperCase() !== 'DELETE') return null;
+            let url;
+            try { url = new URL(typeof input === 'string' ? input : input?.url || input?.href || '', location.href); }
+            catch (_) { return null; }
+            const entry = permit;
+            if (url.href !== entry.snapshot.room.base + '/' + encodeURIComponent(entry.snapshot.id)) return null;
+            clearPermit();
+            if (!valid(entry)) return null;
+            return { ...entry, url: entry.snapshot.room.base + '/' + entry.id, snapshot: entry.snapshot, id: entry.id };
+        }
+        function deletionCompleted(entry) {
+            // Only a successful, explicitly confirmed repair is a cancellation hint.
+            // Suite independently rechecks server history; this does not unlock it itself.
+            try { w.dispatchEvent(new w.CustomEvent('crack:failed-answer-deleted', { detail: {
+                apiChatId: entry.snapshot.room.id, messageId: entry.id, userId: entry.snapshot.userId,
+                userTurn: entry.snapshot.userTurn, startedAt: entry.snapshot.at, at: Date.now()
+            } })); } catch (_) { /* Deletion must still complete without Suite. */ }
+        }
+        return { correctedURL, deletionCompleted, valid, cancel };
+    }
+    const CMU_DELETE_REPAIR = cmuCreateDeleteRepair();
+
+    function cmuSyncMessageTools() {
+        if (!settings.failedDeleteRepair || settings.enabled === false || !isChatRoomPath()) CMU_DELETE_REPAIR.cancel();
+        CMU_COVER.sync();
+        CMU_QUICK.sync();
+    }
+    function cmuResetMessageTools() {
+        CMU_DELETE_REPAIR.cancel();
+        CMU_QUICK.reset(); CMU_COVER.reset();
+    }
+    cmuListen(document, 'DOMContentLoaded', cmuSyncMessageTools);
+    cmuListen(window, 'pagehide', cmuResetMessageTools);
+    cmuListen(window, 'pageshow', cmuSyncMessageTools);
+    CMU_RESOURCES.cleanups.push(() => {
+        CMU_DELETE_REPAIR.cancel(); CMU_QUICK.dispose(); CMU_COVER.reset(); CMU_READING.dispose();
+        document.documentElement.classList.remove('cmu-wrap-messages');
+    });
     function cmiInstallDeleteHooks() {
         const w = getPublicWindow();
         if (w.__CMU_MODEL_DELETE_HOOKED__) return;
@@ -23363,7 +24368,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (typeof original === 'function') {
                 w.fetch = function(input, init) {
                     const method = init?.method || input?.method || 'GET';
-                    const url = typeof input === 'string' ? input : (input?.url || input?.href || String(input || ''));
+                    const repair = CMU_DELETE_REPAIR.correctedURL(method, input);
+                    const url = repair?.url || (typeof input === 'string' ? input : (input?.url || input?.href || String(input || '')));
                     const messageMeta = shouldRun() ? cmuMessageRequest(method, url) : null;
                     const modelMeta = shouldRun() ? cmuModelCatalogRequest(method, url) : null;
                     const noteMeta = cmuNoteRequestMeta(method, url);
@@ -23373,7 +24379,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if ((messageMeta?.method === 'PATCH' || (listMeta && listMeta.method !== 'GET')) && body === undefined && typeof input?.clone === 'function') {
                         try { body = input.clone().text().catch(() => null); } catch (_) { }
                     }
-                    const result = original.apply(this, arguments);
+                    const args = repair ? Array.from(arguments) : arguments;
+                    if (repair) args[0] = typeof input?.clone === 'function' ? new w.Request(repair.url, input) : repair.url;
+                    const result = original.apply(this, args);
+                    if (repair) Promise.resolve(result).then(response => {
+                        if (response?.ok) CMU_DELETE_REPAIR.deletionCompleted(repair);
+                    }, () => {});
                     if (messageMeta || modelMeta || noteMeta || listMeta)
                         Promise.resolve(result).then(response => consume(messageMeta, modelMeta, response, body, revision, noteMeta, listMeta)).catch(() => {});
                     return result;
@@ -23383,7 +24394,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const XHR = w.XMLHttpRequest;
             const originalOpen = XHR?.prototype?.open, originalSend = XHR?.prototype?.send;
             if (typeof originalOpen === 'function' && typeof originalSend === 'function') {
+                const repairs = new WeakMap();
                 XHR.prototype.open = function(method, url) {
+                    repairs.delete(this);
+                    const repair = CMU_DELETE_REPAIR.correctedURL(method, url);
+                    if (repair) { url = repair.url; arguments[1] = url; repairs.set(this, repair); }
                     this[CMI_DELETE_META] = shouldRun() ? {
                         messageMeta: cmuMessageRequest(method, url),
                         modelMeta: cmuModelCatalogRequest(method, url),
@@ -23394,13 +24409,20 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 };
                 XHR.prototype.send = function(body) {
                     const hookMeta = this[CMI_DELETE_META];
+                    const repair = repairs.get(this);
+                    repairs.delete(this);
+                    if (repair && !CMU_DELETE_REPAIR.valid(repair)) {
+                        this.abort?.();
+                        throw new DOMException('삭제 대상이 변경되었습니다.', 'AbortError');
+                    }
                     const messageMeta = hookMeta?.messageMeta || null;
                     const modelMeta = hookMeta?.modelMeta || null;
                     const noteMeta = hookMeta?.noteMeta || null;
                     const listMeta = hookMeta?.listMeta || null;
                     const revision = messageMeta ? cmuRoomData(messageMeta.chatId).revision : 0;
-                    if (messageMeta || modelMeta || noteMeta || listMeta) this.addEventListener('loadend', () => {
-                        if (!shouldRun() || this.status < 200 || this.status >= 300) return;
+                    if (repair || messageMeta || modelMeta || noteMeta || listMeta) this.addEventListener('loadend', () => {
+                        if (this[CMI_DELETE_META] !== hookMeta || !shouldRun() || this.status < 200 || this.status >= 300) return;
+                        if (repair) CMU_DELETE_REPAIR.deletionCompleted(repair);
                         try {
                             const json = this.status === 204 ? { result: 'SUCCESS' }
                                 : this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
@@ -23760,7 +24782,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         return root instanceof HTMLElement ? root : null;
     }
     function cmuMessageActionsTriggerScore(el) {
-        if (!(el instanceof HTMLElement) || el.hasAttribute('data-cmu-character-pick') || !cmuMessageActionsVisible(el))
+        if (!(el instanceof HTMLElement) || el.hasAttribute('data-cmu-character-pick') || el.closest('[data-cqa-controls]') || !cmuMessageActionsVisible(el))
             return -1;
         const label = cmuMessageActionsText(el.getAttribute('aria-label') ||
             el.querySelector?.('[aria-label]')?.getAttribute?.('aria-label') || '');
@@ -24210,7 +25232,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     function cmuMessageActionsInstallNativeEllipsis(signal) {
         let generation = 0;
         cmuGestureListen(signal, document, 'pointerdown', event => {
-            if (!isChatRoomPath() || event.button > 0 || CMU_MESSAGE_ACTIONS.opening) return;
+            if (!event.isTrusted || !isChatRoomPath() || event.button > 0 || CMU_MESSAGE_ACTIONS.opening ||
+                event.target?.closest?.('[data-cqa-controls],[data-cmu-quick-pending]')) return;
             if (!settings.messageLongPressCopy && !settings.messageLongPressSelectCopy) return;
             const button = event.target?.closest?.('button, [aria-haspopup="menu"]');
             const root = button?.closest?.('[data-message-group-id]');
@@ -24431,13 +25454,464 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             modelButton.parentElement.insertBefore(loreButton, modelButton);
         loreButton.dataset.cmuLorePlaced = 'before-model';
     }
+    // Chasm 1.3.3 (이름없는 유동) — 읽기 위치·편집 커서와 기존 자동 스크롤 잠금을 한 곳에서 조정한다.
+    const CMU_READING = (() => {
+        const groupSel = '[data-message-group-id]';
+        const skip = '[role="dialog"],aside,nav,[data-cmu-sce-root],[aria-hidden="true"],[data-cmu-fold]';
+        const composer = '[data-cmu-heart-host],.__chat_input_textarea,[data-cmu-keyboard-composer],[data-sgb-input-box],[data-cmu-theme-input-box]';
+        const editable = '[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]';
+        const retries = [0, 40, 90, 160, 280, 450, 700, 1100, 1700, 2600, 4000, 6000, 8000];
+        const listeners = [], patches = [], destinations = new Map();
+        let route = '', port = null, marker = null, reverse = false, disposed = false, negativeScroll;
+        let reading = false, writing = false, until = 0, grace = 0, touchY = null;
+        let pending = null, stable = 0, retry = 0, saveTimer = 0, attempted = false, unresolved = false;
+        let editor = null, pad = null, frame = 0, paused = false, settle = false;
+        const path = () => location.pathname + location.search + (location.hash || '');
+        const live = () => !disposed && shouldRun() && settings.enabled !== false && !!route && route === path();
+        const current = () => live() && !!port?.isConnected && !!marker?.isConnected && port.contains(marker) && !marker.closest(skip);
+        const manual = () => live() && performance.now() < until;
+        const restoring = () => live() && !!pending && settings.restoreReading;
+        const editing = () => live() && !!editor?.isConnected && document.activeElement === editor;
+        const gap = () => reverse ? -port.scrollTop : port.scrollHeight - port.clientHeight - port.scrollTop;
+        const storageKey = () => 'cmu-reading:v1:' + route;
+        const documentPort = () => document.scrollingElement || document.documentElement;
+        const isDraft = el => !!el?.closest?.(composer) && !el.closest(groupSel);
+        function listen(node, type, callback) {
+            if (!node) return;
+            node.addEventListener(type, callback, { capture: true, passive: true });
+            listeners.push(() => node.removeEventListener(type, callback, true));
+        }
+        function box(el) {
+            if (el === documentPort()) return { top: 0, bottom: innerHeight, left: 0, width: innerWidth, scale: 1 };
+            const r = el.getBoundingClientRect(), scale = r.height / el.offsetHeight || 1;
+            const top = r.top + el.clientTop * scale;
+            return { top, bottom: top + el.clientHeight * scale, left: r.left, width: r.width, scale };
+        }
+        function reverseOffsets(el) {
+            if (!el || el === documentPort() || getComputedStyle(el).flexDirection !== 'column-reverse') return false;
+            // Legacy WebViews expose a positive range even for a reversed flex column.
+            if (negativeScroll == null) {
+                const probe = document.createElement('div');
+                probe.style.cssText = 'position:fixed;visibility:hidden;display:flex;flex-direction:column-reverse;overflow:scroll;height:2px;width:2px';
+                probe.appendChild(document.createElement('div')).style.cssText = 'min-height:10px';
+                document.body.appendChild(probe);
+                try { probe.scrollTop = -1; negativeScroll = probe.scrollTop < 0; }
+                finally { probe.remove(); }
+            }
+            return negativeScroll;
+        }
+        function bindPort() {
+            if (current()) return;
+            const group = [...document.querySelectorAll('main ' + groupSel + ',[role="main"] ' + groupSel)]
+                .find(node => !node.closest(skip) && node.getClientRects().length);
+            let next = group?.parentElement;
+            while (next && next !== document.body && next !== document.documentElement &&
+                !(/auto|overlay|scroll/.test(getComputedStyle(next).overflowY) && next.clientHeight)) next = next.parentElement;
+            if (next === document.body || next === document.documentElement) next = documentPort();
+            if (port !== next || marker !== group) unguard();
+            if (port !== next) { reading = false; port = next || null; }
+            marker = group || null;
+            reverse = reverseOffsets(port);
+        }
+        function locked(el = port) {
+            if (!current() || el !== port || editing()) return false;
+            if (restoring()) return true;
+            if (!settings.scrollLock || !reading || performance.now() < Math.max(grace, cmuScrollLockState().freeUntil)) return false;
+            return gap() > 6;
+        }
+        // Only CMU's already validated anchor/caret corrections may bypass the downward guard.
+        function write(el, value) {
+            if (!el?.isConnected || !Number.isFinite(value) || Math.abs(el.scrollTop - value) < 1) return;
+            const prev = writing;
+            writing = true;
+            try { el.scrollTop = value; } finally { writing = prev; }
+        }
+        function unguard() {
+            for (const undo of destinations.values()) undo();
+            destinations.clear();
+            while (patches.length) patches.pop()();
+        }
+        function define(owner, key, descriptor, undos = patches) {
+            const saved = Object.getOwnPropertyDescriptor(owner, key);
+            if (saved && !saved.configurable) return;
+            try {
+                Object.defineProperty(owner, key, { configurable: true, enumerable: saved?.enumerable ?? false, ...descriptor });
+                undos.push(() => {
+                    const now = Object.getOwnPropertyDescriptor(owner, key);
+                    if (!now || now.value !== descriptor.value || now.get !== descriptor.get || now.set !== descriptor.set) return;
+                    try {
+                        if (saved) Object.defineProperty(owner, key, saved);
+                        else delete owner[key];
+                    } catch (_) {}
+                });
+            } catch (_) {}
+        }
+        function guard() {
+            if (!locked()) { unguard(); return; }
+            if (patches.length) return;
+            // A later wrapper may retain our function. Make the old one inert on detach.
+            let active = true;
+            patches.push(() => { active = false; });
+            const block = value => active && !writing && locked() && Number(value) > port.scrollTop + 1;
+            let proto = port, desc;
+            while (proto && !(desc = Object.getOwnPropertyDescriptor(proto, 'scrollTop'))) proto = Object.getPrototypeOf(proto);
+            if (desc?.get && desc.set) define(port, 'scrollTop', {
+                get: desc.get,
+                set(value) {
+                    if (this !== port || !block(value)) return desc.set.call(this, value);
+                }
+            });
+            const owners = port === documentPort() ? [port, window] : [port];
+            for (const owner of owners) for (const name of ['scrollTo', 'scrollBy', 'scroll']) {
+                const original = owner[name];
+                if (typeof original !== 'function') continue;
+                define(owner, name, { writable: true, value: function(...args) {
+                    if (active && this === owner) {
+                        const y = typeof args[0] === 'object' ? args[0]?.top : args[1];
+                        if (y != null && block(Number(y) + (name === 'scrollBy' ? port.scrollTop : 0))) return;
+                    }
+                    return original.apply(this, args);
+                } });
+            }
+            // Guard rendered message groups and list endpoints. Never modify DOM prototypes.
+            const list = marker.parentElement;
+            const refresh = () => {
+                if (!active) return;
+                if (!current() || !locked() || list !== marker.parentElement) { unguard(); return; }
+                const targets = new Set([list, list.firstElementChild, list.lastElementChild]);
+                if (port !== documentPort()) {
+                    targets.add(port.firstElementChild); targets.add(port.lastElementChild);
+                }
+                for (const node of list.querySelectorAll(groupSel + ',button,a[href],[tabindex]')) {
+                    if (node.closest(groupSel)) targets.add(node);
+                }
+                for (const [node, undo] of destinations) {
+                    if (!targets.has(node) || !node.isConnected) { undo(); destinations.delete(node); }
+                }
+                for (const node of targets) {
+                    if (!node || destinations.has(node) || node === documentPort() || isDraft(node) ||
+                        node.closest(skip + ',' + editable)) continue;
+                    let owned = true;
+                    const undo = [];
+                    for (const name of ['scrollIntoView', 'scrollIntoViewIfNeeded', 'focus']) {
+                        const original = node[name];
+                        if (typeof original !== 'function') continue;
+                        define(node, name, { writable: true, value: function(...args) {
+                            if (owned && active && this === node && locked() && port.contains(node) &&
+                                !isDraft(node) && !node.closest(skip + ',' + editable)) {
+                                if (name !== 'focus') return;
+                                args[0] = { ...args[0], preventScroll: true };
+                            }
+                            return original.apply(this, args);
+                        } }, undo);
+                    }
+                    destinations.set(node, () => { owned = false; while (undo.length) undo.pop()(); });
+                }
+            };
+            refresh();
+            const watch = new MutationObserver(refresh);
+            watch.observe(list, { childList: true });
+            if (list !== port && port !== documentPort()) watch.observe(port, { childList: true });
+            patches.push(() => watch.disconnect());
+        }
+        function anchorAtView() {
+            const view = box(port), top = Math.max(0, view.top), end = Math.min(innerHeight, view.bottom);
+            if (end <= top) return null;
+            for (const y of [Math.min(end - 1, top + 8), (top + end) / 2]) {
+                for (const hit of document.elementsFromPoint(view.left + view.width / 2, y)) {
+                    const group = hit.closest(groupSel);
+                    if (!group || !port.contains(group) || group.closest(skip)) continue;
+                    const candidate = hit.closest('p,li,pre,blockquote,img,h1,h2,h3,h4,h5,h6');
+                    const block = candidate && group.contains(candidate) ? candidate : group;
+                    const indices = [];
+                    for (let node = block; node !== group; node = node.parentElement)
+                        indices.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
+                    return { id: group.getAttribute('data-message-group-id'), offset: group.getBoundingClientRect().top - view.top,
+                        indices, tag: block.tagName, blockOffset: block.getBoundingClientRect().top - view.top };
+                }
+            }
+            return null;
+        }
+        function targetOffset(anchor) {
+            if (!anchor) return null;
+            const group = port.querySelector('[data-message-group-id="' + CSS.escape(anchor.id) + '"]');
+            if (!group || group.closest(skip) || !group.getClientRects().length) return null;
+            let node = group, offset = anchor.offset;
+            for (const i of anchor.indices) node = node?.children[i];
+            if (node?.tagName === anchor.tag && Number.isFinite(anchor.blockOffset) && node?.getClientRects().length)
+                offset = anchor.blockOffset;
+            else node = group;
+            const view = box(port);
+            return port.scrollTop + (node.getBoundingClientRect().top - view.top - offset) / view.scale;
+        }
+        function save() {
+            clearTimeout(saveTimer); saveTimer = 0;
+            if (!current() || !settings.restoreReading || pending || unresolved || editing() || !port.clientHeight ||
+                port.scrollHeight <= port.clientHeight + 2) return;
+            try {
+                sessionStorage.setItem(storageKey(), JSON.stringify({ at: Date.now(), top: port.scrollTop,
+                    bottom: gap() <= 6, anchor: anchorAtView() }));
+            } catch (_) {}
+        }
+        function saveSoon() {
+            if (!settings.restoreReading || saveTimer || pending || unresolved) return;
+            saveTimer = setTimeout(save, 120);
+        }
+        function load() {
+            try {
+                // Migrate a still-fresh standalone Chasm bookmark without altering its storage.
+                const saved = key => { try { return JSON.parse(sessionStorage.getItem(key)); } catch (_) { return null; } };
+                let state = saved(storageKey());
+                const legacy = saved('chasm-smart-scroll:v1.3:' + route);
+                if (typeof legacy?.wasBottom === 'boolean' && Number.isFinite(legacy.at) && legacy.at <= Date.now() &&
+                    (!state || legacy.at > state.at)) {
+                    const a = legacy.anchor;
+                    state = { at: legacy.at, top: legacy.top, bottom: legacy.wasBottom,
+                        anchor: a && { id: a.id, offset: a.offset, indices: a.blockPath || [], tag: a.blockTag, blockOffset: a.blockOffset } };
+                }
+                if (!Number.isFinite(state?.at) || !Number.isFinite(state.top) || typeof state.bottom !== 'boolean' ||
+                    Date.now() - state.at > 1800000 || Date.now() < state.at) return null;
+                const a = state.anchor;
+                if (a && (typeof a.id !== 'string' || !a.id || a.id.length > 200 || !Number.isFinite(a.offset) ||
+                    !Array.isArray(a.indices) || a.indices.length > 32 || a.indices.some(i => !Number.isInteger(i) || i < 0)))
+                    state.anchor = null;
+                return state;
+            } catch (_) { return null; }
+        }
+        function stopRestore() {
+            clearTimeout(retry); retry = 0;
+            pending = null; stable = 0; unresolved = false;
+        }
+        function restore(index) {
+            retry = 0;
+            if (!restoring()) { stopRestore(); unguard(); return; }
+            bindPort();
+            let resolved = false;
+            if (current() && port.clientHeight) {
+                const max = Math.max(0, port.scrollHeight - port.clientHeight);
+                const byAnchor = pending.bottom ? null : targetOffset(pending.anchor);
+                const wanted = pending.bottom ? (reverse ? 0 : max) : byAnchor ?? pending.top;
+                // If the group hasn't loaded yet, wait before falling back to an absolute offset.
+                if (max && (pending.bottom || !pending.anchor || byAnchor != null || index === retries.length - 1)) {
+                    const y = reverse ? Math.max(-max, Math.min(0, wanted)) : Math.max(0, Math.min(max, wanted));
+                    const inPlace = Math.abs(port.scrollTop - y) < 1;
+                    write(port, y);
+                    resolved = (pending.bottom || !pending.anchor || byAnchor != null) && Math.abs(port.scrollTop - wanted) < 2;
+                    if (resolved && inPlace) stable++; else stable = 0;
+                    reading = gap() > 6;
+                }
+                guard();
+            }
+            if (!resolved) stable = 0;
+            if (stable < 2 && index + 1 < retries.length)
+                retry = setTimeout(() => restore(index + 1), retries[index + 1] - retries[index]);
+            else {
+                stopRestore(); unresolved = !resolved;
+                guard();
+                if (resolved) saveSoon();
+            }
+        }
+        function clearPadding() {
+            if (!pad) return;
+            const { el, applied, value, priority, had } = pad;
+            if (el.style.getPropertyValue('padding-bottom') === applied && el.style.getPropertyPriority('padding-bottom') === 'important') {
+                if (value) el.style.setProperty('padding-bottom', value, priority);
+                else el.style.removeProperty('padding-bottom');
+                if (!had && !el.style.length) el.removeAttribute('style');
+            }
+            pad = null;
+        }
+        function pause() {
+            paused = true; settle = false;
+            cancelAnimationFrame(frame); frame = 0;
+        }
+        function finishEditor() { pause(); clearPadding(); editor = null; }
+        function caret() {
+            const sel = window.getSelection();
+            if (!sel?.focusNode || !editor.contains(sel.focusNode)) return null;
+            const r = document.createRange();
+            r.setStart(sel.focusNode, sel.focusOffset); r.collapse(true);
+            const rect = r.getBoundingClientRect();
+            if (rect.height) return rect;
+            const parent = sel.focusNode.nodeType === 1 ? sel.focusNode : sel.focusNode.parentElement;
+            const block = parent?.closest('p,li') || parent;
+            return block && editor.contains(block) && !block.textContent ? block.getBoundingClientRect() : null;
+        }
+        function reveal() {
+            let rect = caret();
+            if (!rect || !current() || !port.contains(editor)) return;
+            const vv = window.visualViewport, top = vv?.offsetTop || 0;
+            let bottom = top + (vv?.height || innerHeight);
+            for (const input of document.querySelectorAll(composer)) {
+                if (input.closest(groupSel + ',' + skip) || input.contains(editor)) continue;
+                const b = input.getBoundingClientRect();
+                if (b.height && b.left <= rect.right && b.right > rect.left && b.top > top) bottom = Math.min(bottom, b.top);
+            }
+            const outer = box(port), reserve = Math.max(0, (outer.bottom - bottom + 8) / outer.scale);
+            if (pad && (pad.el !== port || reserve < pad.reserve - 1)) clearPadding();
+            for (let el = editor; el; el = el.parentElement) {
+                const last = el === port;
+                if (!last && (el.scrollHeight <= el.clientHeight + 2 || !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY))) continue;
+                const b = box(el);
+                const low = (last ? Math.max(top, b.top) : b.top) + 8;
+                const high = (last ? Math.min(bottom, b.bottom) : b.bottom) - 8;
+                if (high > low) {
+                    const move = () => {
+                        rect = caret();
+                        if (!rect) return;
+                        const delta = rect.bottom > high ? rect.bottom - high : Math.min(0, rect.top - low);
+                        if (Math.abs(delta) >= 1) write(el, el.scrollTop + delta / b.scale);
+                    };
+                    move(); rect = caret();
+                    if (last && rect && rect.bottom > high + 1 && reserve > 0 && !el.hasAttribute('data-cmu-keyboard-transcript')) {
+                        if (pad && (el.style.getPropertyValue('padding-bottom') !== pad.applied ||
+                            el.style.getPropertyPriority('padding-bottom') !== 'important')) break;
+                        if (!pad) pad = { el, had: el.hasAttribute('style'), value: el.style.getPropertyValue('padding-bottom'),
+                            priority: el.style.getPropertyPriority('padding-bottom'), base: parseFloat(getComputedStyle(el).paddingBottom) || 0 };
+                        if (pad.reserve !== reserve) {
+                            pad.reserve = reserve;
+                            el.style.setProperty('padding-bottom', (pad.base + reserve) + 'px', 'important');
+                            pad.applied = el.style.getPropertyValue('padding-bottom');
+                            move();
+                        }
+                    }
+                }
+                if (last) break;
+            }
+        }
+        function tick() {
+            frame = 0;
+            if (!editing() || !settings.editCaretGuard) { finishEditor(); return; }
+            if (paused) return;
+            const again = settle; settle = false;
+            reveal();
+            if (again && !frame) frame = requestAnimationFrame(tick);
+        }
+        function schedule() {
+            if (paused || !editing() || !settings.editCaretGuard) return;
+            settle = true;
+            if (!frame) frame = requestAnimationFrame(tick);
+        }
+        function cancelCorrections() {
+            attempted = true; stopRestore(); pause();
+            const s = cmuScrollLockState();
+            cancelAnimationFrame(s.settleFrame); cancelAnimationFrame(s.rememberFrame);
+            s.snapshot = null; s.settleFrame = s.rememberFrame = s.fixingUntil = 0;
+        }
+        function focus() {
+            if (!live()) return;
+            const el = document.activeElement?.closest?.(editable);
+            const next = el?.closest(groupSel) && !el.closest(skip + ',.__chat_input_textarea') &&
+                el.getAttribute('aria-readonly') !== 'true' ? el : null;
+            if (next === editor && (!next || port?.contains(next))) return;
+            finishEditor();
+            if (!next) { guard(); return; }
+            bindPort();
+            if (!port?.contains(next)) return;
+            cancelCorrections(); unguard(); editor = next; paused = !settings.editCaretGuard;
+            schedule();
+        }
+        function free(ms = 2500) {
+            if (!live()) return;
+            cancelCorrections(); reading = false; until = 0;
+            grace = Math.max(grace, performance.now() + ms);
+            unguard(); saveSoon();
+        }
+        function intent(target) {
+            if (!live() || !target?.closest || isDraft(target) || target.closest(skip)) return;
+            bindPort();
+            if (!current() || !(port.contains(target) || target === document.body) ||
+                (port === documentPort() && !target.closest('main,[role="main"]') && target !== document.body && target !== port)) return;
+            cancelCorrections(); grace = 0;
+            const s = cmuScrollLockState();
+            s.freeUntil = 0;
+            until = performance.now() + 700; reading = gap() > 6;
+            guard(); saveSoon();
+        }
+        function onScroll(event) {
+            if (!live() || (event.target === document ? documentPort() : event.target) !== port) return;
+            if (manual()) {
+                until = performance.now() + 700;
+                reading = gap() > 6;
+                guard();
+            } else if (reading && gap() <= 6) { reading = false; guard(); }
+            saveSoon();
+        }
+        function reset() {
+            stopRestore(); finishEditor(); unguard();
+            clearTimeout(saveTimer); saveTimer = 0;
+            route = ''; marker = port = null; reverse = reading = false;
+            touchY = null; grace = until = 0;
+        }
+        function sync() {
+            if (disposed) return;
+            if (!shouldRun() || settings.enabled === false || !getChatId() ||
+                !(settings.scrollLock || settings.restoreReading || settings.editCaretGuard)) { reset(); return; }
+            if (route !== path()) { reset(); route = path(); }
+            const previous = port;
+            const oldMarker = marker;
+            bindPort();
+            if (previous?.isConnected && oldMarker && previous !== port && pending) stopRestore();
+            if (!settings.restoreReading) { stopRestore(); clearTimeout(saveTimer); saveTimer = 0; }
+            // On a page reload only. SPA jumps and fragment links own their own destination.
+            if (!attempted) {
+                attempted = true;
+                if (!location.hash && settings.restoreReading && (pending = load())) retry = setTimeout(() => restore(0), 0);
+            }
+            focus();
+            if (!settings.scrollLock) reading = false;
+            guard();
+        }
+        function dispose() {
+            disposed = true; reset();
+            while (listeners.length) listeners.pop()();
+        }
+        listen(window, 'wheel', event => { if (event.deltaY) intent(event.target); });
+        listen(window, 'touchstart', e => { touchY = e.touches?.[0]?.clientY ?? null; });
+        listen(window, 'touchmove', e => {
+            const y = e.touches?.[0]?.clientY;
+            if (touchY != null && Math.abs(y - touchY) >= 3) { touchY = y; intent(e.target); }
+        });
+        listen(window, 'pointerdown', e => {
+            if (e.pointerType === 'mouse' && (e.target === port || e.target === documentPort())) intent(e.target);
+        });
+        listen(window, 'keydown', e => {
+            if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key) &&
+                !e.target?.closest?.('input,textarea,select,button,' + editable)) intent(e.target);
+        });
+        listen(window, 'scroll', onScroll);
+        listen(document, 'focusin', focus);
+        listen(document, 'focusout', () => { if (editor) { finishEditor(); guard(); } });
+        listen(document, 'input', e => {
+            if (editor?.contains(e.target)) { paused = false; schedule(); }
+            else if (isDraft(e.target) && restoring()) free(0);
+        });
+        listen(document, 'selectionchange', () => { if (!manual()) { paused = false; schedule(); } });
+        listen(window.visualViewport, 'resize', schedule);
+        listen(window.visualViewport, 'scroll', schedule);
+        listen(window, 'resize', schedule);
+        listen(document, 'visibilitychange', () => { if (document.hidden) save(); });
+        listen(window, 'pagehide', () => { finishEditor(); save(); reset(); });
+        listen(window, 'pageshow', sync);
+        for (const [node, event] of [[window, 'popstate'], [window, 'hashchange'], [window.navigation, 'currententrychange']])
+            listen(node, event, () => { if (route && path() !== route) reset(); });
+        return { sync, reset, free, dispose, editing, restoring, locked, manual, write };
+    })();
     // 4.11.1: PC 베이스의 stick-to-bottom 상태 제어. 위치 되돌리기/프레임 루프/네트워크 요청 없음.
     var CMU_SCROLL_LOCK;
     function cmuScrollLockState() {
         return CMU_SCROLL_LOCK || (CMU_SCROLL_LOCK = { sc: null, room: '', freeUntil: 0, probeAt: 0, patch: null, settleFrame: 0, snapshot: null, gestureAt: 0, fixingUntil: 0, userScrollAt: 0, rememberFrame: 0 });
     }
-    function cmuScrollLockWanted() { return shouldRun() && isChatRoomPath() && settings.scrollLock === true; }
-    function cmuScrollLockFree(ms = 2500) {
+    function cmuScrollLockWanted() { return shouldRun() && settings.enabled !== false && isChatRoomPath() && settings.scrollLock === true; }
+    function cmuScrollBusy(sc, measuring = false) {
+        const active = document.activeElement;
+        const draft = active?.closest?.('[data-cmu-heart-host]') && active.matches?.('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
+        return !!draft || CMU_READING.editing() || CMU_READING.restoring() ||
+            (!measuring && CMU_READING.manual()) || CMU_KEYBOARD_COMPOSER.owns(sc);
+    }
+    function cmuScrollLockFree(ms = 2500, direction = 'bottom') {
+        CMU_READING.free(ms);
+        CMU_KEYBOARD_COMPOSER.cancelFollow(ms, direction);
         const s = cmuScrollLockState();
         s.freeUntil = Math.max(s.freeUntil, performance.now() + ms);
         if (s.rememberFrame) { cancelAnimationFrame(s.rememberFrame); s.rememberFrame = 0; }
@@ -24446,14 +25920,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     // Save the user's reading anchor WHILE they scroll, not after the generate-done
     // notification. The page may already have jumped by the time that fires.
     function cmuScrollLockNearBottom(sc) {
-        const list = CMU_FOLD?.list;
-        if (list && getComputedStyle(list).flexDirection === 'column-reverse')
+        if (getComputedStyle(sc).flexDirection === 'column-reverse')
             return Math.abs(sc.scrollTop) < 65;
         return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 65;
     }
     function cmuScrollLockRemember() {
         const s = cmuScrollLockState(), sc = s.sc;
-        if (!cmuScrollLockWanted() || !sc?.isConnected || performance.now() < s.freeUntil ||
+        if (!cmuScrollLockWanted() || !sc?.isConnected || cmuScrollBusy(sc, true) || performance.now() < s.freeUntil ||
             performance.now() < s.fixingUntil) return;
         if (cmuScrollLockNearBottom(sc)) { s.snapshot = null; return; }
         const sr = sc.getBoundingClientRect();
@@ -24507,7 +25980,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     function cmuScrollLockOnGenerateDone(eventChatId = '') {
         if (!cmuScrollLockWanted()) return;
         const s = cmuScrollLockState(), sc = s.sc, snap = s.snapshot;
-        if (!sc?.isConnected || !snap || s.room !== snap.room || s.room !== getChatId()) return;
+        if (!sc?.isConnected || cmuScrollBusy(sc) || !snap || s.room !== snap.room || s.room !== getChatId()) return;
         if (eventChatId && eventChatId !== s.room) return;
         if (CMU_FOLD?.touching || performance.now() < s.freeUntil) return;
         // Never pull the view back to an anchor recorded long before the user's last reading position.
@@ -24519,7 +25992,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const room = s.room, started = performance.now(), gestureAt = s.gestureAt;
         const restore = () => {
             s.settleFrame = 0;
-            if (!cmuScrollLockWanted() || !sc.isConnected || s.sc !== sc || s.room !== room ||
+            if (!cmuScrollLockWanted() || !sc.isConnected || s.sc !== sc || s.room !== room || getChatId() !== room || cmuScrollBusy(sc) ||
                 s.snapshot !== snap || CMU_FOLD?.touching || s.gestureAt !== gestureAt || performance.now() < s.freeUntil) return;
             if (performance.now() - started > 450) return;
             let anchor = snap.node;
@@ -24530,7 +26003,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             s.fixingUntil = performance.now() + 80;
             if (anchor?.isConnected && !anchor.hasAttribute('data-cmu-fold')) {
                 const dy = anchor.getBoundingClientRect().top - snap.y;
-                if (Math.abs(dy) >= 1 && Math.abs(dy) <= 85) sc.scrollTop += dy;
+                if (Math.abs(dy) >= 2 && Math.abs(dy) <= 85) {
+                    CMU_READING.write(sc, sc.scrollTop + dy);
+                    return;
+                }
                 else if (Math.abs(dy) > 85) return;
             } // Lost anchors are not restored from a stale absolute scrollTop.
             s.settleFrame = requestAnimationFrame(restore);
@@ -24567,6 +26043,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         patch.get = function () {
             if (!patch.value) return patch.value;
             if (!cmuScrollLockWanted() || !s.sc?.isConnected || s.room !== getChatId() || performance.now() < s.freeUntil) return patch.value;
+            if (CMU_KEYBOARD_COMPOSER.owns(s.sc)) return false;
+            if (!CMU_READING.locked(s.sc) && (CMU_READING.editing() || cmuScrollLockNearBottom(s.sc))) return patch.value;
             // 읽던 자리에서 떨어진 뒤에는 예전의 '맨 아래 고정' 상태도 해제한다.
             if (!target.animation && !(target.scrollDifference <= 70)) patch.value = false;
             return false;
@@ -24584,7 +26062,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (!sc?.isConnected) { cmuScrollLockDetach(); return; }
         const room = getChatId();
         if (s.sc !== sc || s.room !== room) {
-            cmuScrollLockRestore(); s.sc = sc; s.room = room; s.probeAt = 0; cmuScrollLockFree(1500);
+            cmuScrollLockRestore(); s.sc = sc; s.room = room; s.probeAt = 0; s.snapshot = null;
+            if (!CMU_READING.restoring() && !CMU_READING.manual() && !CMU_READING.locked(sc))
+                s.freeUntil = Math.max(s.freeUntil, performance.now() + 1500);
         }
         // 모바일의 기존 설정/DOM 동기화 호출을 재사용. 타이머를 새로 돌리지 않는다.
         const now = performance.now();
@@ -24603,7 +26083,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         cmuScrollLockRestore(); // 제공자가 교체/제거됐으면 예전 객체를 잡고 있지 않는다.
     }
     function cmuScrollLockClick(event) {
-        if (!event.isTrusted || !cmuScrollLockWanted()) return;
+        if (!event.isTrusted || !shouldRun() || settings.enabled === false || !isChatRoomPath()) return;
         const s = cmuScrollLockState(), t = event.target;
         const button = t?.closest?.('button,[role="button"],a');
         if (!button || button.closest('[data-message-group-id], [id^="cmu-"], [id^="chud-"]')) return;
@@ -24611,10 +26091,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const send = isRawSendButton(button);
         const label = String(button.getAttribute('aria-label') || button.title || '').trim();
         const down = !!button.querySelector('svg path[d^="M20.09 8.3 12 16.4"]') || /맨 아래|최신 메시지|scroll to bottom/i.test(label);
-        if (nativeChatButton || send || (down && button.closest('main'))) cmuScrollLockFree();
+        const up = button.getAttribute('data-cmu-chat-jump') === 'top' || /맨 위|scroll to top/i.test(label);
+        if (nativeChatButton || send || ((up || down) && button.closest('main'))) cmuScrollLockFree(up ? 450 : 2500, up ? 'top' : 'bottom');
     }
     function cmuScrollLockKey(event) {
-        if (!event.isTrusted || !cmuScrollLockWanted() || event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
+        if (!event.isTrusted || !shouldRun() || settings.enabled === false || !isChatRoomPath() || event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
         const editor = event.target?.closest?.('textarea,[contenteditable="true"]');
         if (editor && isChatInputElement(editor)) cmuScrollLockFree();
     }
@@ -24716,7 +26197,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const out = fn();
         if (ref?.isConnected && !ref.hasAttribute('data-cmu-fold')) {
             const d = ref.getBoundingClientRect().top - y;
-            if (Math.abs(d) >= 1) sc.scrollTop += d;
+            if (Math.abs(d) >= 1 && !cmuScrollBusy(sc)) CMU_READING.write(sc, sc.scrollTop + d);
         }
         return out;
     }
@@ -24762,6 +26243,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         cmuRsSync();
     }
     function cmuFoldSync() {
+        CMU_READING.sync();
         const st = cmuFoldState();
         if (!cmuFoldWanted()) {
             cmuScrollLockDetach();
@@ -26255,7 +27737,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     function checkRouteChange() {
         if (routeKey === location.href)
             return;
+        const changedRoom = new URL(routeKey || location.href, location.href).pathname !== location.pathname;
         routeKey = location.href;
+        if (changedRoom) {
+            cmuResetMessageTools(); CMU_READING.reset(); cmuScrollLockDetach();
+            cmuSyncMessageTools(); CMU_READING.sync();
+        }
         cmuComposerTools.reset();
         refreshModeNotes();
         closeCompactModelPicker({ closeNative: false });
@@ -27436,6 +28923,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 clone.style.setProperty('transition', 'none', 'important');
                 clone.style.setProperty('pointer-events', 'none', 'important');
                 clone.style.setProperty('caret-color', 'transparent', 'important');
+                if (node.hasAttribute('data-cqa-controls')) clone.style.setProperty('opacity', '0', 'important');
                 if (/^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName)) {
                     clone.textContent = node.tagName === 'SELECT' ? node.selectedOptions[0]?.textContent || '' : node.value;
                     clone.style.setProperty('white-space', 'pre-wrap', 'important');
@@ -27854,8 +29342,30 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 else owner.host.style.removeProperty(prop);
             }
         }
+        function owns(sc) {
+            return !!sc && (S.transcript?.port === sc || (S.returning?.port === sc && performance.now() <= S.returning.until));
+        }
+        function cancelFollow(ms, direction) {
+            S.returning = null; S.beforeKeyboard = null;
+            const t = S.transcript;
+            if (!t) return;
+            t.follow = direction !== 'top'; t.anchor = null; t.followReason = 'explicit-' + direction;
+            t.userUntil = 0; t.jumpUntil = performance.now() + ms; t.lastMove = null;
+        }
+        function yielding(t) {
+            return !t.port.isConnected || performance.now() < t.userUntil || performance.now() < t.jumpUntil ||
+                CMU_READING.manual() || CMU_READING.editing() || CMU_READING.restoring();
+        }
         function scrollTranscript(t, value) {
-            t.port.scrollTop = value;
+            if (yielding(t) || Math.abs(t.port.scrollTop - value) < 2) return;
+            const now = performance.now();
+            // Ignore the same clamped correction and a short pair of opposite sub-line corrections.
+            const move = { from: t.port.scrollTop, to: value, at: now }, prev = t.lastMove;
+            if (prev && now - prev.at < 120 &&
+                ((Math.abs(prev.to - value) < 1 && Math.abs(prev.from - move.from) < 1) ||
+                (Math.abs(prev.from - value) < 1 && Math.abs(prev.to - move.from) < 1 && Math.abs(value - move.from) < 8))) return;
+            t.lastMove = move;
+            CMU_READING.write(t.port, value);
             t.written = t.port.scrollTop;
         }
         function preserveAnchor(t, anchor) {
@@ -27885,12 +29395,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const behavior = t.styles.get('scroll-behavior');
             if (behavior) restoreStyles({ host: t.host, styles: new Map([['scroll-behavior', behavior]]) });
             t.port.removeAttribute('data-cmu-keyboard-transcript');
-            if (!S.disposed) S.returning = { ...t, anchor: t.follow ? null : readAnchor(t), until: performance.now() + 1100 };
+            if (!S.disposed && !yielding(t)) S.returning = { ...t, anchor: t.follow ? null : readAnchor(t),
+                until: performance.now() + 1100, corrections: 0 };
         }
         function reconcileReturn() {
             const t = S.returning;
             if (!t) return;
-            if (performance.now() > t.until || !t.port.isConnected || !t.main.isConnected || S.transcript) {
+            if (performance.now() > t.until || yielding(t) || !t.main.isConnected || S.transcript || t.corrections >= 3) {
                 S.returning = null; return;
             }
             const previous = { value: t.port.style.getPropertyValue('scroll-behavior'), priority: t.port.style.getPropertyPriority('scroll-behavior') };
@@ -27904,6 +29415,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (Math.abs(delta) > 1) scrollTranscript(t, t.port.scrollTop + delta / transcriptScale(t));
                 }
             } else preserveAnchor(t, t.anchor);
+            t.corrections++;
             if (previous.value) t.port.style.setProperty('scroll-behavior', previous.value, previous.priority);
             else t.port.style.removeProperty('scroll-behavior');
         }
@@ -27927,21 +29439,22 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             };
             listenHere(t.document ? document : t.port, 'scroll', () => {
                 if (S.transcript !== t || Math.abs(t.port.scrollTop - t.written) < 2) return;
-                const last = latestMessage(messages(t.main));
-                const gap = last ? Math.abs(last.getBoundingClientRect().bottom - t.end) : Infinity;
-                const nearEnd = atEnd(t) || gap < 48;
-                if (performance.now() < t.userUntil) {
-                    t.follow = nearEnd;
-                    t.followReason = nearEnd ? 'user-at-end' : 'user-reading';
-                } else if (nearEnd) t.follow = true;
-                // Browser focus scrolling and native resize callbacks are not a
-                // request to read older history. Keep following through those changes.
-                t.anchor = t.follow ? null : readAnchor(t); t.written = t.port.scrollTop;
-                if (t.follow) schedule();
+                const manual = performance.now() < t.userUntil || CMU_READING.manual();
+                if (manual) {
+                    t.follow = atEnd(t) && !CMU_READING.locked(t.port);
+                    t.followReason = t.follow ? 'user-at-end' : 'user-reading';
+                    t.anchor = t.follow ? null : readAnchor(t);
+                    t.lastMove = null;
+                } else if (t.followReason === 'explicit-top') {
+                    t.anchor = readAnchor(t);
+                }
+                t.written = t.port.scrollTop;
             });
             // While a finger/wheel is moving the history, do not pull it back down.
             const intent = event => {
-                if (!editable(event.target) && !S.host?.contains(event.target)) t.userUntil = performance.now() + 1200;
+                if (!editable(event.target) && !S.host?.contains(event.target)) {
+                    t.userUntil = performance.now() + 700; t.jumpUntil = 0; t.lastMove = null;
+                }
             };
             listenHere(t.port, 'pointerdown', intent);
             listenHere(t.port, 'touchstart', intent);
@@ -27951,7 +29464,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (!editable(event.target) && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(event.key)) intent(event);
             });
             listenHere(t.main, 'load', schedule, true);
-            t.mutation = new MutationObserver(schedule);
+            t.mutation = new MutationObserver(records => {
+                if (S.transcript !== t) return;
+                if (records.some(record => {
+                    if (S.host?.contains(record.target)) return false;
+                    const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+                    if (node?.closest?.(messageSelector + ',.wrtn-markdown')) return true;
+                    return [ ...(record.addedNodes || []), ...(record.removedNodes || []) ].some(el =>
+                        el.nodeType === 1 && (el.matches(messageSelector) || el.querySelector(messageSelector)));
+                })) { t.dirty = true; schedule(); }
+            });
             t.mutation.observe(t.main, { childList: true, subtree: true, characterData: true });
             if (typeof ResizeObserver === 'function') {
                 t.resize = new ResizeObserver(schedule);
@@ -27973,6 +29495,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function syncTranscript(v) {
             if (!S.host || !S.input) return;
+            options.onLayout?.();
             let t = S.transcript;
             if (t && (!t.port.isConnected || !t.main.contains(S.input))) { releaseTranscript(); t = null; }
             if (!t) { startTranscript(S.input); t = S.transcript; }
@@ -27981,9 +29504,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // Include native toolbars just above the painted input box.
             const end = t.nativeFit || automatic() ? box.top - t.endGap : Math.min(box.top, host.top) - 8;
             const rect = t.port.getBoundingClientRect(), scale = transcriptScale(t);
-            const anchor = !t.follow ? t.anchor || readAnchor(t) : null;
+            if (t.follow && CMU_READING.locked(t.port) && !CMU_READING.restoring()) {
+                t.follow = false; t.followReason = 'user-reading'; t.anchor = readAnchor(t);
+            }
+            const anchor = !t.follow ? t.anchor?.node?.isConnected ? t.anchor : readAnchor(t) : null;
             t.end = end;
-            const last = latestMessage(messages(t.main));
+            const last = !t.dirty && t.lastObserved?.isConnected ? t.lastObserved : latestMessage(messages(t.main));
+            t.dirty = false;
             if (t.resize && last !== t.lastObserved) {
                 if (t.lastObserved) t.resize.unobserve(t.lastObserved);
                 if (last) t.resize.observe(last);
@@ -28025,7 +29552,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (Math.abs(delta) > 1) scrollTranscript(t, t.port.scrollTop + delta / scale);
                 }
             } else preserveAnchor(t, anchor);
-            t.anchor = t.follow ? null : readAnchor(t);
+            t.anchor = t.follow ? null : anchor;
             t.written = t.port.scrollTop;
         }
         function findContext(input) {
@@ -28433,7 +29960,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }, true);
         listen(document, 'wheel', cancelReturnForGesture);
         listen(document, 'touchmove', cancelReturnForGesture);
-        listen(document, 'input', () => { releaseMotion('typing'); if (S.host) schedule(); }, true);
+        listen(document, 'input', () => {
+            releaseMotion('typing');
+            // ResizeObserver handles real line growth. IME composition/counter updates alone are not resizes.
+            if (S.host && !S.resize) schedule();
+        }, true);
         listen(document, 'compositionstart', () => releaseMotion('typing'), true);
         listen(document, 'wheel', () => releaseMotion('gesture'));
         listen(document, 'touchmove', () => releaseMotion('gesture'));
@@ -28470,7 +30001,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const context = input && (S.host?.isConnected && S.box?.contains(input) ? { host: S.host, box: S.box } : findContext(input));
             return context ? { ...context, viewport: viewport(false) } : null;
         }
-        return { sync, schedule, reset, report, calibration, placement, view: (calibrated = true) => viewport(calibrated && !!options.enabled?.()), dispose() {
+        return { sync, schedule, reset, owns, cancelFollow, report, calibration, placement, view: (calibrated = true) => viewport(calibrated && !!options.enabled?.()), dispose() {
             if (S.disposed) return;
             S.disposed = true; reset();
             S.dockCss?.remove(); S.dockCss = null;
@@ -28479,6 +30010,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         } };
     }
     const CMU_KEYBOARD_COMPOSER = cmuCreateKeyboardComposer({
+        onLayout: CMU_COVER.schedule,
         version: VERSION,
         nativeResize: () => /Android/i.test(navigator.userAgent),
         mode: () => settings.keyboardComposerMode === 'manual' ? 'manual' : 'auto',
@@ -35262,6 +36794,18 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
             if (panel) cmuSyncTabDots(panel);
             ensureInlineBlocks();
         }
+        let toolsChanged = false;
+        for (const key of ['wrapMessageText', 'quickMessageCopy', 'quickMessageDelete', 'failedDeleteRepair', 'restoreReading', 'editCaretGuard', 'scrollLock']) {
+            if (settings[key] === saved[key]) continue;
+            toolsChanged = true; settings[key] = saved[key];
+            const control = document.getElementById(ID.panel)?.querySelector('[data-key="' + key + '"]');
+            if (control) syncQToggleElement(control, saved[key]);
+        }
+        if (toolsChanged) {
+            applyState();
+            const panel = document.getElementById(ID.panel);
+            if (panel) cmuSyncTabDots(panel);
+        }
         settings.notifyAttend = saved.notifyAttend; settings.notifyAttendAuto = saved.notifyAttendAuto;
         cmuAttendSync(); cmuNoteAttendRender();
     });
@@ -38116,7 +39660,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4175_BOOT_PENDING__;
+        delete page.__CMU_4180_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
