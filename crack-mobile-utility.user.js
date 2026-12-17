@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.1
+// @version      4.18.2
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.1' || page.__CMU_4181_BOOT_PENDING__) return;
-    page.__CMU_4181_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.2' || page.__CMU_4182_BOOT_PENDING__) return;
+    page.__CMU_4182_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.1';
+    const VERSION = '4.18.2';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -5911,58 +5911,133 @@ function cmuMain() {
         cmuListen(window.visualViewport,'scroll',dismiss);
         cmuListen(document,'visibilitychange',dismiss);
         cmuListen(document,'scroll',()=>{if(picker)dismiss();},true);
+        // Native floating jumps can be mounted outside the form, including over
+        // the middle of a tall editor. Track possible arrows, never the whole page on resize.
+        const jumpSel='button,[role=button]';
+        const jumps=new Map();
+        let draft=null, jumpResize=null, jumpFrame=0;
+        function forgetJump(b){
+            jumps.get(b)?.disconnect();
+            if(jumps.delete(b)){
+                jumpResize?.unobserve(b);
+                if(!jumps.size)jumpResize?.disconnect();
+            }
+            if(b?.hasAttribute('data-cmu-chat-jump'))b.removeAttribute('data-cmu-chat-jump');
+        }
+        function checkJumps(){
+            if(!shell?.isConnected||!isChatRoomPath()||settings.enabled===false)return;
+            for(const b of jumps.keys())markJump(b);
+        }
+        function queueJumps(){
+            if(jumps.size&&!jumpFrame&&!document.hidden)jumpFrame=requestAnimationFrame(()=>{jumpFrame=0;checkJumps();});
+        }
+        function trackJump(b){
+            // Only controls whose identity depends on geometry need size observers.
+            if(!jumps.has(b)){
+                // Some mobile layouts only move the button via inline styles.
+                // Do not watch style or class changes across the whole site.
+                const motion=typeof MutationObserver==='function'?new MutationObserver(()=>markJump(b)):null;
+                motion?.observe(b,{subtree:true,attributes:true,attributeFilter:['style','class','transform']});
+                jumps.set(b,motion);
+            }
+            if(!jumpResize && typeof ResizeObserver==='function' && typeof cmuSharedResizeClient==='function')
+                jumpResize=cmuSharedResizeClient(checkJumps);
+            jumpResize?.observe(shell);
+            if(draft && draft!==shell)jumpResize?.observe(draft);
+            jumpResize?.observe(b);
+        }
+        function jumpPosition(b,known){
+            trackJump(b);
+            const rect=b.getBoundingClientRect(), host=shell.getBoundingClientRect();
+            if(rect.width<15||rect.width>65||rect.height<15||rect.height>65||
+                Math.abs(rect.right-host.right)>68)return false;
+            if(rect.bottom>=host.top-115 && rect.top<=host.top+54)return true;
+            // Do not extend the top band across the entire action row. Only
+            // include an arrow actually over the right edge of the draft.
+            if(!draft?.isConnected||!shell.contains(draft))return false;
+            const viewport=typeof cmuDraftViewport==='function'?cmuDraftViewport(draft,shell):draft;
+            const area=viewport.getBoundingClientRect(), y=rect.top+rect.height/2;
+            if(y<Math.max(host.top,area.top)-2||y>Math.min(host.bottom,area.bottom)+2||
+                rect.left>area.right+4||rect.right<area.right-62)return false;
+            if(known)return true;
+            for(let p=b;p&&p!==shell&&p!==document.body;p=p.parentElement){
+                if(/^(absolute|fixed|sticky)$/.test(getComputedStyle(p).position))return true;
+            }
+            return false;
+        }
+        function jumpDirection(b){
+            if(!shell?.isConnected||!b?.isConnected || settings.enabled===false ||
+                (b.tagName!=='BUTTON' && b.getAttribute('role')!=='button') ||
+                b.closest('#crack-ai-panel,#wish-rp-root,#rpcm-overlay,#cmu-settings-panel,#cmw-tool-picker,[role=menuitem]') ||
+                b.closest(skip+', [data-state="open"],[aria-haspopup],[aria-expanded],[aria-controls],[data-cmu-native-tool],[data-radix-popper-content-wrapper],[role=toolbar],[contenteditable="true"],[contenteditable="plaintext-only"]') ||
+                b.matches('[type=submit],[type=reset],[data-cmu-composer-button],[data-model]') ||
+                b.closest('main,[role=main]')!==shell.closest('main,[role=main]') && b.closest('main,[role=main]'))return null;
+            const hint=hints(b).replace(/[-_]+/g,' ');
+            let dir=/맨\s*위|최상단|대화\s*처음|위로\s*(이동|스크롤)|scroll\s*(?:to\s*)?(?:top|up)|jump\s*to\s*start/i.test(hint)?'top':
+                /맨\s*(?:아래|밑)|최하단|최신\s*(메시지|대화)|아래로\s*(이동|스크롤)|scroll\s*(?:to\s*)?(?:bottom|down)|jump\s*to\s*end/i.test(hint)?'bottom':'';
+            if(dir){
+                if(!b.closest('main,[role=main]')&&!shell.contains(b)){
+                    trackJump(b);
+                    const r=b.getBoundingClientRect(), host=shell.getBoundingClientRect();
+                    if(!r.width||!r.height||((Math.abs(r.right-host.right)>68||Math.abs(r.bottom-host.top)>130)&&!jumpPosition(b,true)))return '';
+                }
+                return dir;
+            }
+            if(b.textContent.trim() || b.querySelectorAll('svg').length!==1 ||
+                /전송|보내기|정지|중지|중단|모델|메뉴|펼치기|접기|선택|첨부|설정|(?:^|\s)(?:send|stop|model|menu|expand|collapse|select|settings)(?:\s|$)/i.test(hint))return null;
+            const glyph=b.querySelector('svg path,svg polyline,svg polygon');
+            if(!glyph||b.querySelectorAll('svg path,svg polyline,svg polygon,svg rect,svg circle,svg line').length!==1)return null;
+            const d=(glyph.getAttribute('d')||glyph.getAttribute('points')||'').replace(/[,\s]+/g,' ').trim();
+            const known=/^M\s*20\.09\s+8\.3\s*(?:L\s*)?12\s+16\.4/.test(d);
+            if(!known && (d.length>220 || /[aAcCqQsStT]/.test(d) && d.length>120))return null;
+            if(!known){
+                // Only a simple V or inverted V. Reject circles, model glyphs and other controls.
+                try{
+                    const box=glyph.getBBox(), len=glyph.getTotalLength();
+                    if(!box.width||!len){trackJump(b);return '';}
+                    if(box.height/box.width<.28||box.height/box.width>.80)return null;
+                    let top=0,bottom=0,mid=0;
+                    for(let i=0;i<=28;i++){
+                        const p=glyph.getPointAtLength(len*i/28);
+                        const dx=Math.abs((p.x-box.x)/box.width-.5),dy=(p.y-box.y)/box.height;
+                        if(dx>.34){if(dy<.44)top++;if(dy>.56)bottom++;}
+                        if(dx<.12)mid+=dy-.5;
+                    }
+                    if(!((top>=5&&bottom===0&&mid>.35)||(bottom>=5&&top===0&&mid<-.35)))return null;
+                    dir=top?'bottom':'top';
+                }catch{return null;}
+            }else dir='bottom';
+            if(!jumpPosition(b,known))return '';
+            // Some versions rotate the down icon to point up.
+            try{if(glyph.getScreenCTM?.()?.d<0)dir=dir==='bottom'?'top':'bottom';}catch{}
+            return dir;
+        }
+        function markJump(b){
+            // null = a different control; an empty direction can be a zero-size
+            // or still-moving jump. Only those candidates need another measurement.
+            const dir=jumpDirection(b);
+            if(dir==null){forgetJump(b);return '';}
+            if(dir){
+                if(b.dataset.cmuChatJump!==dir)b.dataset.cmuChatJump=dir;
+            }else if(b.hasAttribute('data-cmu-chat-jump'))b.removeAttribute('data-cmu-chat-jump');
+            return dir;
+        }
         function afterArrowMotion(e){
-            const b=e.target?.closest?.('button,[role=button]');
-            if(b && !b.closest(skip) && !b.hasAttribute('data-cmu-chat-jump') && isChatRoomPath()) markJump(b);
+            const b=e.target?.closest?.(jumpSel);
+            if(b && !b.closest(skip) && isChatRoomPath())markJump(b);
+            else if(e.target===shell||e.target===draft)queueJumps();
         }
         cmuListen(document,'transitionend',afterArrowMotion,true);
         cmuListen(document,'animationend',afterArrowMotion,true);
-
-        // The site's two floating jumps mount independently, sometimes outside the form.
-        const jumpSel='button,[role=button]';
-        function markJump(b){
-            if(!shell?.isConnected || !b?.isConnected || b.matches('[data-cmu-chat-jump]') ||
-                b.closest('#crack-ai-panel,#wish-rp-root,#rpcm-overlay,#cmu-settings-panel,#cmw-tool-picker,[role=menuitem]') ||
-                b.closest(skip+', [data-state="open"],[aria-haspopup], [data-cmu-native-tool], [data-radix-popper-content-wrapper]') ||
-                b.closest('main,[role=main]')!==shell.closest('main,[role=main]') && b.closest('main,[role=main]'))return;
-            const hint=hints(b).replace(/[-_]+/g,' ');
-            let dir=/맨\s*위|최상단|대화\s*처음|위로\s*(이동|스크롤)|scroll\s*(?:to\s*)?(?:top|up)|jump\s*to\s*start/i.test(hint)?'top':
-                /맨\s*아래|최하단|최신\s*(메시지|대화)|아래로\s*(이동|스크롤)|scroll\s*(?:to\s*)?(?:bottom|down)|jump\s*to\s*end/i.test(hint)?'bottom':'';
-            if(!dir){
-                if(b.textContent.trim()||b.querySelectorAll('svg').length!==1)return;
-                const glyph=b.querySelector('svg path,svg polyline,svg polygon');
-                if(!glyph||b.querySelectorAll('svg path,svg polyline,svg polygon,svg rect,svg circle,svg line').length!==1)return;
-                const d=(glyph.getAttribute('d')||glyph.getAttribute('points')||'').replace(/[, ]+/g,' ').trim();
-                const known=/^M20\.09 8\.3 12 16\.4/.test(d);
-                if(!known && (d.length>220 || /[aAcCqQsStT]/.test(d) && d.length>120))return;
-                const r=b.getBoundingClientRect(), host=shell.getBoundingClientRect();
-                if(r.width<15||r.width>65||r.height<15||r.height>65 ||
-                    Math.abs(r.right-host.right)>68 || r.bottom<host.top-115 || r.top>host.top+54)return;
-                if(!known){
-                    // Only a simple V or inverted V. Reject circles, model glyphs and other controls.
-                    const rect=glyph.getBoundingClientRect();
-                    if(!rect.width||rect.height/rect.width<.28||rect.height/rect.width>.80)return;
-                    try{
-                        const box=glyph.getBBox(), len=glyph.getTotalLength();
-                        let top=0,bottom=0,mid=0;
-                        for(let i=0;i<=28;i++){
-                            const p=glyph.getPointAtLength(len*i/28);
-                            const dx=Math.abs((p.x-box.x)/box.width-.5),dy=(p.y-box.y)/box.height;
-                            if(dx>.34){if(dy<.44)top++;if(dy>.56)bottom++;}
-                            if(dx<.12)mid+=dy-.5;
-                        }
-                        if(!((top>=5&&bottom===0&&mid>.35)||(bottom>=5&&top===0&&mid<-.35)))return;
-                        dir=top?'bottom':'top';
-                    }catch{return;}
-                }else dir='bottom';
-                // Some site versions draw the up arrow by rotating the down glyph.
-                try{if(glyph.getScreenCTM?.()?.d<0)dir=dir==='bottom'?'top':'bottom';}catch{}
-            }else if(!b.closest('main,[role=main]')&&!shell.contains(b)){
-                const r=b.getBoundingClientRect(), host=shell.getBoundingClientRect();
-                if(Math.abs(r.right-host.right)>68||Math.abs(r.bottom-host.top)>130)return;
-            }
-            // Visibility preserves the site's positioning, refs and animation geometry.
-            b.dataset.cmuChatJump=dir;
+        cmuListen(window,'resize',queueJumps,{passive:true});
+        cmuListen(window.visualViewport,'resize',queueJumps,{passive:true});
+        cmuListen(window.visualViewport,'scroll',queueJumps,{passive:true});
+        function updateJump(target){
+            if(!shell?.isConnected||!isChatRoomPath()||settings.enabled===false)return;
+            const b=target?.closest?.('button,[role=button],[data-cmu-chat-jump]');
+            if(!b)return;
+            if(!b.matches(jumpSel))forgetJump(b);
+            else if(b.hasAttribute('data-cmu-chat-jump')||jumps.has(b)||!b.closest(skip))markJump(b);
         }
         function scanJump(node){
             if(!shell?.isConnected||!node?.isConnected||!isChatRoomPath()||settings.enabled===false||node.closest?.('[data-message-group-id],.wrtn-markdown'))return;
@@ -5974,8 +6049,9 @@ function cmuMain() {
             if(!isChatRoomPath()||!settings.chatJumpIcons)return;
             cmuScrollLockFree(dir==='bottom'?2500:450, dir);
             if(dir==='top'&&CMU_FOLD?.count){CMU_FOLD.reading=true;cmuUnfoldAll();}
+            checkJumps();
             const original=Array.from(document.querySelectorAll('[data-cmu-chat-jump="'+dir+'"]')).find(b=>
-                !b.matches(':disabled,[aria-disabled=true],[aria-hidden=true]')&&b.getClientRects().length);
+                b.isConnected&&markJump(b)===dir&&!b.matches(':disabled,[aria-disabled=true],[aria-hidden=true]')&&b.getClientRects().length);
             if(original) {original.click();return;}
             const area=shell?.closest('main,[role=main]')||document.querySelector('main');
             const msg=area?.querySelector('[data-message-group-id],.wrtn-markdown');
@@ -5989,9 +6065,11 @@ function cmuMain() {
         }
         function bind(input,toolbar){
             const host=findComposerShell(input);
-            if(shell!==host){
+            if(shell!==host||input!==draft){
                 shell?.removeAttribute('data-cmu-heart-host');
                 shell=host;
+                jumpResize?.disconnect(); draft=input;
+                checkJumps();
                 if(shell){
                     shell.setAttribute('data-cmu-heart-host',settings.classicComposerControls?'classic':'top');
                     scanJump(document);
@@ -6014,12 +6092,15 @@ function cmuMain() {
         }
         function reset(){
             if(scan)cancelAnimationFrame(scan);scan=0;
+            if(jumpFrame)cancelAnimationFrame(jumpFrame);
+            jumpFrame=0; draft=null; jumpResize?.disconnect();
+            for(const b of jumps.keys())forgetJump(b);
             clear();shell?.removeAttribute('data-cmu-heart-host');shell?.removeAttribute('data-cmu-draft-scrolled');shell=scope=null;
             cmuSyncBarExtras(null);
             document.documentElement.removeAttribute('data-cmu-show-native-arrows');
             document.querySelectorAll('[data-cmu-chat-jump]').forEach(b=>b.removeAttribute('data-cmu-chat-jump'));
         }
-        return {bind,change,reset,jump,scanJump};
+        return {bind,change,reset,jump,scanJump,updateJump};
     })();
     function cmuBarExtras(){
         const box=document.createElement('div');
@@ -6060,7 +6141,10 @@ function cmuMain() {
     }
 
     addStyle(`
-        html:not([data-cmu-show-native-arrows]) body [data-cmu-chat-jump] { visibility:hidden!important; opacity:0!important; pointer-events:none!important; }
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-chat-jump],
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-chat-jump] * {
+          visibility:hidden!important; opacity:0!important; pointer-events:none!important; transition:none!important;
+        }
         html body button[data-cmu-native-tool="off"],html body #cmu-toolbar-wrapper:empty { display:none!important; }
         html body button[data-cmu-native-tool="main"] { pointer-events:auto!important; touch-action:manipulation!important; user-select:none!important; -webkit-touch-callout:none; -webkit-user-select:none!important; }
         button[data-cmu-choosing] { box-shadow:0 0 0 2px #74d5c494!important; }
@@ -21209,6 +21293,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (CMU_DOM_ROUTER.fullResume) {
                 CMU_DOM_ROUTER.fullResume = false;
                 invalidateCmuChatInputCache();
+                cmuComposerTools.scanJump(document);
                 scheduleInject('visible-resume');
             }
         }
@@ -26945,6 +27030,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const attributeFilter = ['aria-checked', 'data-state', 'aria-hidden', 'hidden', 'placeholder', 'aria-label'];
         if (settings.pauseAnimatedThumbs || settings.nativeModelFilter || settings.hideInputModelButton || settings.dashboardSidebar)
             attributeFilter.push('src', 'srcset', 'alt', 'title', 'data-testid', 'data-icon', 'data-tooltip', 'type', 'role', 'aria-haspopup', 'href', 'xlink:href', 'd');
+        // React can swap a chevron or reuse the button without mounting a new node.
+        if (isChatRoomPath() && settings.enabled !== false) {
+            for (const attr of ['d','points','role','title','type','aria-haspopup','aria-expanded','aria-controls','data-icon','data-testid'])
+                if (!attributeFilter.includes(attr)) attributeFilter.push(attr);
+        }
         const key = attributeFilter.join(',') + ':' + String(cmuMessageTextWorkWanted());
         if (CMU_DOM_WATCH.attributeKey === key)
             return;
@@ -26997,6 +27087,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     continue;
                 const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
                 if (mutation.type === 'attributes') {
+                    if (target?.matches('button,[role=button],[data-cmu-chat-jump],svg,path,polygon,polyline') &&
+                        !target.closest('[data-message-group-id],.wrtn-markdown'))
+                        cmuComposerTools.updateJump(target);
                     if(mutation.attributeName==='aria-hidden'&&rsInlineHost&&target?.contains(rsInlineHost))scheduleRsPlacement();
                     if (cmuNodeTouchesProfileDialog(target)) { CMU_DOM_ROUTER.profileManagerDirty = true; dirty = true; }
                     if (target?.matches('[role="dialog"], [aria-modal="true"], textarea') || target?.closest('[role="dialog"], [aria-modal="true"]')) {
@@ -27023,6 +27116,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 }
                 if (cmuMutationOwnedOnly(mutation))
                     continue;
+                if (mutation.removedNodes.length && target?.closest?.('[data-cmu-chat-jump]'))
+                    cmuComposerTools.updateJump(target);
                 if (target?.closest(CMU_ROUTER_POPUP_SELECTOR)) {
                     CMU_DOM_ROUTER.popupDirty = true; dirty = true;
                 }
@@ -39890,7 +39985,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4181_BOOT_PENDING__;
+        delete page.__CMU_4182_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
