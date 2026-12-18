@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.2
+// @version      4.18.3
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.2' || page.__CMU_4182_BOOT_PENDING__) return;
-    page.__CMU_4182_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.3' || page.__CMU_4183_BOOT_PENDING__) return;
+    page.__CMU_4183_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.2';
+    const VERSION = '4.18.3';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -5916,7 +5916,72 @@ function cmuMain() {
         const jumpSel='button,[role=button]';
         const jumps=new Map();
         let draft=null, jumpResize=null, jumpFrame=0;
+        // A hidden button can still have a hit-testable parent over the draft.
+        // Labelled buttons may never enter the geometry tracker (jumps).
+        const markedJumps=new Set(), jumpLayers=new Set();
+        const layerAttrs=['role','tabindex','contenteditable','onclick','aria-haspopup','aria-expanded',
+            'aria-controls','data-state','data-action','class','style'];
+        const interactiveLayer='[role]:not([role="presentation"]):not([role="none"]),[tabindex],[contenteditable],'+
+            '[onclick],[aria-haspopup],[aria-expanded],[aria-controls],[data-state="open"],[data-action]';
+        let layerObserver=null, layersPending=false;
+        function clearJumpLayers(){
+            layerObserver?.disconnect();
+            for(const p of jumpLayers)p.removeAttribute('data-cmu-jump-layer');
+            jumpLayers.clear();
+        }
+        function queueJumpLayers(){
+            if(layersPending||typeof MutationObserver!=='function')return;
+            layersPending=true;
+            Promise.resolve().then(syncJumpLayers);
+        }
+        function syncJumpLayers(){
+            layersPending=false;
+            if(!shell?.isConnected||!markedJumps.size||!isChatRoomPath()||settings.enabled===false){
+                clearJumpLayers();
+                return;
+            }
+            if(!layerObserver)layerObserver=new MutationObserver(queueJumpLayers);
+            layerObserver.disconnect();
+            const candidates=new Set(), next=new Set();
+            for(const b of markedJumps){
+                if(!b.isConnected){forgetJump(b);continue;}
+                // Only walk plain containers belonging to this arrow. Never watch
+                // the page, form, editor, or the text and controls of other tools.
+                let p=b.parentElement;
+                for(let i=0;i<6&&p&&p!==shell&&p.matches('div,span');i++,p=p.parentElement){
+                    if(candidates.has(p)||p.contains(draft)||p.matches(skip))break;
+                    candidates.add(p);
+                    layerObserver.observe(p,{childList:true,attributes:true,attributeFilter:layerAttrs});
+                }
+            }
+            // Work from the buttons out. All branches must lead to marked jumps.
+            // Direct text nodes can change without a childList mutation.
+            function dedicated(p){
+                if(markedJumps.has(p)||next.has(p))return true;
+                if(!candidates.has(p)||p.matches(interactiveLayer)||p.onclick||!p.childElementCount)return false;
+                for(const n of p.childNodes){
+                    if(n.nodeType===3){
+                        layerObserver.observe(n,{characterData:true});
+                        if(n.textContent.trim())return false;
+                    }else if(n.nodeType===1&&!dedicated(n))return false;
+                }
+                next.add(p);
+                return true;
+            }
+            for(const p of candidates)dedicated(p);
+            for(const p of jumpLayers)if(!next.has(p))p.removeAttribute('data-cmu-jump-layer');
+            jumpLayers.clear();
+            for(const p of next){
+                if(!p.hasAttribute('data-cmu-jump-layer'))p.setAttribute('data-cmu-jump-layer','');
+                jumpLayers.add(p);
+            }
+        }
+        function pruneJumps(){
+            for(const b of markedJumps)if(!b.isConnected)forgetJump(b);
+            for(const b of jumps.keys())if(!b.isConnected)forgetJump(b);
+        }
         function forgetJump(b){
+            if(markedJumps.delete(b))queueJumpLayers();
             jumps.get(b)?.disconnect();
             if(jumps.delete(b)){
                 jumpResize?.unobserve(b);
@@ -6019,7 +6084,12 @@ function cmuMain() {
             if(dir==null){forgetJump(b);return '';}
             if(dir){
                 if(b.dataset.cmuChatJump!==dir)b.dataset.cmuChatJump=dir;
-            }else if(b.hasAttribute('data-cmu-chat-jump'))b.removeAttribute('data-cmu-chat-jump');
+                markedJumps.add(b);
+                queueJumpLayers();
+            }else{
+                if(markedJumps.delete(b))queueJumpLayers();
+                if(b.hasAttribute('data-cmu-chat-jump'))b.removeAttribute('data-cmu-chat-jump');
+            }
             return dir;
         }
         function afterArrowMotion(e){
@@ -6094,13 +6164,15 @@ function cmuMain() {
             if(scan)cancelAnimationFrame(scan);scan=0;
             if(jumpFrame)cancelAnimationFrame(jumpFrame);
             jumpFrame=0; draft=null; jumpResize?.disconnect();
+            for(const b of markedJumps)forgetJump(b);
             for(const b of jumps.keys())forgetJump(b);
+            clearJumpLayers();
             clear();shell?.removeAttribute('data-cmu-heart-host');shell?.removeAttribute('data-cmu-draft-scrolled');shell=scope=null;
             cmuSyncBarExtras(null);
             document.documentElement.removeAttribute('data-cmu-show-native-arrows');
             document.querySelectorAll('[data-cmu-chat-jump]').forEach(b=>b.removeAttribute('data-cmu-chat-jump'));
         }
-        return {bind,change,reset,jump,scanJump,updateJump};
+        return {bind,change,reset,jump,scanJump,updateJump,pruneJumps};
     })();
     function cmuBarExtras(){
         const box=document.createElement('div');
@@ -6145,6 +6217,7 @@ function cmuMain() {
         html:not([data-cmu-show-native-arrows]) body [data-cmu-chat-jump] * {
           visibility:hidden!important; opacity:0!important; pointer-events:none!important; transition:none!important;
         }
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-jump-layer] { pointer-events:none!important; }
         html body button[data-cmu-native-tool="off"],html body #cmu-toolbar-wrapper:empty { display:none!important; }
         html body button[data-cmu-native-tool="main"] { pointer-events:auto!important; touch-action:manipulation!important; user-select:none!important; -webkit-touch-callout:none; -webkit-user-select:none!important; }
         button[data-cmu-choosing] { box-shadow:0 0 0 2px #74d5c494!important; }
@@ -27150,6 +27223,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 }
                 return true;
             });
+            if(roots.some(node=>!node.isConnected))cmuComposerTools.pruneJumps();
             for (const node of roots) {
                 if (cmuNodeTouchesExternalThemeMarker(node)) {
                     cmuExternalThemeProvider = '';
@@ -39985,7 +40059,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4182_BOOT_PENDING__;
+        delete page.__CMU_4183_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
