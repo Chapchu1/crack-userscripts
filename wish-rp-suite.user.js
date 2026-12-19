@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.133
+// @version      0.5.134
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.134 · 행동과 감정 구분, 원문 대조 중복 절감, 브리지 복귀 확인 */
 /* 0.5.133 · 검증 묶음 통합과 동일 요청 재사용, 승인한 답변을 원문 ID로 안전하게 교정합니다. */
 /* 0.5.132 · 작은 상태 하트의 중심에 글자 수와 관계없이 문구를 맞춥니다. */
 /* 0.5.131 · 상태 하트를 작고 둥글게 다듬고, 긴 상태 문구를 한 줄에 맞춥니다. */
@@ -858,7 +859,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.133'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.134'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -49047,10 +49048,22 @@ scene은 작품 현재 날짜·일차가 원문에 명시된 때만 반환한다
     }
     function status(){const now=Date.now();let cooldownUntil=0,authCooldownUntil=0;for(const c of cooldowns.values())if(c.until>now){cooldownUntil=Math.max(cooldownUntil,c.until);if(c.kind==='auth')authCooldownUntil=Math.max(authCooldownUntil,c.until);}
       return {active:active?1:0,queued:pending.length,cooldownUntil,authCooldownUntil,lastError,label:active?.label||pending[0]?.label||'',retrying:!!pending.some(j=>j.attempt>0),paused:!!cooldownUntil};}
+    // Only an acknowledged bridge job needs a short read-only check after suspension.
+    function executionExpired(job){
+      const now=Date.now();
+      if(now<job.deadline)return false;
+      if(!job.bridgeReadback||job!==active||job.done)return true;
+      if(!job.readbackUntil){
+        job.readbackUntil=now+6500;
+        clearTimeout(job.deadlineTimer);
+        job.deadlineTimer=setTimeout(()=>{if(!job.done)settle(job,timeoutError(job));},6500);
+      }
+      return now>=job.readbackUntil;
+    }
     function valid(job){
       if(job.signal?.aborted||job.abortContext?.aborted)return abortError();
       if(job.shouldRun){try{if(!job.shouldRun())return makeError('방이나 대상이 바뀌어 이전 AI 요청을 취소했습니다.','WISH_STALE');}catch{return makeError('AI 요청 대상을 다시 확인해 주세요.','WISH_STALE');}}
-      if(Date.now()>=job.deadline)return timeoutError(job);return null;
+      if(executionExpired(job))return timeoutError(job);return null;
     }
     function requestTiming(job){
       const now=Date.now(),elapsedMs=Math.max(0,now-job.enqueuedAt);
@@ -49090,11 +49103,16 @@ scene은 작품 현재 날짜·일차가 원문에 명시된 때만 반환한다
         job.waitedMs+=Math.max(0,now-job.waitStartedAt);
         const remainingMs=Math.max(1,job.timeoutMs-job.requestMs);
         job.deadline=now+remainingMs;clearTimeout(job.deadlineTimer);
-        job.deadlineTimer=setTimeout(()=>settle(job,timeoutError(job)),remainingMs);
+        job.bridgeReadback=false;job.readbackUntil=0;
+        job.deadlineTimer=setTimeout(function expire(){
+          if(job.done)return;
+          if(executionExpired(job))settle(job,timeoutError(job));
+          else if(!job.readbackUntil)job.deadlineTimer=setTimeout(expire,Math.max(1,job.deadline-Date.now()));
+        },remainingMs);
         pending.splice(pending.indexOf(job),1);active=job;job.controller=new AbortController();job.attempt++;job.activeStartedAt=now;
         try{job.onStatus?.({phase:job.attempt>1?'retry':'running',attempt:job.attempt,remainingMs:job.deadline-now});}catch{}
         publishStatus();
-        Promise.resolve().then(()=>{const e=valid(job);if(e)throw e;return job.work({signal:job.controller.signal,timeoutMs:Math.max(1,job.deadline-Date.now()),deadline:job.deadline,attempt:job.attempt});}).then(value=>{
+        Promise.resolve().then(()=>{const e=valid(job);if(e)throw e;return job.work({signal:job.controller.signal,timeoutMs:Math.max(1,job.deadline-Date.now()),deadline:job.deadline,attempt:job.attempt,armReadback:()=>{if(!job.done&&job===active)job.bridgeReadback=true;}});}).then(value=>{
           if(job.done)return;const e=valid(job);if(e)return settle(job,e);
           cooldowns.delete(job.key);lastError='';settle(job,null,value);
         },error=>{
@@ -50179,7 +50197,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.133-suite';
+  const SCRIPT_VERSION = '0.5.134-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -51869,6 +51887,28 @@ function normalizeAiKey(value) {
         write(id,{...record,retry:{fp:record.pending.fp,nonce:crypto.randomUUID()},pending:null});
       });
     }
+    function waitForBridgePoll(ms,signal){
+      return new Promise(resolve=>{
+        const doc=typeof document==='undefined'?null:document,win=typeof window==='undefined'?null:window;
+        let timer,done=false;
+        function wake(){
+          if(done)return;
+          done=true;clearTimeout(timer);
+          doc?.removeEventListener?.('visibilitychange',visible);
+          win?.removeEventListener?.('pageshow',wake);
+          win?.removeEventListener?.('online',wake);
+          signal?.removeEventListener?.('abort',wake);
+          resolve();
+        }
+        function visible(){if(!doc.hidden)wake();}
+        timer=setTimeout(wake,ms);
+        doc?.addEventListener?.('visibilitychange',visible);
+        win?.addEventListener?.('pageshow',wake);
+        win?.addEventListener?.('online',wake);
+        signal?.addEventListener?.('abort',wake,{once:true});
+        if(signal?.aborted)wake();
+      });
+    }
     async function generate(cfg,system,user,options={}) {
       const selected=cfg.bridgeModels.find(row=>row.slug===cfg.bridgeModel);
       if (!selected) throw fail('브리지 모델 목록을 조회하고 모델을 선택해 주세요.');
@@ -51889,7 +51929,9 @@ function normalizeAiKey(value) {
       const context=[cfg.bridgeId,room?.chatId||'',room?.activeLogTimeline||'',options.sourceMessageId||'',options.taskKind||'',options.operationLabel||''];
       // Preserve the old lookup key so upgrades recover existing jobs. Only a
       // new submission omits a second verbatim copy of the same output schema.
-      const fp=await hash(JSON.stringify([context,payload]));
+      const freshFp=await hash(JSON.stringify([context,payload]));
+      const prior=options.legacyBridgeInput;
+      const priorFp=prior?await hash(JSON.stringify([context,{...payload,instructions:prior.system+guide.slice(systemText.length),input:prior.prompt}])):'';
       if(schemaText&&systemText.endsWith('\n[응답 스키마]\n'+schemaText))payload.instructions=systemText;
       const chars=payload.instructions.length+payload.input.length;
       const until=Math.min(Number(options.deadline)||Infinity,Date.now()+(Number(options.timeoutMs)||600000));
@@ -51897,6 +51939,9 @@ function normalizeAiKey(value) {
       return locked(cfg.bridgeId,async()=>{
         current();
         let record=journal(cfg.bridgeId);
+        // Adopt only a recorded job for the identical pre-upgrade source, model and scope.
+        const priorKnown=priorFp&&(record.pending?.fp===priorFp||record.retry?.fp===priorFp||GM_getValue(prefix+'completed:'+priorFp,''));
+        const fp=priorKnown&&record.pending?.fp!==freshFp&&record.retry?.fp!==freshFp&&!GM_getValue(prefix+'completed:'+freshFp,'')?priorFp:freshFp;
         const prev=record.pending?.fp===fp?record.pending:null;
         // A later cleanup step can replace the one pending slot. Retain the ID of
         // a successful replacement so revisiting its input finds the paid answer.
@@ -51974,10 +52019,21 @@ function normalizeAiKey(value) {
           if(!['queued','running'].includes(job.status)){
             throw jobFailure(job);
           }
-          const remaining=until-Date.now();if(remaining<=0)throw fail('브리지 대기 시간이 끝났습니다. 다음 실행에서 같은 요청을 확인합니다.');
-          await new Promise(resolve=>setTimeout(resolve,Math.min(delay,remaining)));
-          current();if(Date.now()>=until)throw fail('브리지 응답 대기가 끝났습니다. 같은 요청 번호를 유지합니다.');
-          job=await readJob();delay=Math.min(5000,delay*2);
+          options.armReadback?.();
+          const remaining=until-Date.now();
+          if(remaining>0)await waitForBridgePoll(Math.min(delay,remaining),options.signal);
+          current();
+          if(Date.now()<until){
+            try{job=await readJob();delay=Math.min(5000,delay*2);continue;}
+            catch(error){
+              current();
+              if(!error.bridgeOffline||Date.now()<until)throw error;
+            }
+          }
+          // A suspended tab may wake during a timer or an interrupted poll. One read, no resubmission.
+          const late=await request(link,'/api/jobs/'+jobId,undefined,{signal:options.signal,timeoutMs:5000});
+          current();job=exactJob(late,jobId);
+          if(job.status!=='completed')throw fail('브리지 응답 대기가 끝났습니다. 같은 요청 번호를 유지합니다.');
         }
       }).catch(error=>{
         if(error.bridgeOffline&&options.responseRefiner&&options.bridgeReviewRecovery!==false&&!options.signal?.aborted){
@@ -54199,6 +54255,7 @@ async function callAiProvider(settings,systemPrompt,userPrompt,options={}){
         if(WishRecoveryPolicy.outputReason(outputReason))throw WishRecoveryPolicy.outputError(outputReason);
         return {...result,text:cleanAiGeneratedText(result.text),diagnostic:{provider:cfg.provider,model:getAiSelectedModel(cfg),finishReason:String(outputReason||'')}};
       }catch(error){
+        if(cfg.provider==='gpt-bridge'&&error?.code==='AI_TIMEOUT')error.noAutoRetry=true;
         if(cfg.provider==='gpt-bridge'&&!options.signal?.aborted&&(
           error?.bridgeOffline||error?.bridgeWait?.reason==='connection'||
           /연결 주소와 브리지 로그인|ChatGPT 계정 연결|연결이 끊겼습니다|LOGIN_REQUIRED|invalid_grant|CONNECTION_UNCERTAIN/.test(error?.message||'')
@@ -59671,7 +59728,8 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const requestKey=tidyRecoveryKey(),restoreEpoch=localRestoreEpoch,replay=ExternalReplay.revision(apiChatIdOf(room));
     const width=new Set([...(p.memory?p.mem:[]),...(p.observe?p.obs:[])].map(t=>String(t.key))).size;
     try{
-      const result=await callAiProvider(cfg,system,req.prompt,{taskKind:'extract',bridgeTidy:true,bridgeCanSplit:width>1,responseMimeType:'application/json',responseJsonSchema:req.schema,...options});
+      const wire=memoryWire(system,req.prompt);
+      const result=await callAiProvider(cfg,wire.system,wire.prompt,{taskKind:'extract',bridgeTidy:true,legacyBridgeInput:wire.legacyBridgeInput,bridgeCanSplit:width>1,responseMimeType:'application/json',responseJsonSchema:req.schema,...options});
       const reason=result.diagnostic?.finishReason||result.finishReason;
       if(WishRecoveryPolicy.outputReason(reason))throw WishRecoveryPolicy.outputError(reason);
       const data=WLOG.parseJson(result.text,'기억·인물 정리 응답 해석',result.diagnostic);
@@ -61356,7 +61414,14 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     const terms=[...new Set(String(focus||'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu)||[])].slice(0,160);
     const entries=lanes.flatMap(lane=>all[lane].map((row,index)=>({lane,row,index,score:((text)=>terms.reduce((n,word)=>n+(text.includes(word)?1:0),0))(JSON.stringify(row).normalize('NFKC').toLowerCase())}))).sort((a,b)=>b.score-a.score||a.index-b.index);
     let selected={memory:[],observe:[]};accept(selected,coverage(selected));
-    for(const item of entries){const candidate={memory:[...selected.memory],observe:[...selected.observe]};candidate[item.lane].push(item.row);candidate[item.lane].sort((a,b)=>all[item.lane].indexOf(a)-all[item.lane].indexOf(b));if(accept(candidate,coverage(candidate)))selected=candidate;}
+    const positions={memory:new Map(),observe:new Map()};
+    for(const lane of lanes)all[lane].forEach((row,index)=>{if(!positions[lane].has(row))positions[lane].set(row,index);});
+    for(const {lane,row} of entries){
+      const candidate={memory:[...selected.memory],observe:[...selected.observe]},order=positions[lane];
+      const index=candidate[lane].findIndex(other=>order.get(other)>order.get(row));
+      if(index<0)candidate[lane].push(row);else candidate[lane].splice(index,0,row);
+      if(accept(candidate,coverage(candidate)))selected=candidate;
+    }
     accept(selected,coverage(selected));return selected;
   }
   function bindRepairEvidence(evidence,sourceRows,laneKeys,sentKeys){
@@ -62173,6 +62238,75 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
       seen.add(key);return true;
     });
   }
+  // Transport projection only. Review scope, sources, cursors and stored facts stay canonical.
+  function compactReviewWire(data,canonicalText=null){
+    if(!data||data._empty_fact_lists)return data;
+    const next={...data},fc=data.final_candidate,base=data.read_only_baseline?.observe;
+    const facts=[fc,base].flatMap(v=>Array.isArray(v?.facts)?v.facts:[]);
+    if(facts.length>1){
+      const keys=['keywords','knows','doesNotKnow','suspects','denies','misbelieves','knowsPart','forgot','heardOnly'].filter(k=>
+        facts.every(row=>Array.isArray(row?.[k]))&&facts.some(row=>row[k].length===0));
+      if(keys.length){
+        const prune=v=>({...v,facts:v.facts.map(row=>{
+          const copy={...row};
+          for(const k of keys)if(!row[k].length)delete copy[k];
+          return copy;
+        })});
+        next._empty_fact_lists=keys;
+        if(Array.isArray(fc?.facts))next.final_candidate=prune(fc);
+        if(Array.isArray(base?.facts))next.read_only_baseline={...data.read_only_baseline,observe:prune(base)};
+      }
+    }
+    const history=data.historical_source;
+    if(history){
+      const seen=new Map();
+      if(Array.isArray(data.original_turns))data.original_turns.forEach((row,i)=>{
+        if(row?.key&&!row.same_turn_as)seen.set(JSON.stringify(row),'original_turns:'+i);
+      });
+      next.historical_source={...history};
+      for(const lane of ['memory','observe']){
+        if(!Array.isArray(history[lane]))continue;
+        next.historical_source[lane]=history[lane].map((row,i)=>{
+          if(!row?.key||row.same_turn_as)return row;
+          const canonical=JSON.stringify(row),ref=seen.get(canonical);
+          if(ref&&canonical.length>ref.length+22)return {same_turn_as:ref};
+          if(!ref)seen.set(canonical,lane+':'+i);
+          return row;
+        });
+      }
+    }
+    if(!next._empty_fact_lists&&!history)return data;
+    return JSON.stringify(next).length<(canonicalText||JSON.stringify(data)).length?next:data;
+  }
+  function memoryWire(system,prompt,data=null){
+    const limit=WishMemorySafety.REQUEST_MAX;
+    const rule='\n행동 검증: 같은 시점·행위자·대상의 직접 원문을 우선한다. 특히 USER가 명시한 행동의 방향·강도·부정을 보존한다. 상대가 겁을 먹어도 다정한 행동을 거칠었다고 바꾸지 말고 반대도 같다. 감정·오해·인용·회상은 해당 인물의 관점으로만 기록한다. 근거 없이 의도나 태도를 채우지 않는다.';
+    const add=text=>{
+      const marker=system.indexOf('\n[응답 스키마]\n');
+      return marker<0?system+text:system.slice(0,marker)+text+system.slice(marker);
+    };
+    let projected=prompt,guide='';
+    if(data){
+      const compact=compactReviewWire(data,prompt);
+      if(compact!==data){
+        const decoder='\n입력 표기: _empty_fact_lists가 있으면 final_candidate.facts와 read_only_baseline.observe.facts 각 행에서 열거된 키 중 생략된 값만 []이다. 빈 배열은 무지의 근거가 아니다. historical_source의 same_turn_as는 배열명:0부터 센 위치의 동일 원문이다(original_turns 또는 historical_source 내 memory·observe). 그 위치의 원문 전체를 현재 범위와 시점에서 대조한다. 응답 형식은 바꾸지 않는다.';
+        const candidate=JSON.stringify(compact);
+        if(candidate.length+decoder.length+rule.length<prompt.length){projected=candidate;guide=decoder;}
+      }
+    }
+    // Never trigger another split or cross the bridge instruction limit for an extra hint.
+    const shortRule='\n같은 시점·행위자·대상에 대한 USER 원문을 우선해 행동의 방향·강도·부정을 지키고 감정·오해와 사실을 구별한다.';
+    for(const hint of [rule,shortRule]){
+      if(system.length+hint.length+guide.length>100000||system.length+projected.length+guide.length+hint.length>limit)continue;
+      return {system:add(hint+guide),prompt:projected,legacyBridgeInput:{system,prompt}};
+    }
+    if(guide)return memoryWire(system,prompt);
+    return {system,prompt};
+  }
+  function callUnifiedMemory(cfg,system,prompt,options){
+    const wire=memoryWire(system,prompt);
+    return callAiProvider(cfg,wire.system,wire.prompt,{...options,legacyBridgeInput:wire.legacyBridgeInput});
+  }
   async function reviewDraftBatch(room,cog,packs,packets,index,threadContext=[],historyContext=null,beforeRetry=null,maxPackets=null,priorDecision=null,reuse=null){
     let group=groupDraftReviewPackets(packets,index,Number.isSafeInteger(maxPackets)&&maxPackets>0?maxPackets:Infinity);
     let outputLimited=false,reviewOutputRetried=false;
@@ -62308,19 +62442,30 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
       data.final_candidate.memory_events=selected.events;data.final_candidate.event_index=selected.index;data.final_candidate.event_scope=selected.scope;
     }
     if(historyContext){
+      // Exact JSON size, counting the immutable candidate just once per review.
+      const historyBase=system.length+JSON.stringify({...data,historical_source:null,historical_source_coverage:null}).length-8;
+      const sizes=new Map(),emptyRows=JSON.stringify({memory:[],observe:[]}).length;
+      const laneSize=rows=>{
+        let length=Math.max(0,rows.length-1); // commas inside the array
+        for(const row of rows){
+          if(!sizes.has(row))sizes.set(row,JSON.stringify(row).length);
+          length+=sizes.get(row);
+        }
+        return length;
+      };
       const selected=selectHistoricalRows(historyContext,JSON.stringify(historyContext.focus||data.final_candidate),(rows,coverage)=>{
-        data.historical_source=rows;data.historical_source_coverage=coverage;return system.length+JSON.stringify(data).length<=WishMemorySafety.REQUEST_MAX;
+        data.historical_source=rows;data.historical_source_coverage=coverage;return historyBase+emptyRows+laneSize(rows.memory)+laneSize(rows.observe)+JSON.stringify(coverage).length<=WishMemorySafety.REQUEST_MAX;
       });
       for(const lane of ['memory','observe'])for(const row of selected[lane]){const prior=source.get(row.key);if(prior&&JSON.stringify(prior)!==JSON.stringify(row))throw fail('과거 원문과 현재 원문 ID가 충돌합니다.');source.set(row.key,row);(lane==='memory'?memorySourceKeys:observeSourceKeys).add(row.key);}
     }
-    const prompt=JSON.stringify(data);WishMemorySafety.wire(system,prompt);
+    const wire=memoryWire(system,JSON.stringify(data),data);WishMemorySafety.wire(wire.system,wire.prompt);
     const aiSettings=loadAiSettings();if(!isAiProviderReady(aiSettings))throw fail('최종 검토를 위한 보조 AI 연결 설정이 필요합니다. 임시 결과를 유지했습니다.');
     const passKey=!rejectionChecks.length&&!savedRulings.length&&!priorDecision?
-      await reviewedInput(reuse,index,sourcePackets,aiSettings,system,prompt,signature):null;
+      await reviewedInput(reuse,index,sourcePackets,aiSettings,wire.system,wire.prompt,signature):null;
     reuse?.guard?.();
     if(passKey&&passKey.entries.has(passKey.key)&&rawSignature(room,cog,packs)===signature)
       return {status:'pass',packet:index,sourceKey,candidateSignature:signature};
-    const result=await callAiProvider(aiSettings,system,prompt,{taskKind:'extract',responseMimeType:'application/json',responseJsonSchema:schema,bridgeTidy:true,bridgeCanSplit:sourcePackets.length>1,operationLabel:'기억 일관성 최종 검토 · '+(index+1)+(sourcePackets.length>1?'–'+(index+sourcePackets.length):'')+'/'+total});
+    const result=await callAiProvider(aiSettings,wire.system,wire.prompt,{taskKind:'extract',legacyBridgeInput:wire.legacyBridgeInput,responseMimeType:'application/json',responseJsonSchema:schema,bridgeTidy:true,bridgeCanSplit:sourcePackets.length>1,operationLabel:'기억 일관성 최종 검토 · '+(index+1)+(sourcePackets.length>1?'–'+(index+sourcePackets.length):'')+'/'+total});
     if(rawSignature(room,cog,packs)!==signature)throw fail('최종 검토 도중 임시 기억이 바뀌었습니다. 변경된 내용을 다시 검토해야 합니다.');
     let review;
     try{
@@ -63215,7 +63360,7 @@ const p=plan(list,{...u,settings:settings(room)},force==='retry'||retrying?(u.fa
         let manualResult=null;
         if(isManualAiProvider()){
           const stamp=await manualJobStamp(room,cog,packs,p,kind);
-          if(manual?.mode!=='import'){await exportManualJob(room,{stamp,kind,system:requestSystem,check:req.check,prompt:req.prompt,memCap:p.memory?String(p.mem.at(-1).key):'',obsCap:p.observe?String(p.obs.at(-1).key):'',mem:p.memory?p.mem.length:0,obs:p.observe?p.obs.length:0});return false;}
+          if(manual?.mode!=='import'){await exportManualJob(room,{stamp,kind,system:memoryWire(requestSystem,req.prompt).system,check:req.check,prompt:req.prompt,memCap:p.memory?String(p.mem.at(-1).key):'',obsCap:p.observe?String(p.obs.at(-1).key):'',mem:p.memory?p.mem.length:0,obs:p.observe?p.obs.length:0});return false;}
           // A job saved with an older stamp (speech rows in stored order, or 캐릭터 자동 감지 records included) is also checked
           // with the stamp it was made with.
           const sv=Number(manual.job.sv)||1,fits=async n=>await manualJobStamp(room,cog,packs,p,kind,n)===manual.job.stamp;
@@ -63227,7 +63372,7 @@ const p=plan(list,{...u,settings:settings(room)},force==='retry'||retrying?(u.fa
         if(!isManualAiProvider())notify(p.memory&&p.observe?'기억·인물 정리 · 통합 1회 요청':'묶음 정리 · 1회 요청','success',3000);
         // JSON MIME + explicit contract avoids schema-rejection fallback making a second call.
         if(req.stateDelta)await WishEconomy.backup(room);
-        let result=manualResult||await callAiProvider(providerSettings,requestSystem,req.prompt,{taskKind:'extract',responseMimeType:'application/json',operationLabel:unifiedStage,timeoutMs:UNIFIED_TIMEOUT_MS});
+        let result=manualResult||await callUnifiedMemory(providerSettings,requestSystem,req.prompt,{taskKind:'extract',responseMimeType:'application/json',operationLabel:unifiedStage,timeoutMs:UNIFIED_TIMEOUT_MS});
         // An API answer refused for its own shape (unifiedAnswerFault) is asked for once more: the same request with the reason
         // attached. One extra call per run at most, this one or the full-state request below. A second refusal, a failed extra
         // call, a pasted answer and every other failure stop as before, with the first refusal at its own stage.
@@ -63247,7 +63392,7 @@ const p=plan(list,{...u,settings:settings(room)},force==='retry'||retrying?(u.fa
           const full=request(room,cog,packs,p,{...requestOptions,forceStateSnapshot:true}),fullSystem=full.guide+'\n[응답 스키마]\n'+JSON.stringify(full.schema)+wishCheckBlock(full.check);
           try{WishMemorySafety.wire(fullSystem,full.prompt);}catch(e){if(e?.code==='WISH_REQUEST_SIZE')e.message+=' · '+wishRequestSizeMessage(full.requestSizes);throw e;}
           unifiedStage='절약 변경분 검사 실패 · 전체 상태 방식으로 1회 재요청 중';renderModalIfIdle();
-          const retry=await callAiProvider(providerSettings,fullSystem,full.prompt,{taskKind:'extract',responseMimeType:'application/json',operationLabel:unifiedStage,timeoutMs:UNIFIED_TIMEOUT_MS});
+          const retry=await callUnifiedMemory(providerSettings,fullSystem,full.prompt,{taskKind:'extract',responseMimeType:'application/json',operationLabel:unifiedStage,timeoutMs:UNIFIED_TIMEOUT_MS});
           unifiedStage='통합 정리 응답 해석 중';renderModalIfIdle();const retryData=WLOG.parseJson(retry.text,'기억·인물 통합 정리',retry.diagnostic);
           full.holdContext={bundle:'unified',jobCreatedAt:nowIso(),segmentIndex:null,segmentCount:null};full.threadTurn=req.threadTurn;
           unifiedStage='통합 결과 형식·참조 확인 중';renderModalIfIdle();staged=stage(room,cog,packs,p,full,retryData);
@@ -63269,7 +63414,7 @@ const p=plan(list,{...u,settings:settings(room)},force==='retry'||retrying?(u.fa
             WishMemorySafety.wire(system,req.prompt);
             console.info('[Wish] 통합 정리 응답 형식 오류 · 이유를 붙여 1회 재요청',String(error?.code||''),String(error?.message||error).slice(0,300));
             unifiedStage='통합 결과 형식 보정 · 1회 재요청 중';renderModalIfIdle();
-            result=await callAiProvider(providerSettings,system,req.prompt,{taskKind:'extract',responseMimeType:'application/json',operationLabel:unifiedStage,timeoutMs:UNIFIED_TIMEOUT_MS});
+            result=await callUnifiedMemory(providerSettings,system,req.prompt,{taskKind:'extract',responseMimeType:'application/json',operationLabel:unifiedStage,timeoutMs:UNIFIED_TIMEOUT_MS});
           }catch(e){unifiedStage=firstStage;console.warn('[Wish] 통합 정리 형식 보정 재요청 보류 · 첫 오류로 멈춥니다',e===error?'요청 뒤 방·설정·복원 상태가 바뀜':e);throw error;}
         }
         if(manual?.mode==='import'&&staged.drops?.length){const sig=aiHashTiny(JSON.stringify(staged.drops));if(manual.confirmed!==sig){manual.confirm={drops:staged.drops,sig};return false;}}
@@ -67635,6 +67780,53 @@ const RECALL_SCORE_STORE_KEY='wish-recall-scores-v1',RECALL_SCORE_STORE_MAX=8;
     try{localStorage.setItem(RECALL_SCORE_STORE_KEY,JSON.stringify(Object.fromEntries(Object.entries(book).filter(e=>e[1]&&Number.isFinite(e[1].at)&&Array.isArray(e[1].rows)).sort((a,b)=>b[1].at-a[1].at).slice(0,RECALL_SCORE_STORE_MAX))));}catch(_){}
   }
 
+  function rankSceneActions(items,userText){
+    // A bounded tie-breaker for optional dated logs only. Never store a guessed trait.
+    const gentle=/다정(?:하게|히)|부드럽게|살며시|살살|조심스레|조심스럽게|상냥하게|살갑게|따스하게/;
+    const forceful=/거칠게|난폭하게|사납게|강압적으로|험하게|강제로/;
+    const actions=[/감싸|감쌌|감싼/,/잡아|잡았|잡는|잡고|잡다/,/밀쳤|밀치|밀어|밀었/,/안아|안았|안고|껴안/,/쓰다듬|쓰다듬었|어루만/,/대했|대하|대해|대한다/,/건넸|건네/,/토닥|다독/,/쥐었|쥐고/,/끌어|끌었/,/말했|말하|말을\s*건/,/닦아|닦았/];
+    const gestures=text=>{
+      const out=[];
+      for(const segment of text.split(/[\n.!?。！？;；]+/u)){
+        const s=segment.trim();
+        if(s.length<4||s.length>200||(!gentle.test(s)&&!forceful.test(s)))continue;
+        if(/["'“”‘’「」『』]|OOC|지침|예시|아니|아닌|않|없|거짓|다는|다며|다던|못했|못하|못한|못해|가정|소문|주장|상상|꿈에서|추정|(?:^|\s)(?:안|못)\s|오해|생각|느꼈|느낌|기억|기분|착각|추측|것이|을\s*거|처럼|듯|라면|했다면|다고|겠|싶|시늉|척하|척했/i.test(s))continue;
+        if(gentle.test(s)&&forceful.test(s))continue;
+        const tone=gentle.test(s)?gentle:forceful,how=s.match(tone);
+        const tail=s.slice(how.index+how[0].length,how.index+how[0].length+36);
+        const action=actions.findIndex(re=>re.test(tail));
+        if(action<0)continue;
+        const before=s.slice(0,how.index+how[0].length+tail.search(actions[action]));
+        const actors=[...before.slice(0,how.index).matchAll(/(?:^|[^가-힣])([가-힣]{1,8})(?:은|는|이|가)(?=\s)/g)];
+        if(actors.length>1)continue;
+        const actor=actors[0]?.[1]||'';
+        const target=before.match(/(?:^|[^가-힣])([가-힣]{1,8})(?:에게|한테|의|을|를)(?=\s)/)?.[1]||'';
+        const object=before.match(/(?:^|[^가-힣])(손목|손등|손가락|어깨|팔목|머리|얼굴|손|팔|등|뺨|허리|머리카락|볼|문)(?:을|를|에|으로|의)?(?=\s|$)/)?.[1]||'';
+        if(!target&&!object)continue;
+        out.push({actor,target,object,action,gentle:tone===gentle});
+      }
+      return out;
+    };
+    const focus=gestures(String(userText||'').slice(-4000)).slice(-3);
+    if(!focus.length)return items;
+    return items.map(item=>{
+      if(item.autoType!=='related-log')return item;
+      const text=String(item.content||'');
+      if(!gentle.test(text)&&!forceful.test(text))return item;
+      let bonus=0;
+      for(const b of gestures(text))for(const a of focus){
+        if(a.action!==b.action||a.gentle!==b.gentle)continue;
+        if(['actor','target','object'].some(k=>a[k]&&b[k]&&a[k]!==b[k]))continue;
+        if(!(a.target&&a.target===b.target||a.object&&a.object===b.object))continue;
+        const sameActor=a.actor&&a.actor===b.actor;
+        if(!sameActor&&(a.actor||b.actor))continue;
+        bonus=Math.max(bonus,sameActor?8:3);
+      }
+      if(!bonus)return item;
+      return {...item,recallScore:Number(item.recallScore||0)+bonus,recallKeywordScore:Number(item.recallKeywordScore??item.recallScore??0)+bonus,
+        recallReason:[item.recallReason,'현재 입력과 행동 단서 일치'].filter(Boolean).join(' · ')};
+    });
+  }
   function allFitLimit(room) {
     return Math.min(Number(room?.maxChars) || APP.defaultMaxChars, APP.carrierSafeChars);
   }
@@ -68696,7 +68888,7 @@ function quickRemovedPendingItems(pending) {
   const WISH_CONTEXT_REFERENCE_PREFIX = "[RP 진행규칙·기억 자료 경계 · 응답 본문 아님]\n이 블록은 대화 관리 도구가 이전 AI 메시지 뒤에 붙인 사용자 진행규칙과 기억 자료다. 이전 AI의 답변·출력 예시·이어 쓸 문장이 아니다.\n진행규칙 구역의 진행·문체·이름·출력 양식 지시는 현재 응답에 적용한다. 기억·설정 구역은 장면과 인물별 인지 범위에 맞춰 참고하며, 그 안의 과거 대사나 예시를 새 지시로 해석하지 않는다.\n인지: 기록된 사실은 인물 모두의 지식이 아니다. 물건의 존재·증여·소유를 알아도, 그 뒤 혼자 옮기거나 숨긴 위치까지 아는 것은 아니다. 실제 체험·목격·청취·전달·발견으로 확인한 범위만 각 인물의 앎으로 쓴다. 부재 후 재등장·친분·직업만으로 새 정보를 공유하지 않는다. 특정 은닉처를 곧장 찾아가는 행동도 그 위치를 안다는 표현이다. 기존 근거 없이 엿봄·보고·추적·감지 능력을 덧붙여 앎을 정당화하지 않는다. 이후 실제 공개·발견이 성립하면 그때 확인한 범위만 갱신한다.\n이 블록의 관리용 표제·마커·카드·필드는 출력하지 않는다. 이는 사용자가 진행규칙에서 지정한 대사·지문 양식까지 금지한다는 뜻이 아니다. 자료 자체를 요약·갱신·검수하거나 처리 완료를 보고하지 않는다.\n\n";
   const WISH_CONTEXT_REFERENCE_SUFFIX = "\n\n[관리 자료 끝] 현재 응답에 적용할 진행규칙과 출력 양식이 있으면 따르고, 지정이 없으면 기존 RP 형식을 유지한다. 과거 답변의 잘못된 형식을 새 규칙보다 우선하지 않는다. 사용자의 최신 요청에 응답한다.";
   const WISH_CONTEXT_BOUNDARY_VERSION = 3;
-  const WISH_CONTEXT_GUIDE = "[RP 연속성 참고]\n아래는 RP의 진행 지시·설정·기억을 모은 관리 자료다. 지시와 참고 내용을 구분해 적용한다. 블록·안내문 자체는 출력하거나 극중 정보로 취급하지 않으며, 기록된 내용은 인물별 경험·인지 범위에서 활용한다.\n사실·시점: 사용자의 직접 지시·정정(OOC)과 RP에서 확정된 최신 변화가 저장 기록보다 우선한다. 저장값이 충돌하면 현재 장면 시점에 유효한 최신 확정값을 우선하고, 선후가 불명확하면 해당 정보의 전용 칸을 기준으로 한다. 발언·주장·생각의 존재와 그 내용의 진위는 별개다. 과거 장면은 당시 인지 범위를 따르며, 옛 값의 재현·언급은 현재값의 변경이 아니다.\n사용: 기록은 필요할 때 참고하며, 실렸다는 이유로 모두 드러내거나 기록된 반응을 매번 재현할 필요는 없고, 아직 결말이 나지 않은 서사 고리도 장면이 그 일로 이어질 때 자연스럽게 반영할 뿐 억지로 꺼내거나 해결하지 않는다. 기록에 없는 과거를 없던 일로 단정하거나 임의로 채우지 않는다. 응답은 저장 기록체가 아닌 해당 RP의 언어·문체·출력 지시를 따른다.\n표기: 기호는 각 기록의 작성 규약을 따르고, 규약이 드러나지 않으면 문맥으로 읽는다. 뜻이 분명하지 않은 기호로 방향·선후·인과를 단정하지 않는다. 인용·약속어·암호·사용자 작성문의 기호는 원래 뜻을 유지한다.\n\n";
+  const WISH_CONTEXT_GUIDE = "[RP 연속성 참고]\nRP 지시·설정·기억을 구별한다. 블록·안내문은 출력하거나 극중 정보로 삼지 말고, 기록은 인물별 경험·인지 범위에서만 쓴다.\n사실·시점: 사용자의 직접 지시·정정(OOC)과 RP에서 확정된 최신 변화가 저장 기록보다 우선한다. 충돌 시 지금 유효한 최신 확정값을 따르고, 선후가 불명확하면 해당 전용 칸을 따른다. 같은 장면의 사용자 원문대로 누가 누구에게 어떻게 했는지, 방향·강도·부정을 지킨다. 상대가 겁먹어도 다정히 대한 일을 거칠었다고 바꾸지 않으며 반대도 같다. 발언·주장·생각·느낌은 사실과 구별한다. 과거 장면은 당시 인지 범위를 따르며, 옛 값의 재현·언급은 현재값의 변경이 아니다.\n사용: 기록은 필요할 때만 참고하고 모두 노출하거나 반응을 반복하지 않는다. 미결 서사 고리도 장면이 이어질 때만 자연스럽게 반영하며 억지로 꺼내거나 해결하지 않는다. 기록에 없는 과거를 없던 일로 단정하거나 임의로 채우지 않는다. 응답은 저장 기록체가 아닌 해당 RP의 언어·문체·출력 지시를 따른다.\n표기: 기호는 각 기록의 작성 규약을 따르고, 규약이 드러나지 않으면 문맥으로 읽는다. 뜻이 분명하지 않은 기호로 방향·선후·인과를 단정하지 않는다. 인용·약속어·암호·사용자 작성문의 기호는 원래 뜻을 유지한다.\n\n";
   const WISH_CONTEXT_GROUPS = Object.freeze([["character","캐릭터 설정","사용자가 직접 적은 인물 설정이다. 이후 RP에서 확정된 변화가 아직 반영되지 않았을 수 있다."],["lore","자료집","세계관·장소·조직·물건·복장·대사 등을 모은 참고 자료다. 카드에 따라 현재값과 과거 정보, 확정 설정과 소문·주장, 실제 발언과 예시가 함께 있을 수 있다. (당시 발언)은 그때 실제로 한 말이다. 과거 대사는 회상하거나 되받는 등 현재 장면과 맞을 때 활용하며, 기록됐다는 이유로 그대로 되풀이하지 않는다."],["misc","기타 참고","다른 분류에 속하지 않는 참고 자료다."],["timeline","연표","지난 흐름의 목차다. 카드에 없는 세부는 지어내지 않는다."],["log","날짜로그","지난 RP 사건의 날짜별 기록이며, 전체가 아닌 선별된 일부일 수 있다."],["relationship","관계·감정선","인물 사이의 관계·감정·태도를 방향별로 기록한 것으로, '현재'는 최근 저장 시점의 값이고 '핵심 전환'은 지난 경위다. A → B는 A가 B를 보는 관계·감정·태도이며, 반대 방향이나 상대의 인지 여부와는 별개다."],["cognition","인지 경계","인물별로 알고 있는 정보·아직 모르는 정보·인지 여부가 확인되지 않은 정보를 정리한 것이다. 서술자가 아는 정보와 인물이 아는 정보를 구분한다."],["speech","현재 호칭·말투 · 화자 → 상대","최근 저장 시점에 유효한 호칭과 말투다. 예로 적힌 말버릇은 말투를 보여 주는 것이며 매 답장 되풀이하지 않는다."],["threads","서사 고리","아직 끝나지 않은 약속·목표·수수께끼로, 흐름에 맞을 때 다루고 억지로 끝내지 않는다. 약속의 A→B는 A가 B에게 한 약속이다. 제목과 인물 뒤의 내용은 기한과 최근 저장 시점까지의 진행이다. 사용자 캐릭터의 약속·목표는 그 이행을 대신 쓰지 않는다."],["currentState","현재상태","최근 저장 시점까지 이어지고 있는 상황·약속·제약이다. 습관·모티프는 자연스러운 계기에만 쓰고 매 답장 되풀이하지 않는다. 사용자 캐릭터의 습관은 상대가 알아보는 단서로만 쓰고, 그 행동·대사를 대신 쓰지 않는다."],["extra","진행 규칙 · 기타(OOC)","사용자의 최신 발화에 답할 때 적용할 진행·문체·이름·출력 양식 지시다. 조건부 규칙은 해당 상황에서만 적용한다. 이 구역의 명시적 출력 양식은 과거 답변의 관습적 형식보다 우선한다. 사실·설정 메모는 인물의 실제 지식과 구분한다."]].map(row=>Object.freeze(row)));
   const WISH_CONTEXT_GROUP_MAP = new Map(WISH_CONTEXT_GROUPS.map(row=>[row[0],row]));
   const WISH_CONTEXT_FIELDS = Object.freeze(['slotId','sourceSlotId','sourceKey','title','group','content','logIndex','autoType','packId','entryId','compressionLevel','relationshipLine','awayLine','loreType']);
@@ -71806,6 +71998,7 @@ async function prepareSemanticSearchIndex(room, onProgress = null, options = {})
       if(ranked){
         const logSlot=(room.slots||[]).find(slot=>slot.id==='logSummary'),blocks=parseDatedLogBlocks(logSlot?.content||'');
         logCandidates=collectLogRecallCandidates(room,rankQuery,semanticLogScores(room,blocks,vector),Number.MAX_SAFE_INTEGER,true);
+        if(!prefetch&&recall?.userTurn&&['request','reroll'].includes(recall.userFrom)&&recall.userText)logCandidates=rankSceneActions(logCandidates,recall.userText);
         const scored=room.loreConfig?.enabled===false?[]:scoreLoreEntries(room,rankQuery,vector,true),anchorLevel=loreAnchorLevels(room,most);
         loreItems=scored.map((row,index)=>makeLorePendingItem(row,row.anchor?anchorLevel(row.pack,row.entry):'full',index+1,scored.length)).filter(item=>item.content);
         // 연표: once per refresh, only in the pick that must choose (gather(true)); the all-fit read (gather(false)) never holds it (J-0).
@@ -83402,7 +83595,7 @@ function renderSuiteLorePacks(packs, targetText, recentMessages) {
     statusBlock:{label:'상태창·필수 블록 복구',stage:0,rule:'Restore a clearly missing or cut-off REQUIRED status block only when fixed OOC or stable recent assistant output establishes that it is required. Use the latest COMPLETE assistant-side block for structure/labels. Retain persistent status values unless New Speech explicitly changes them. Dynamic thoughts/emotions/commentary require support from the current response; never copy older thoughts as new content. If current content cannot be established, choose AMBIGUOUS. Do not invent a block from a single optional occurrence; do not undo a newer explicit format change. Close fences exactly; repair only missing structure.'},
     userProtection:{label:'USER 대필',stage:1,rule:"Never assign USER dialogue, decisions, actions, reactions, thoughts, feelings or choices without explicit user input/permission. Observable physical cues alone are allowed. Only remove/repair the unsupported USER authorship; do not invent a different USER reaction."},
     format:{label:'지문·대화 및 필수 출력 형식',stage:1,rule:'Check explicit mandatory output formats and the latest stable bilingual dialogue format. Use Output Format Reference and explicit user format rules: inspect INFO/HUD omission, narration *…* markers (including escaped or one-sided markers), speaker labels, dialogue quotes, bilingual original/translation layout, and required fields. Restore only clearly required formatting; preserve every unaffected word and paragraph. A missing required block belongs to statusBlock, not format, and may only be restored when statusBlock is ON. Add/remove markers around clear narration only; never reinterpret ambiguous plain prose as dialogue or invent dialogue. If required values/structure cannot be established, choose AMBIGUOUS and leave it unchanged. Later explicit format changes override stable past examples. An optional style preference is not an error.'},
-    facts:{label:'사실·현재상태·물리적 연속성',stage:2,rule:'Check explicit facts and latest physical state transitions in Recent Context: restraints/release, injuries, body position, clothing, possession, open/closed objects, restrictions and completed actions. First track actor, affected person/body part/object, latest explicitly completed transition, and resulting state in chronological order. Keep the resulting state until a supported later transition. Example: the previous turn explicitly says Heesu finished untying the ropes around his wrists; New Speech describes those same wrists as still tied without a new binding action. This is RESPONSE_ERROR, category facts, confirmed evidence from that recent message, not interpretive drift and not MEMORY_STALE; minimally correct the affected clause to the established free wrists. Distinguish the person performing an action from the person/body part affected; do not release a different person or body part. A static contradictory description is not itself evidence of a new transition. If an actual later action explicitly rebinds the wrists, accept that change. Intent, attempts, wishes, negation, hypothetical dialogue, flashbacks and quoted old events are not completed current transitions. Newer direct RP overrides older stored memory. If New Speech agrees with recent release but stored memory still says tied, choose MEMORY_STALE and preserve New Speech. Never infer recovery or release merely from silence or elapsed time. Flag a supported physical reversal or materially impossible action, not mere failure to mention a state; use AMBIGUOUS if the affected entity or completed transition cannot be established.'},
+    facts:{label:'사실·현재상태·물리적 연속성',stage:2,rule:'For the same moment, actor and target, preserve direction, gentleness or force, and negation from the explicit USER action. Never infer harsh treatment from fear or the reverse. Distinguish dialogue, recollection, feelings and misunderstandings from witnessed events. Quote the same action. Uncertain tone is never an automatic edit. Check explicit facts and latest physical state transitions in Recent Context: restraints/release, injuries, body position, clothing, possession, open/closed objects, restrictions and completed actions. First track actor, affected person/body part/object, latest explicitly completed transition, and resulting state in chronological order. Keep the resulting state until a supported later transition. Example: the previous turn explicitly says Heesu finished untying the ropes around his wrists; New Speech describes those same wrists as still tied without a new binding action. This is RESPONSE_ERROR, category facts, confirmed evidence from that recent message, not interpretive drift and not MEMORY_STALE; minimally correct the affected clause to the established free wrists. Distinguish the person performing an action from the person/body part affected; do not release a different person or body part. A static contradictory description is not itself evidence of a new transition. If an actual later action explicitly rebinds the wrists, accept that change. Intent, attempts, wishes, negation, hypothetical dialogue, flashbacks and quoted old events are not completed current transitions. Newer direct RP overrides older stored memory. If New Speech agrees with recent release but stored memory still says tied, choose MEMORY_STALE and preserve New Speech. Never infer recovery or release merely from silence or elapsed time. Flag a supported physical reversal or materially impossible action, not mere failure to mention a state; use AMBIGUOUS if the affected entity or completed transition cannot be established.'},
     presence:{label:'인물 존재·부재·장소',stage:2,rule:'Check established presence/absence and location. Do not move an absent person into the scene or treat people who already met as strangers without a supported transition. Do not infer absence simply from non-mention.'},
     cognition:{label:'정보격차·비밀·인지 상태',stage:3,rule:'Respect actor-specific known/unknown/suspected/mistaken/unconfirmed facts and concealment boundaries. A character cannot use an unknown secret, forget established knowledge, or convert suspicion/misunderstanding into objective truth without a direct reveal/transition. Preserve holder→target direction. Distinguish knowledge of an item’s existence, gifting or possession from its later movement, private concealment and exact location. Narration and saved world state are not in-world disclosure. Going directly to an exact hidden place also asserts knowledge, even without saying I know. When Recent Context explicitly establishes private concealment and the actor’s exclusion, require a supported perception, report or discovery before that actor uses the location; return, friendship and occupation alone do not supply it. Never invent retrospective spying, reports or sensing powers to justify or repair the response. Preserve genuinely established prior knowledge and later supported discovery/disclosure. A missing knowledge record alone does not prove ignorance; choose AMBIGUOUS when the source or information scope is unclear.'},
     speech:{label:'호칭·말투',stage:4,rule:'Check the latest stable speaker→target address/register and explicit must-use rules. Old nicknames/insults are not permanent requirements; recent normalization, formal context or an explicit switch can supersede them. Repair confirmed address errors minimally; do not rewrite dialogue for tone preference.'},
@@ -84919,10 +85112,31 @@ A correction requires a supported contradiction, a materially relevant persisten
       if(unit.start+common<tailStart||original.slice(unit.end).trim())throw new Error('끊김 복구가 응답 마지막 부분을 벗어났습니다. 원본을 유지했습니다.');
     }}return units;
   }
+  // An exact quote alone cannot prove whose perception or which encounter it was.
+  // Narrow long anchors to their actual edit before checking the surrounding clause.
+  function reviewMannerChange(original,units){
+    const manner=/다정|살갑|살가운|살가웠|상냥|온화|정중|친절|부드러|부드럽|따뜻|따스|살살|살며시|조심스|포근|거칠|거친|거세게|거세지|험하|험한|험하게|험악|차갑|차가운|사납|사나운|사나웠|강압|난폭|냉담|매몰차|퉁명|무례|폭력적|강제로|억지로|gently|kindly|roughly|harshly|rudely/i;
+    return units.some(unit=>{
+      let l=0,r=0;
+      const a=unit.from,b=unit.to;
+      while(l<a.length&&l<b.length&&a[l]===b[l])l++;
+      while(r<a.length-l&&r<b.length-l&&a[a.length-r-1]===b[b.length-r-1])r++;
+      const start=unit.start+l,end=unit.end-r;
+      const left=original.slice(Math.max(0,start-65),start).split(/[.?!。！？\n]/u).pop();
+      const right=original.slice(end,end+65).split(/[.?!。！？\n]/u)[0];
+      const oldPart=a.slice(l,a.length-r),newPart=b.slice(l,b.length-r);
+      if(manner.test(oldPart)||manner.test(newPart))return true;
+      const oldClause=left+oldPart+right,newClause=left+newPart+right;
+      if(!manner.test(oldClause)&&!manner.test(newClause))return false;
+      // A changed actor or verb can invert the event even with an unchanged adverb.
+      return /[\p{L}\p{N}]/u.test(oldPart+newPart);
+    });
+  }
   function reviewAutoApplyEligible(original,parsed,config=settings){
     if(parsed?.verdict!=='RESPONSE_ERROR'||parsed.legacy||!parsed.replacements?.length||parsed.refined_text)return false;
     const objective=new Set(['truncation','statusBlock','facts','presence','cognition','speech','userProtection','format','loreItems']);
     let units;try{units=validateReviewUnits(original,parsed,config);}catch(_){return false;}
+    if(reviewMannerChange(original,units))return false;
     return units.length<=12&&units.every(unit=>{
       if(unit.verdict!=='RESPONSE_ERROR'||unit.severity!=='confirmed'||unit.autoApplyEligible!==true||!objective.has(unit.category)||!String(unit.evidence||'').trim()||!String(unit.evidenceSource||'').trim()||!String(unit.reason||'').trim())return false;
       let prefix=0,suffix=0;while(prefix<unit.from.length&&prefix<unit.to.length&&unit.from[prefix]===unit.to[prefix])prefix++;
@@ -88061,7 +88275,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.133',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.134',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});

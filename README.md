@@ -9,7 +9,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
 | Crack Mobile Utility · 모바일 유틸 | 4.18.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.133 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.134 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -18,6 +18,12 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
 
+## 2026년 12월 19일 위시 RP 0.5.134 행동 묘사와 기억 검토
+
+- 같은 장면에서 누가 누구에게 어떻게 행동했는지와 인물이 어떻게 느꼈는지를 구분합니다. 입력과 행동 단서가 맞는 과거 기록은 관련 로그 선별 때 우선순위를 조금 높입니다. 사용자 고정·제외, 현재 장면, 직접 수정은 그대로 유지합니다.
+- 말투나 행동 강도를 뒤집을 위험이 있는 교정은 제안으로 남깁니다. 같은 답변에 별도로 확인된 객관적 오류는 자동 교정할 수 있습니다.
+- 최종 대조 요청에서 완전히 같은 원문과 반복되는 빈 목록만 짧게 표기합니다. 원문·저장 기억·검토 범위와 5만 자 전달 한도는 유지합니다.
+- GPT 브리지가 작업을 접수한 뒤 탭으로 돌아오면 같은 작업 번호로 결과를 확인합니다. 브라우저가 멈춘 사이 다음 단계가 시작되려면 탭이 다시 실행되어야 합니다. 휴대폰에서 브리지 자체가 종료되면 계속 실행되지는 않습니다.
 ## 2026년 12월 19일 위시 RP 0.5.133 기억 정리와 응답 교정
 
 - 대화에 필요한 선별과 응답 교정이 긴 정리에 계속 밀리지 않도록 순서를 바꿨습니다. 진행 중인 AI 요청은 중단하지 않으며 대기 중인 기억 정리에도 차례를 보장합니다.
