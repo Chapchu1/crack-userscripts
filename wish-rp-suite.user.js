@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.134
+// @version      0.5.135
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.135 · 대화 조회 시간 초과, 정리 대기와 완료 안내 구분 */
 /* 0.5.134 · 행동과 감정 구분, 원문 대조 중복 절감, 브리지 복귀 확인 */
 /* 0.5.133 · 검증 묶음 통합과 동일 요청 재사용, 승인한 답변을 원문 ID로 안전하게 교정합니다. */
 /* 0.5.132 · 작은 상태 하트의 중심에 글자 수와 관계없이 문구를 맞춥니다. */
@@ -859,7 +860,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.134'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.135'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50197,7 +50198,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.134-suite';
+  const SCRIPT_VERSION = '0.5.135-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -62838,13 +62839,23 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     if(changed){u.status='일시 오류 · 자동 재개 대기';void saveRoom(room).catch(e=>console.warn('[Wish] 자동 재개 상태 저장 실패',e));}
     if(r.at>0)queue(Math.max(0,r.at-Date.now()));
   }
+  // A history lookup and an AI job have different retry costs. This classification
+  // is deliberately local to the cleanup status, never the scheduler's retry policy.
+  function cleanupLookupTimeout(u){
+    if(!u?.lastError||u.failedKind||u.draft||u.partialFailure)return false;
+    return u.lastErrorCode==='CRACK_TIMEOUT'||((!u.lastErrorCode||u.lastErrorCode==='RPCM_HISTORY_ERROR')&&
+      /^API 요청 시간 초과(?: \(\d+초\))?$/.test(String(u.lastError).trim()));
+  }
   function retryState(room){
     const u=room.unified||{},r=u.retry||{},authWaiting=authError(u),issue={code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true},serverWaiting=!!u.lastError&&WSUITE.crackTransport.temporary(issue),on=automationEnabled(room);
     const referenceRetry=r.kind==='integration'&&!u.userPaused&&hasLegacyReferenceError(u)&&settings(room).memoryEnabled;
     const temporary=referenceRetry||transientError(issue);
     const retryAt=on&&temporary&&Number(r.at)>0?Math.max(Number(r.at),serverWaiting?Date.now()+WSUITE.crackTransport.remaining():0):0,seconds=Math.max(0,Math.ceil((retryAt-Date.now())/1000));
-    return {historyWaiting:!!u.lastError&&isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true}),temporaryError:!!u.lastError&&temporary,authWaiting,serverWaiting,retryAt,retryCount:Number(r.count)||0,
-      retryStatus:u.draft?draftStatus(room):!on?'자동 정리 꺼짐':referenceRetry&&retryAt?'업데이트 적용 · 밀린 기억 정리 재개 대기':u.lastError?(isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true})?'대화 갱신 감지 · '+(retryAt?seconds+'초 후 최신 기준 확인':'최신 기준 확인 대기'):temporary?(navigator.onLine===false?'인터넷 연결 대기 · 연결되면 재개':authWaiting?'로그인 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'자동 재개 준비')+' · 미처리 대화 유지':serverWaiting?'크랙 서버 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'새 대화 또는 화면 복귀 시 다시 확인'):retryAt?'일시 오류 · '+seconds+'초 후 자동 재시도':'반복 오류 · 새 대화 또는 화면 복귀 시 자동 재개'):hasPartialFailure(u)?(u.partialFailure.kind==='memory'?'기억':'인물')+' 검증 보류 · 다른 묶음은 자동 정리 중':'확인 필요 · 실패 기록을 확인해 주세요.'):'자동 정리 켜짐 · 새 확정 대화 감지 중',
+    const lookupTimeout=cleanupLookupTimeout(u)&&!authWaiting&&!serverWaiting;
+    const checkingLookup=lookupTimeout&&quietCheck&&running.has(room.chatId);
+    const lookupStatus=checkingLookup?'대화를 다시 확인하고 있어요.':(navigator.onLine===false?'인터넷 연결 대기 · ':'')+'API 요청 시간 초과로 대화를 확인하지 못했어요. 기존 기억은 그대로예요.';
+    return {lookupTimeout,checkingLookup,historyWaiting:!!u.lastError&&isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true}),temporaryError:!!u.lastError&&temporary,authWaiting,serverWaiting,retryAt,retryCount:Number(r.count)||0,
+      retryStatus:u.draft?draftStatus(room):lookupTimeout?lookupStatus:!on?'자동 정리 꺼짐':referenceRetry&&retryAt?'업데이트 적용 · 밀린 기억 정리 재개 대기':u.lastError?(isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true})?'대화 갱신 감지 · '+(retryAt?seconds+'초 후 최신 기준 확인':'최신 기준 확인 대기'):temporary?(navigator.onLine===false?'인터넷 연결 대기 · 연결되면 재개':authWaiting?'로그인 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'자동 재개 준비')+' · 미처리 대화 유지':serverWaiting?'크랙 서버 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'새 대화 또는 화면 복귀 시 다시 확인'):retryAt?'일시 오류 · '+seconds+'초 후 자동 재시도':'반복 오류 · 새 대화 또는 화면 복귀 시 자동 재개'):hasPartialFailure(u)?(u.partialFailure.kind==='memory'?'기억':'인물')+' 검증 보류 · 다른 묶음은 자동 정리 중':'확인 필요 · 실패 기록을 확인해 주세요.'):'자동 정리 켜짐 · 새 확정 대화 감지 중',
       lastRunAt:Number(u.lastRunAt)||0};
   }
   const UNIFIED_CHUNK_CHARS=80000,UNIFIED_TIMEOUT_MS=240000;
@@ -62985,6 +62996,18 @@ function chunkPlan(p,cfg={}){
     return true;
   }
 
+  function cleanupWaitMessage(p,cfg){
+    if(!p.mem.length&&!p.obs.length)return '새로 정리할 확정 대화가 없어요. 최신 1턴은 다음 답변 뒤에 확정돼요.';
+    if(!cfg.enabled||(!cfg.memoryEnabled&&!cfg.observeEnabled))return '자동 정리가 꺼져 있어요. 미처리 대화는 그대로 남아 있어요.';
+    const wait=[],off=[],due=[];
+    for(const [key,title,n] of [['memory','기억',p.mem.length],['observe','인물',p.obs.length]]){
+      if(!cfg[key+'Enabled']){if(n)off.push(title+' 자동 정리 꺼짐');continue;}
+      const left=cfg[key+'Every']-n;
+      if(left>0)wait.push(title+'은 '+left+'턴');
+      else due.push(title+' 정리 차례');
+    }
+    return [...(wait.length?['자동 정리까지 '+wait.join(', ')+' 더 필요해요.']:[]),...due,...off].join(' ');
+  }
 async function run(room,force='') {
     if(isManualAiProvider())return runManual(room,force);
 
@@ -62995,7 +63018,8 @@ async function run(room,force='') {
     if(!state.db){schedule(room,1500);return false;}
     if(running.has(room.chatId))return running.get(room.chatId);
     if(!force&&(!automationEnabled(room)||room.unified?.userPaused||navigator.onLine===false||waitingForReview(room)))return false;
-    if(force&&room.unified)room.unified.lastErrorNoAutoRetry=false;
+    const retryOriginal=room.unified,priorNoAutoRetry=retryOriginal?.lastErrorNoAutoRetry;
+    if(force&&room.unified&&!cleanupLookupTimeout(room.unified))room.unified.lastErrorNoAutoRetry=false;
     if(force&&isCrackAuthError({code:room.unified?.lastErrorCode,message:room.unified?.lastError}))crackAuthState.retryAt=0;
     // Update retry state without an earlier timer overriding the busy delay.
     wake(room,'poll','',false);
@@ -63011,11 +63035,15 @@ async function run(room,force='') {
       if(busy()||state.currentRoom!==room){if(state.currentRoom===room&&!force)schedule(room,3000);return false;}
       let jobKind=force==='retry'||retrying?room.unified?.failedKind||'':'',jobSourceKey='';const replayEpoch=ExternalReplay.revision(apiChatIdOf(room));
       const endBridgeRetry=force==='retry'?WishSubscriptionBridge.beginTidyRetry(room):null;
-      let paidLiveCandidate=null;
+      let paidLiveCandidate=null,readingHistory=false;
       quietCheck=true;unifiedStage='확정 대화 다시 확인 중';aiUpdateRunning=true;
       try {
         if(!bridge()?.snapshotRaw)throw Error('인지 저장소가 아직 준비되지 않았습니다.');
-        const epoch=localRestoreEpoch,mutationMark=wishHistoryMutationCount,historyTicket=WishHistory.begin(apiChatIdOf(room)),history=await observeFullRoomHistory(room),frame=stableFrame([...history].reverse());
+        const epoch=localRestoreEpoch,mutationMark=wishHistoryMutationCount,historyTicket=WishHistory.begin(apiChatIdOf(room));
+        readingHistory=true;
+        const history=await observeFullRoomHistory(room);
+        readingHistory=false;
+        const frame=stableFrame([...history].reverse());
         if(ExternalReplay.changed(apiChatIdOf(room),replayEpoch)||epoch!==localRestoreEpoch||state.currentRoom!==room)return false;
         const change=changeKey(room,frame);jobSourceKey=aiHashTiny(change);
         let savedDraft=await readDraft(room);
@@ -63047,17 +63075,49 @@ async function run(room,force='') {
         for(const [target,manifest] of [['기억 memory',u.memoryManifest],['인물 observe',u.observeManifest]])if(manifest?.length&&!sourceStillPresent(manifest,frame.messages))throw sourceError('기존 정리에 사용한 원문이 바뀌었습니다. 분기와 시작점을 확인해 주세요.',target,manifest,frame,frame.messages,history.wishRead);
         if(!p.memory&&!p.observe){
           const failed=u.failedKind,remaining=failed==='memory'?p.mem.length:failed==='observe'?p.obs.length:p.mem.length+p.obs.length;
-          const readFailure=!failed&&(isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true})||transientError({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true}));
-          const recovered=!!u.lastError&&(force==='retry'||retrying)&&(!remaining||readFailure);
+          const lookup=cleanupLookupTimeout(u);
+          const prior={code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true};
+          const readFailure=lookup||(!failed&&(isHistoryReadChanged(prior)||transientError(prior)));
+          // Empty or unconfirmed turns cannot validate a prior model response.
+          const unresolved=u.draft||u.partialFailure||/^(?:AI_|WISH_(?:SEMANTIC_REVIEW|RESPONSE_SHAPE|PARTIAL_VALIDATION|DRAFT_|RELATION_|TRAJECTORY_|STATE_REPAIR|REPAIR_|GPT_BRIDGE))/.test(prior.code||'');
+          const recovered=!!u.lastError&&!unresolved&&(force==='retry'||retrying)&&(!remaining||readFailure);
+          const nextStep=cleanupWaitMessage(p,settings(room));
           if(recovered){
-            // Use the same queued room object so ordinary saves keep their revision order.
-            const before=Object.fromEntries(['lastError','lastErrorCode','failedKind','retry','status'].map(k=>[k,u[k]]));
-            Object.assign(u,{lastError:'',lastErrorCode:'',lastErrorNoAutoRetry:false,failedKind:'',retry:null,status:remaining?'대화 재확인 완료 · 설정한 주기 대기':'대화 재확인 완료 · 새 확정 대화 대기'});
-            try{await saveRoom(room);}catch(e){if(room.unified===u&&!u.lastError)Object.assign(u,before);throw e;}
-            if(state.currentRoom!==room||epoch!==localRestoreEpoch||ExternalReplay.changed(apiChatIdOf(room),replayEpoch))return false;
+            const update={lastError:'',lastErrorCode:'',lastErrorNoAutoRetry:false,failedKind:'',retry:null,status:'대화 재확인 완료 · '+nextStep};
+            const current=()=>state.currentRoom===room&&room.unified===u&&epoch===localRestoreEpoch&&!ExternalReplay.changed(apiChatIdOf(room),replayEpoch);
+            if(lookup){
+              // Clear just this lookup failure in the queued transaction. Do not
+              // expose an uncommitted success or let a late write erase a new hold.
+              const retryStamp=u.retry,mem=u.memoryCursor,obs=u.observeCursor;
+              const unchanged=()=>current()&&cleanupLookupTimeout(u)&&u.lastError===prior.message&&u.lastErrorCode===prior.code&&u.retry===retryStamp&&u.memoryCursor===mem&&u.observeCursor===obs;
+              const valid=()=>unchanged()&&WishHistory.current(apiChatIdOf(room),historyTicket)&&!localRestoreInProgress();
+              if(!valid())return false;
+              try{
+                await saveRoom(room,next=>{
+                  if(!valid())throw historyReadChanged();
+                  Object.assign(next.unified,update);
+                });
+              }catch(error){
+                if(!valid())return false;
+                const row=WLOG.fail('정리 보류 상태 저장',error,{stage:'대화 재확인 후 상태 저장',outcome:'not-applied'});
+                if(force)notify('대화는 확인했지만 보류 상태를 저장하지 못했어요. 기존 기억은 유지돼요.','error',5500,{row,brief:true,logged:true});
+                return false;
+              }
+              if(!unchanged())return false;
+              Object.assign(u,update);
+            }else{
+              const before=Object.fromEntries(Object.keys(update).map(k=>[k,u[k]]));
+              Object.assign(u,update);
+              try{await saveRoom(room);}catch(e){if(room.unified===u&&!u.lastError)Object.assign(u,before);throw e;}
+              if(!current())return false;
+            }
             checked.delete(room);observed.delete(room);
           }
-          if(force)notify(recovered?(remaining?'오류 재확인 완료 · 아직 정리하지 않은 대화는 유지됩니다.':'오류 재확인 완료 · 현재 새로 정리할 확정 대화는 없습니다. 최신 1턴은 다음 답변 뒤 확정됩니다.'):(remaining?'아직 정리 주기에 도달하지 않았거나 해당 자동 정리가 꺼져 있습니다.':'새로 정리할 확정 대화가 없습니다. 최신 1턴은 다음 답변 뒤 확정됩니다.'),'success',5500);
+          if(force){
+            const text=u.lastError?'대화는 확인했지만 정리는 계속 보류 중이에요. 설정·작업 상세에서 원인을 확인해 주세요.':
+              (lookup?'API 요청 시간 초과 후 대화를 다시 확인했어요. ':recovered?'대화를 다시 확인했어요. ':'')+nextStep;
+            notify(text,'recheck',5500,{tidy:true});
+          }
           return false;
         }
         const fullPlan=p,batch=limitLiveBatch(list,p,u,unconfirmed,0,tidyRecoveryWidth(room)),needsDraft=p.memory&&(p.mem.length>16||batch.plan.mem.length<p.mem.length)||p.observe&&(p.obs.length>16||batch.plan.obs.length<p.obs.length);p=batch.plan;
@@ -63178,7 +63238,15 @@ async function run(room,force='') {
         if(await handleCancelledAttempt(room,e)){cancelledByUser=e?.code==='WISH_USER_ABORT';return false;}
         if(ExternalReplay.changed(apiChatIdOf(room),replayEpoch)&&!isHistoryReadChanged(e))return false;
         const serverWait=e?.code==='CRACK_HTTP_BACKOFF',queueWaiting=['AI_COOLDOWN','AI_QUEUE_FULL','AI_QUEUE_TIMEOUT'].includes(e?.code)||serverWait;
-        if(!isHistoryReadChanged(e)&&!serverWait)WLOG.fail('기억·인물 통합 정리',e,{stage:e?.diagnostic?.stage||unifiedStage||'확정 대화 확인',level:queueWaiting?'warn':'error',outcome:'not-applied'});
+        const failureRow=!isHistoryReadChanged(e)&&!serverWait&&WLOG.fail('기억·인물 통합 정리',e,{stage:e?.diagnostic?.stage||unifiedStage||'확정 대화 확인',level:queueWaiting?'warn':'error',outcome:'not-applied'});
+        const readTimeout=readingHistory&&cleanupLookupTimeout({lastError:e?.message,lastErrorCode:e?.code});
+        if(readTimeout&&room.unified&&!localRestoreInProgress()){
+          // A second failed lookup says nothing about an earlier extraction, draft or partial validation.
+          const keep=room.unified.lastError&&!cleanupLookupTimeout(room.unified);
+          if(keep&&retryOriginal===room.unified&&force)room.unified.lastErrorNoAutoRetry=priorNoAutoRetry;
+          if(force||!keep)notify('API 요청 시간 초과로 대화를 확인하지 못했어요. 기존 기억은 그대로예요.','error',5500,{row:failureRow,brief:true,logged:true,tidy:true});
+          if(keep)return false;
+        }
         if(state.currentRoom===room&&room.unified&&!localRestoreInProgress()){
           delete room.unified.partialFailure;
           room.unified.lastError=String(e.message||e);room.unified.lastErrorCode=String(e.code||'');room.unified.lastErrorNoAutoRetry=e.noAutoRetry===true;room.unified.failedKind=jobKind;
@@ -63194,7 +63262,7 @@ async function run(room,force='') {
         if(isHistoryReadChanged(e)){if(force)notify('대화가 갱신됐어요. 잠시 뒤 최신 기준으로 다시 확인합니다.','success',3500,{logged:true});}
         else if(isCrackAuthError(e)){if(force||Number(room.unified?.retry?.count)<=1)notify('크랙 로그인 확인 대기 · 확인되면 자동 정리를 이어갑니다.','warn',3500,{logged:true});}
         else if(queueWaiting){if(force)notify((serverWait?'서버 확인 대기 · ':'AI 작업 대기 · ')+String(e.message||e),'warn',3500,{logged:true});}
-        else if(force||!transientError(e)||Number(room.unified?.retry?.count)<=1)notify('통합 정리 보류: '+String(e.message||e)+(e.relationshipEvidencePreview?' · 실패한 인용: '+e.relationshipEvidencePreview:''),'error',8000,{logged:true});return false;
+        else if(!readTimeout&&(force||!transientError(e)||Number(room.unified?.retry?.count)<=1))notify('통합 정리 보류: '+String(e.message||e)+(e.relationshipEvidencePreview?' · 실패한 인용: '+e.relationshipEvidencePreview:''),'error',8000,{logged:true});return false;
       }finally{endBridgeRetry?.();quietCheck=false;unifiedStage='';active.delete(room.chatId);aiUpdateRunning=false;}
     });running.set(room.chatId,job);
     try{return await job;}finally{running.delete(room.chatId);editRerunActive.delete(room);renderModalIfIdle();
@@ -78226,7 +78294,7 @@ const fmt = n => (FMT_KO ||= new Intl.NumberFormat('ko-KR')).format(Number(n || 
     const aiCall=new Set(['unifiedMemory','unifiedAll','unifiedRetry','cogRe','rebuildRun','nativeBundleRun','lcRun','loreConvert','loreApiBundle','loreApiRun','aiTest','editRerun']).has(act);
     const classes=String(o.cls||'').split(/\s+/).filter(c=>c&&(c!=='primary'||act==='aiSave'||act==='manualTxt')&&(!aiCall||c!=='quiet'));
     if(aiCall)classes.push('primary','m3-ai-call');
-    const b = `<button type="button" class="m3-btn ${classes.join(' ')}"${aiCall?' data-ai-call="true" aria-description="'+(['loreConvert','loreApiBundle','unifiedMemory','cogRe'].includes(act)?'AI 설정 열기 · 실행 시 외부 AI API 사용':'외부 AI API 사용')+'"':''} data-act="${act}"${o.arg !== undefined ? ` data-arg="${esc(o.arg)}"` : ''}${o.close ? ` data-close="${o.close}"` : ''}${o.dis ? ' disabled' : ''}>${o.icon ? ic(o.icon) : ''}<span>${label}</span></button>`;
+    const b = `<button type="button" class="m3-btn ${classes.join(' ')}"${aiCall?' data-ai-call="true" aria-description="'+(act==='unifiedRetry'?'정리할 대상이 있으면 외부 AI API 사용':['loreConvert','loreApiBundle','unifiedMemory','cogRe'].includes(act)?'AI 설정 열기 · 실행 시 외부 AI API 사용':'외부 AI API 사용')+'"':''} data-act="${act}"${o.arg !== undefined ? ` data-arg="${esc(o.arg)}"` : ''}${o.close ? ` data-close="${o.close}"` : ''}${o.dis ? ' disabled' : ''}>${o.icon ? ic(o.icon) : ''}<span>${label}</span></button>`;
     return o.pop&&aiCall ? `<span class="m3-pop">${b}</span>` : b;
   }
   const kind = (label, c) => `<span class="m3-kind" style="--c:${c}">${esc(label)}</span>`;
@@ -78373,11 +78441,12 @@ const ta = (k, v, ph = '', h = '', x = '') => `<textarea data-bind="${esc(k)}" p
     const masterOn=isSuite?s.enabled:u.enabled;
     const autoOn=masterOn&&!noBundles;
     if(isManualAiProvider())return `<section class="m3-panel m3-focus"><b>외부 AI로 기억·인물 정리</b><p class="m3-muted">요청문을 외부 AI에 보내고 답을 붙여 넣으면, 같은 방과 원문인지 확인한 뒤 적용합니다.</p><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업">${btn('함께 정리','unifiedAll',{cls:'primary',icon:'copy',dis:!!V.job})}${btn('답 붙여넣기','manualPaste',{cls:'mini',dis:!manualJobView()||!!V.job})}${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}</div></section>`;
-    const suiteBusy=!!(isSuite&&WSUITE.suite?.busy?.()),cleanupBusy=!!(u.running||suiteBusy),otherAiBusy=!!V.job&&!V.job.quiet&&!cleanupBusy,busy=cleanupBusy||otherAiBusy;
+    const suiteBusy=!!(isSuite&&WSUITE.suite?.busy?.()),cleanupBusy=!!(u.running||suiteBusy),otherAiBusy=!!V.job&&!V.job.quiet&&!cleanupBusy,busy=cleanupBusy||otherAiBusy||!!(!isSuite&&u.checkingLookup);
     const restartRequired=!!(u.draft&&(u.draft.restartRequired||u.draft.phase==='waiting'||u.errorCode==='WISH_DRAFT_CHANGED'));
     const modeMismatch=!!(isSuite&&u.draft);
     let label='지금 정리',action='autoRun',arg,icon='refresh';
     if(cleanupBusy){label='정리 중…';icon='clock';}
+    else if(!isSuite&&u.checkingLookup){label='대화 확인 중…';icon='clock';}
     else if(otherAiBusy){label='다른 AI 작업 중…';icon='clock';}
     else if(modeMismatch){label='정리 방식 확인';action='unifiedRoute';arg='ai:automation';icon='set';}
     else if(!ready){label='API 연결하기';action='api';icon='key';}
@@ -78399,7 +78468,7 @@ const ta = (k, v, ph = '', h = '', x = '') => `<textarea data-bind="${esc(k)}" p
     const rulingDetails=rulings?.length?fold('home-memory-rulings','저장된 AI 원문 판정 '+rulings.length+'건',rulings.map(row=>'<p>'+esc(row.note)+'</p>').join('')):'';
     const details=fold('home-memory-details','설정·작업 상세',controls+rulingDetails+(!u.serverWaiting?cadenceHelp:'')+error+`<div class="m3-card-actions">${btn('교체 기록','repairRecords',{cls:'quiet mini',icon:'edit'})}</div>`+recovery);
     const refinerRetry=btn('응답 교정','suiteRefinerRetry',{cls:'mini',icon:'edit',dis:busy||!!WSUITE.coreRefiner?.getState?.().busy||typeof window.__WISH_RP_MANAGER_REFINER__?.reviewLatest!=='function'});
-    return `<section class="m3-panel m3-home-auto m3-memory-work${!isSuite&&(u.error||u.draft)?' m3-alert':''}" data-key="home-automation"><div class="m3-row m3-sp"><b>기억 정리</b>${tag(cleanupBusy?'정리 중':!isSuite&&u.error?'정리 보류':noBundles&&masterOn?'항목 선택 대기':autoOn?'자동 켜짐':'자동 꺼짐',!isSuite&&u.error&&!cleanupBusy?'warn':autoOn?'ok':'')}</div>${cadence}${u.serverWaiting?cadenceHelp:''}<p class="m3-compact-status"${isSuite?'':' data-unified-retry-status'}>${esc(status)}</p>${draftNote}${requestStatusCard(true)}<h3 class="m3-section-label">자주 쓰는 작업</h3><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업"><div class="m3-memory-primary-row">${btn(label,action,{arg,cls:'mini m3-memory-primary',dis:busy,icon})}<small>기억·인물 업데이트</small></div><div class="m3-action-tile">${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}<small>저장된 기억에 질문</small></div><div class="m3-action-tile">${refinerRetry}<small>최근 답변 한 번 검수</small></div></div>${details}<small class="m3-muted">${isSuite?'최신 턴 처리 범위는 자동 정리 설정을 따릅니다.':'최신 1턴은 다음 답변 뒤 확정됩니다.'}</small></section>`;
+    return `<section class="m3-panel m3-home-auto m3-memory-work${!isSuite&&(u.error||u.draft)?' m3-alert':''}" data-key="home-automation"><div class="m3-row m3-sp"><b>기억 정리</b>${tag(cleanupBusy?'정리 중':!isSuite&&u.error?'정리 보류':noBundles&&masterOn?'항목 선택 대기':autoOn?'자동 켜짐':'자동 꺼짐',!isSuite&&u.error&&!cleanupBusy?'warn':autoOn?'ok':'')}</div>${cadence}${u.serverWaiting?cadenceHelp:''}<p class="m3-compact-status"${isSuite?'':' data-unified-retry-status'}>${esc(status)}</p>${draftNote}${requestStatusCard(true)}<h3 class="m3-section-label">자주 쓰는 작업</h3><div class="m3-home-actions" data-key="home-actions" role="group" aria-label="자주 쓰는 작업"><div class="m3-memory-primary-row">${btn(label,action,{arg,cls:'mini m3-memory-primary',dis:busy,icon})}<small>${action==='unifiedRetry'&&u.lookupTimeout?'대화 확인 후 정리할 차례인 항목만 처리':!isSuite&&u.checkingLookup?'기존 기억 유지':'기억·인물 업데이트'}</small></div><div class="m3-action-tile">${btn('AI 기억 도우미','memoryHelper',{cls:'mini m3-helper-entry',icon:'search'})}<small>저장된 기억에 질문</small></div><div class="m3-action-tile">${refinerRetry}<small>최근 답변 한 번 검수</small></div></div>${details}<small class="m3-muted">${isSuite?'최신 턴 처리 범위는 자동 정리 설정을 따릅니다.':'최신 1턴은 다음 답변 뒤 확정됩니다.'}</small></section>`;
   }
   const manualJobPanel=()=>{
     const j=V.ai.job;
@@ -79017,10 +79086,10 @@ vExternalRebuild(run||ExternalBundles.busy())+
   function requestStatusText(status){
     const seconds=Math.max(0,Math.ceil(((Number(status.cooldownUntil)||0)-Date.now())/1000));
     if(!status.active&&!status.queued&&Number(status.authCooldownUntil)>Date.now())return 'AI 인증 확인 필요 · 자동 재시도 없음';
-    return seconds?`요청 대기 · 약 ${seconds}초`:status.paused?'요청 일시 대기':status.retrying?'일시 오류 후 재시도 중':status.active?'AI 응답 기다리는 중':status.queued?'차례를 기다리는 중':'AI 요청 대기 없음';
+    return seconds?`요청 대기 · 약 ${seconds}초`:status.paused?'요청 일시 대기':status.retrying?'일시 오류 후 재시도 중':status.active?'AI 응답 기다리는 중':status.queued?'차례를 기다리는 중':'현재 AI 요청 없음';
   }
-  function requestStatusIcon(status){return Number(status.cooldownUntil)>Date.now()||status.paused||status.active||status.queued||status.retrying?'clock':'check';}
-  function requestStatusDetails(status,compact){return [status.active&&status.label?status.label:'',status.queued?`대기 ${Number(status.queued)}건`:'',!compact&&status.lastError?status.lastError:''].filter(Boolean).join(' · ');}
+  function requestStatusIcon(status){return Number(status.authCooldownUntil)>Date.now()&&!status.active&&!status.queued?'alert':Number(status.cooldownUntil)>Date.now()||status.paused||status.active||status.queued||status.retrying?'clock':'info';}
+  function requestStatusDetails(status,compact){return [status.active&&status.label?status.label:'',status.queued?`대기 ${Number(status.queued)}건`:'',!compact&&status.lastError?'최근 AI 요청 오류 · '+status.lastError:''].filter(Boolean).join(' · ');}
   function warningStatusText(value){const text=String(value||'');return text.includes('확인 필요')&&!text.startsWith('⚠️')?'⚠️ '+text:text;}
   function retryStatusText(status){
     if(status?.draft)return warningStatusText(status.retryStatus);
@@ -80378,10 +80447,10 @@ guide(d) {
     <div data-key="shell-layout" class="m3-layout"><nav class="m3-nav" aria-label="주 메뉴"><span class="m3-navind" style="transform:translateY(${idx * 60}px)"></span>${nav()}</nav><main class="m3-main">${vPage()}</main></div>
     <footer data-key="shell-footer" class="m3-foot">${vFoot()}</footer><nav data-key="shell-bottomnav" class="m3-bottomnav" aria-label="주 메뉴">${nav()}</nav><div data-key="shell-grip" class="m3-grip" data-grip aria-hidden="true"></div></div></div>`;
   }
-  const vRoot = () => `${S.open ? vOverlay() : ''}<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div><div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type}${t.tidy ? ' tidy' : ''} ${t.compact ? 'm3-compact-error' : ''} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`;
+  const vRoot = () => `${S.open ? vOverlay() : ''}<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div><div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type}${t.tidy ? ' tidy' : ''} ${t.compact ? 'm3-compact-error' : ''} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : t.type === 'recheck' ? 'info' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`;
 
   /* ───────── 15. 빠른 패널 ───────── */
-  const vRegions = () => [['ov', S.open ? vOverlay() : ''], ['dl', `<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div>`], ['tw', `<div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type}${t.tidy ? ' tidy' : ''} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`]];
+  const vRegions = () => [['ov', S.open ? vOverlay() : ''], ['dl', `<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div>`], ['tw', `<div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type}${t.tidy ? ' tidy' : ''} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : t.type === 'recheck' ? 'info' : 'alert')}<span>${esc(t.text)}</span></div>`).join('')}</div>`]];
 
 function vQuick() {
     const items = V.inj.items, on = items.filter(i => !i.off);
@@ -88275,7 +88344,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.134',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.135',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});
