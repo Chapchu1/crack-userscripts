@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.14
+// @version      4.18.15
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.14' || page.__CMU_41814_BOOT_PENDING__) return;
-    page.__CMU_41814_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.15' || page.__CMU_41815_BOOT_PENDING__) return;
+    page.__CMU_41815_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.14';
+    const VERSION = '4.18.15';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -30042,9 +30042,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             width: 0, height: 0, screenHeight: 0, listeners: [], opening: null, openingTimer: 0, returning: null, nativeFit: false, nativeStyles: null };
         const D = { baseline: null, lastFocus: null, lastKeyboard: null, keyboardSession: null,
             trace: [], openingTrace: [], baselineTime: 0, at: 0, stage: '' };
-        // An overlay lease is scoped to a single chat editor tap. A keyboard
-        // with no usable geometry falls back to resize for the rest of this page.
-        const K = { api: null, owner: null, seen: false, blocked: false, timer: 0, closing: null, released: null };
+        // A rejected API write is different from a tap that never opened
+        // the keyboard. Only a fresh editor gesture may retry a silent attempt.
+        const K = { api: null, owner: null, seen: false, blocked: false, timer: 0, closing: null, released: null,
+            proven: false, misses: 0, retryAt: 0, started: 0 };
         const P = { node: null, original: null, applied: '', created: false };
         const M = { seed: null, active: null, timer: 0, last: null, blockedClick: 0, blockedControl: null };
         const unified = () => !!options.unified?.();
@@ -30087,6 +30088,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 const unit = view.width / 1080, h = view.height / unit, y = inset.closedBottom / unit;
                 inset.cover = (Math.abs(h - 1996) <= 84 && Math.abs(y - 1920) <= 26) ||
                     (h >= 1996 && h <= 2152 && Math.abs(h - y - 76) <= 16);
+                if (!inset.cover && Math.abs(h - 2132) <= 18 && Math.abs(y - 1920) <= 16) {
+                    inset.cover = true;
+                    inset.staticToolbar = true;
+                }
             }
         }
         try { K.api = navigator.virtualKeyboard || null; } catch (_) { /* Unsupported context. */ }
@@ -30288,8 +30293,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (P.created) P.node.remove();
                 else if (P.original == null) P.node.removeAttribute('content');
                 else P.node.setAttribute('content', P.original);
-            } else if (/interactive-widget\s*=\s*resizes-content/i.test(current || '')) {
-                // Preserve unrelated viewport edits made by the site while open.
+            } else if (!edgeAuto() && /interactive-widget\s*=\s*resizes-content/i.test(current || '')) {
+                // In automatic Edge mode a rewritten tag now belongs to the
+                // page, including any widget policy it deliberately retained.
+                // Preserve legacy cleanup in the separate manual path.
                 const oldPolicy = (P.original || '').match(/interactive-widget\s*=\s*[^,;\s]+/i)?.[0];
                 P.node.setAttribute('content', (current || '').replace(/[,;]?\s*interactive-widget\s*=\s*resizes-content/i,
                     oldPolicy ? `, ${oldPolicy}` : '').replace(/^[,;]\s*/, ''));
@@ -30340,7 +30347,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             try { if (K.api?.overlaysContent === true) return true; } catch (_) {}
             return siteWidget() === 'overlays-content';
         }
-        function directAvailable() {
+        function directAvailable(preTap = false) {
+            // Keep the fallback policy in place between taps. Never switch
+            // browser policy on a timer while someone is typing.
+            if (K.misses && (!preTap || performance.now() < K.retryAt)) return false;
             if (!edgeAuto() || K.blocked || !K.api || !window.isSecureContext || window.top !== window ||
                 typeof K.api.addEventListener !== 'function' || siteWidget()) return false;
             try { return typeof K.api.overlaysContent === 'boolean' && !!keyboardRect(); }
@@ -30354,31 +30364,57 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             try { if (K.api.overlaysContent === true) K.api.overlaysContent = false; }
             catch (_) { K.blocked = true; }
         }
+        function awaitGeometry(input) {
+            clearTimeout(K.timer);
+            K.started = performance.now();
+            const timer = K.timer = setTimeout(() => {
+                if (K.timer !== timer || K.owner !== input || K.seen || S.disposed) return;
+                K.timer = 0;
+                const focused = input.isConnected && input.contains(document.activeElement);
+                const v = viewport(false);
+                if (focused && v.geometry) {
+                    // A measurement can precede the resize event or its frame.
+                    sync();
+                } else {
+                    if (focused && !document.hidden && edgeAuto() && !siteWidget() &&
+                        keyboardOverlayMode() && options.enabled?.() && !options.suspended?.()) {
+                        // A cancelled tap can leave focus but no IME. Retry on the next
+                        // tap for a working keyboard or this cover's first silent tap.
+                        // Back off on repeated failures and on unproven WebViews.
+                        const quick = K.proven || (inset?.input === input && inset.cover && !v.keyboard);
+                        K.misses = Math.min(5, K.misses + 1);
+                        K.retryAt = performance.now() + (quick && K.misses === 1 ? 0 :
+                            Math.min(30000, 4000 * 2 ** (K.misses - 1)));
+                    }
+                    releaseDirect();
+                    if (focused && !document.hidden) syncViewportPolicy(true);
+                }
+                settle();
+            }, 850);
+        }
         function startDirect(input) {
-            // Only change browser behavior before native focus, never on autofocus
-            // or on a settings field. Leave the page's own policy alone.
-            if (K.owner || keyboardOpen || !directAvailable() || keyboardOverlayMode() ||
-                !options.enabled?.() || document.hidden || !input.isConnected ||
+            if (keyboardOpen || !options.enabled?.() || document.hidden || !input.isConnected ||
                 (editable(document.activeElement) && !input.contains(document.activeElement))) return;
+            const pending = K.owner === input && !K.seen && !!K.timer;
+            if (K.owner && (!pending || performance.now() - K.started < 180)) return;
+            if (!directAvailable(true) || keyboardOverlayMode() !== pending) return;
             const v = viewport(false);
-            if (v.keyboard || Math.abs(v.scale - 1) > .06 || keyboardRect()?.height || !findContext(input)) return;
+            if (v.keyboard || Math.abs(v.scale - 1) > .06 || keyboardRect()?.height !== 0 || !findContext(input)) return;
+            if (pending) {
+                // A second real tap gets its own deadline and baseline without
+                // turning overlays off and on again. Ignore paired touchstart.
+                inset = null;
+                awaitGeometry(input);
+                return;
+            }
             releaseViewportPolicy();
-            if (siteWidget()) return;
+            if (siteWidget() || keyboardOverlayMode()) return;
             K.owner = input;
             try { K.api.overlaysContent = true; }
             catch (_) { releaseDirect(true); return; }
             if (!keyboardOverlayMode()) { releaseDirect(true); return; }
-            // A few WebViews expose the property but never send geometry.
-            // Revert to resize once. No forced blur, focus, or keyboard replay.
-            K.timer = setTimeout(() => {
-                if (K.owner !== input || K.seen) return;
-                if (!input.contains(document.activeElement) || !viewport(false).geometry) {
-                    const failed = input.contains(document.activeElement);
-                    releaseDirect(failed);
-                    if (failed) syncViewportPolicy(true);
-                }
-                settle();
-            }, 850);
+            inset = null;
+            awaitGeometry(input);
         }
         function checkDirect(v, input) {
             if (!K.owner) return;
@@ -30394,7 +30430,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 return;
             }
             if (v.geometry && input.contains(document.activeElement)) {
-                K.seen = true;
+                K.seen = K.proven = true;
+                K.misses = 0; K.retryAt = 0;
                 clearTimeout(K.timer); K.timer = 0;
             } else if (K.seen && !keyboardRect()?.height) {
                 if (inset?.cover && inset.input === input && automatic() && keyboardRect()?.height === 0 &&
@@ -30458,6 +30495,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const unit = c.width / 1080, reported = (raw - top) / unit;
             const h = layout / unit, now = performance.now();
             if (c.firstEdge == null && (now - c.at > 900 || (c.until != null && now >= c.until))) return raw;
+            if (c.waitingPaint != null && Math.abs(rect.height - c.waitingPaint) > 2) return raw;
             // A toolbar row may disappear while the IME is stationary. Compare
             // its height and bottom together instead of locking to its first top.
             if (c.firstEdge != null && Math.abs(rect.height - c.imeHeight) > 2) {
@@ -30470,6 +30508,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const regular = h >= 1996 - 24 && h <= 2132 + 24;
             const compact = Math.abs(h - 1920) <= 18 && Math.abs(c.height / unit - 1920) <= 18;
             if (!regular && !compact) return raw;
+            if (c.staticToolbar && c.firstEdge == null && Math.abs(h - 1996) > 24) return raw;
             const target = top + 1278 * unit;
             const ceiling = Math.min(window.innerHeight, document.documentElement.clientHeight, top + visualHeight);
             if (target > ceiling + 1) return raw;
@@ -30494,6 +30533,18 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const now = performance.now(), unit = c.width / 1080;
             const reported = (v.rawBottom - v.top) / unit;
             const sameIME = Math.abs(v.imeHeight / unit - 926) <= 20 && !v.resizedLayout;
+            if (c.waitingPaint != null && (!sameIME || Math.abs(c.waitingPaint - v.imeHeight) > 2)) {
+                c.skipEstimate = true;
+                return;
+            }
+            if (c.firstEdge == null && sameIME && v.coverClipped && now < c.at + 900 &&
+                (c.until == null || now < c.until)) {
+                // The IME is known but there is no room to draw yet. Keep the
+                // real edge until paint catches up, never beyond this opening.
+                c.waitingPaint = v.imeHeight;
+                c.until = c.at + 900;
+                return;
+            }
             if (c.firstEdge != null && sameIME && Math.abs(v.imeHeight - c.imeHeight) <= 2) return;
             // At full width an early toolbar frame can be BELOW the
             // calibrated edge. Keep the raw boundary until a match arrives.
@@ -30569,6 +30620,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 source: measuredBottom !== rawBottom ? 'edge-cover-estimate' :
                     geometry ? 'virtual-keyboard' : layoutKeyboard ? 'layout-viewport' : 'visual-viewport',
                 rawBottom, edgeAdjustment: measuredBottom - rawBottom, imeHeight: rect?.height,
+                coverClipped: !!(geometry && inset?.cover && !resizedLayout &&
+                    Math.abs(width - inset.width) <= 2 && Math.abs(top) <= 2 && Math.abs(left) <= 2 &&
+                    Math.abs(rect.left) <= 3 && Math.abs(rect.right - width) <= 3 &&
+                    Math.abs(rect.bottom - layoutBottom) <= 3 &&
+                    Math.abs(rect.bottom - rect.top - rect.height) <= 2 && height + 1 < width * 1278 / 1080),
                 layoutKeyboard, measuredBottom, offset,
                 appliedOffset: bottom - measuredBottom, layoutLimit, resizedLayout,
                 nativeResize: nativePolicy() };
@@ -30623,7 +30679,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     innerHeight: window.innerHeight, innerWidth: window.innerWidth,
                     clientHeight: document.documentElement.clientHeight, scrollY: window.scrollY },
                 virtualKeyboard: { supported: !!K.api, overlaysContent: keyboardOverlayMode(),
-                    policy: K.owner ? 'chat-overlay' : 'native-read-only', rect: keyboardRect() },
+                    policy: K.owner ? 'chat-overlay' : 'native-read-only', rect: keyboardRect(),
+                    geometryState: K.blocked ? 'rejected' : K.owner ? (K.seen ? 'measured' : 'waiting') :
+                        K.misses ? 'resize-fallback' : 'idle', missedOpenings: K.misses },
                 alignment: automatic() ? 'auto' : 'manual', unified: unified(),
                 motionGuard: { enabled: !!options.stabilize?.(), frozen: !!M.active, last: M.last },
                 mode: S.nativeFit ? 'native-resize' : S.dock ? 'top-layer' : S.applied ? 'translate' : 'native',
@@ -30711,6 +30769,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function reset() {
             CMU_READING.stopLift?.();
+            K.misses = 0; K.retryAt = 0;
             releaseMotion('reset');
             releaseDirect(); K.closing = null; K.released = null;
             keyboardOpen = false; closedAt = -Infinity; inset = null;
@@ -31129,6 +31188,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // The page's closed safe-area padding is not another toolbar above
             // the keyboard. Leave small margins in place and restore on close.
             if (margin === inset && keyboardOpen && edgeAuto()) {
+                // A stationary shell can leave its ordinary padding outside
+                // the host. Use the same gap once a matching IME is confirmed.
+                if (margin.staticToolbar && margin.firstEdge != null) return 12;
                 if (margin.cover) return Math.min(12, Math.max(8, margin.boxGap));
                 return Math.min(12, margin.boxGap);
             }
@@ -31581,9 +31643,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // A new tap can beat the animation frame for Android Back. Settle
             // that pending close before taking a new baseline, only when both
             // the browser rectangle and the viewport say the IME has gone.
-            if (keyboardOpen && K.seen && K.owner === input && edgeAuto() &&
+            if (keyboardOpen && edgeAuto() && (!K.owner || (K.seen && K.owner === input)) &&
                 keyboardRect()?.height === 0 && !viewport(false).keyboard) sync();
             if (edgeAuto() && !keyboardOpen) {
+                // A site temporarily taking over translate must not disable a
+                // subsequent session when Android Back left focus in place.
+                if (S.blockedHost?.contains(input) && !viewport(false).keyboard &&
+                    !keyboardRect()?.height && ['none', '0px', '0px 0px'].includes(getComputedStyle(S.blockedHost).translate))
+                    S.blockedHost = null;
                 startDirect(input);
                 if (!nativePolicy()) syncViewportPolicy(true);
             }
@@ -41376,7 +41443,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41814_BOOT_PENDING__;
+        delete page.__CMU_41815_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
