@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.10
+// @version      4.18.11
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.10' || page.__CMU_41810_BOOT_PENDING__) return;
-    page.__CMU_41810_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.11' || page.__CMU_41811_BOOT_PENDING__) return;
+    page.__CMU_41811_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.10';
+    const VERSION = '4.18.11';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -29900,11 +29900,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // the keyboard may also expose an unrelated gap outside the main area.
             const main = chatMain(input);
             const edge = Math.min(view.measuredBottom, main?.getBoundingClientRect().bottom ?? view.measuredBottom);
-            const gap = edge - host.getBoundingClientRect().bottom;
-            const inside = host.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+            const hostBottom = host.getBoundingClientRect().bottom, boxBottom = box.getBoundingClientRect().bottom;
+            const gap = edge - hostBottom;
+            const inside = hostBottom - boxBottom;
             const outside = gap > 0 && gap <= 24 ? gap : 0;
             inset = { input, gap: outside, boxGap: outside + (inside > 0 && inside <= 32 ? inside : 0),
-                width: view.width, height: view.height, top: view.top, at: performance.now() };
+                width: view.width, height: view.height, top: view.top, at: performance.now(),
+                closedBottom: boxBottom - view.top, cover: false };
+            // Keep the pre-tap reference independent of our own translations.
+            // Portrait Edge cover display, full width, bottom toolbar visible.
+            if (edgeAuto() && Math.abs(view.scale - 1) <= .06 && Math.abs(view.top) <= 2) {
+                const screen = window.screen, dpr = window.devicePixelRatio, unit = view.width / 1080;
+                inset.cover = Math.abs(screen?.width - view.width) <= 3 &&
+                    Math.abs(view.width * dpr - 1080) <= 12 && Math.abs(screen?.height * dpr - 2520) <= 18 &&
+                    Math.abs(view.height / unit - 1996) <= 84 && Math.abs(inset.closedBottom / unit - 1920) <= 26;
+            }
         }
         try { K.api = navigator.virtualKeyboard || null; } catch (_) { /* Unsupported context. */ }
         const editable = el => el instanceof Element && !!el.closest('textarea, input, [contenteditable="true"]');
@@ -30250,6 +30260,31 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (v.measuredBottom <= edge + 2) return v;
             return { ...v, bottom: edge, measuredBottom: edge, height: edge - v.top, closing: true };
         }
+        function coverEdge(raw, width, top, scale, visualHeight) {
+            // In one Edge layout the two-row toolbar collapses to a thin strip
+            // above the IME. The keyboard origin can still use the old toolbar.
+            // The screen alone is not evidence. Also require the recorded closed
+            // and open positions, unchanged document and focused chat editor.
+            const c = inset;
+            if (!c?.cover || c.skipEstimate || K.owner !== c.input || !edgeAuto() || !automatic() ||
+                document.hidden || !c.input.isConnected || !c.input.contains(document.activeElement) ||
+                Math.abs(width - c.width) > 2 || Math.abs(top) > 2 || Math.abs(scale - 1) > .06 ||
+                (c.firstEdge != null && Math.abs(raw - c.firstEdge) > 2)) return raw;
+            const unit = c.width / 1080;
+            const reported = (raw - top) / unit;
+            // Reject a different IME height or an already corrected viewport.
+            // 926 is the recorded travel of the painted box in display pixels.
+            const travel = (c.closedBottom + c.boxGap) / unit - reported;
+            if (reported < 974 || reported > 1092 || Math.abs(travel - 926) > 26) return raw;
+            // The usable page fell by 718px, not by the editor's full travel.
+            // Use an absolute edge once. Never stack a second correction on a
+            // fresh viewport, or place controls past a real document boundary.
+            const target = top + Math.min(1278 * unit, c.height - 718 * unit);
+            const ceiling = Math.min(window.innerHeight, document.documentElement.clientHeight,
+                top + visualHeight);
+            if (target > ceiling + 1 || target <= raw) return raw;
+            return Math.min(ceiling, target);
+        }
         function viewport(calibrated = true) {
             const vv = window.visualViewport;
             const top = Number(vv?.offsetTop) || 0;
@@ -30282,7 +30317,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 (!inset || (Math.abs(inset.width - width) < 5 && inset.height - layoutBottom >= 100)) &&
                 height >= layoutBottom * .72 && !(rect && rect.height > 0 && !usableGeometry &&
                     (rect.width < width * .75 || rect.bottom < layoutBottom - 64));
-            const measuredBottom = geometry ? rect.top : layoutKeyboard ? layoutBottom : top + height;
+            const rawBottom = geometry ? rect.top : layoutKeyboard ? layoutBottom : top + height;
+            const measuredBottom = geometry && !resizedLayout ?
+                coverEdge(rawBottom, width, top, scale, height) : rawBottom;
             const offset = keyboard ? configuredOffset : 0;
             // Calibration is only usable inside the browser's paintable surface.
             // A positive calibration cannot extend a resized browser surface. Doing
@@ -30290,7 +30327,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const layoutLimit = resizedLayout ? layoutBottom : Math.max(layoutBottom, measuredBottom);
             const bottom = Math.max(top + 1, Math.min(layoutLimit, measuredBottom + offset));
             return { top, left, height: bottom - top, width, bottom, scale, keyboard, geometry,
-                source: geometry ? 'virtual-keyboard' : layoutKeyboard ? 'layout-viewport' : 'visual-viewport',
+                source: measuredBottom !== rawBottom ? 'edge-cover-estimate' :
+                    geometry ? 'virtual-keyboard' : layoutKeyboard ? 'layout-viewport' : 'visual-viewport',
+                rawBottom, edgeAdjustment: measuredBottom - rawBottom,
                 layoutKeyboard, measuredBottom, offset,
                 appliedOffset: bottom - measuredBottom, layoutLimit, resizedLayout,
                 nativeResize: nativePolicy() };
@@ -30343,7 +30382,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     innerHeight: window.innerHeight, innerWidth: window.innerWidth,
                     clientHeight: document.documentElement.clientHeight, scrollY: window.scrollY },
                 virtualKeyboard: { supported: !!K.api, overlaysContent: keyboardOverlayMode(),
-                    policy: 'native-read-only', rect: keyboardRect() },
+                    policy: K.owner ? 'chat-overlay' : 'native-read-only', rect: keyboardRect() },
                 alignment: automatic() ? 'auto' : 'manual', unified: unified(),
                 motionGuard: { enabled: !!options.stabilize?.(), frozen: !!M.active, last: M.last },
                 mode: S.nativeFit ? 'native-resize' : S.dock ? 'top-layer' : S.applied ? 'translate' : 'native',
@@ -30820,14 +30859,22 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function paintedInset(input) {
             const margin = inset || K.closing;
-            return unified() && input && margin?.input === input ? margin.boxGap : 0;
+            if (!unified() || !input || margin?.input !== input) return 0;
+            // The page's closed safe-area padding is not another toolbar above
+            // the keyboard. Leave small margins in place and restore on close.
+            if (margin === inset && keyboardOpen && edgeAuto()) {
+                if (margin.cover) return Math.min(12, Math.max(8, margin.boxGap));
+                return Math.min(12, margin.boxGap);
+            }
+            return margin.boxGap;
         }
         function compactContext(context, input) {
             if (!unified() || !context || S.dock || context.box === context.host) return context;
             const { host, box } = context;
             const bottom = box.getBoundingClientRect().bottom;
             const normal = paintedInset(input);
-            if (host.getBoundingClientRect().bottom - bottom <= normal + 24) return context;
+            const slack = edgeAuto() && keyboardOpen && inset?.input === input ? 2 : 24;
+            if (host.getBoundingClientRect().bottom - bottom <= normal + slack) return context;
             // Leave the extra transparent spacer in its original layout. Only
             // translate the tight wrapper that includes the real editor and tools.
             let tight = box;
@@ -30983,7 +31030,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // host to erase that inset adds scrollable overflow to its ancestors.
             // Bound both boxes, and ignore subpixel viewport rounding differences.
             const margin = v.closing ? K.closing : inset;
-            const keepInset = unified() && margin && host.contains(margin.input) ? margin.gap : 0;
+            const compact = edgeAuto() && keyboardOpen && !v.closing && inset && box.contains(inset.input);
+            const keepInset = !compact && unified() && margin && host.contains(margin.input) ? margin.gap : 0;
             let roomBelow = v.measuredBottom - keepInset - Math.max(baseBottom, baseHostBottom);
             if (Math.abs(roomBelow) < 1) roomBelow = 0;
             const translation = getComputedStyle(host).translate;
@@ -30991,7 +31039,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const auto = automatic();
             const min = foreign ? 0 : auto ? v.top - baseTop : Math.min(0, Math.ceil(Math.max(-160, v.top + 8 - baseTop)));
             const max = foreign ? 0 : auto ? roomBelow : Math.max(0, Math.floor(Math.min(160, roomBelow) + .001));
-            const closedMargin = unified() && margin && box.contains(margin.input) ? margin.boxGap : 0;
+            const closedMargin = unified() && margin && box.contains(margin.input) ? paintedInset(margin.input) : 0;
             requested = auto ? v.measuredBottom - closedMargin - baseBottom : Math.round(Math.max(-160, Math.min(160, Number(requested) || 0)));
             const bounded = Math.max(min, Math.min(max, requested));
             const effective = Math.abs(bounded) < 1 ? 0 : bounded;
@@ -31072,6 +31120,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (!K.owner) initialView = viewport();
             }
             if (unified()) {
+                // A keyboard resized after opening (e.g. symbols or handwriting)
+                // must not acquire a toolbar estimate halfway through the gesture.
+                if (inset?.cover && initialView.geometry && K.owner === inset.input) {
+                    if (inset.firstEdge == null) inset.firstEdge = initialView.rawBottom;
+                    if (!initialView.edgeAdjustment) inset.skipEstimate = true;
+                }
                 if (!initialView.keyboard && keyboardOpen) {
                     closedAt = performance.now();
                     K.closing = edgeAuto() && inset && inset.input === input ? inset : null;
@@ -41044,7 +41098,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41810_BOOT_PENDING__;
+        delete page.__CMU_41811_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
