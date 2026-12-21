@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.15
+// @version      4.18.16
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.15' || page.__CMU_41815_BOOT_PENDING__) return;
-    page.__CMU_41815_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.16' || page.__CMU_41816_BOOT_PENDING__) return;
+    page.__CMU_41816_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.15';
+    const VERSION = '4.18.16';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -30092,6 +30092,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     inset.cover = true;
                     inset.staticToolbar = true;
                 }
+                // Edge can retain the previous IME rectangle in read-only mode
+                // even while the full page and closed editor are visible. Save
+                // it for comparison only. It cannot open the keyboard by itself.
+                if (inset.cover && !K.owner && !keyboardOverlayMode() && !nativePolicy() && !siteWidget() &&
+                    Math.abs(h - 1996) <= 24 && Math.abs(view.left) <= 2) {
+                    const rect = keyboardRect();
+                    if (rect && Math.abs(rect.height / unit - 926) <= 4 &&
+                        Math.abs(rect.bottom - view.height) <= 2 && Math.abs(rect.left) <= 2 &&
+                        Math.abs(rect.right - view.width) <= 2) inset.retainedTop = rect.top;
+                }
             }
         }
         try { K.api = navigator.virtualKeyboard || null; } catch (_) { /* Unsupported context. */ }
@@ -30364,6 +30374,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             try { if (K.api.overlaysContent === true) K.api.overlaysContent = false; }
             catch (_) { K.blocked = true; }
         }
+        function deferDirect(firstDelay) {
+            K.misses = Math.min(5, K.misses + 1);
+            K.retryAt = performance.now() + (K.misses === 1 ? firstDelay :
+                Math.min(30000, 4000 * 2 ** (K.misses - 1)));
+        }
         function awaitGeometry(input) {
             clearTimeout(K.timer);
             K.started = performance.now();
@@ -30382,9 +30397,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         // tap for a working keyboard or this cover's first silent tap.
                         // Back off on repeated failures and on unproven WebViews.
                         const quick = K.proven || (inset?.input === input && inset.cover && !v.keyboard);
-                        K.misses = Math.min(5, K.misses + 1);
-                        K.retryAt = performance.now() + (quick && K.misses === 1 ? 0 :
-                            Math.min(30000, 4000 * 2 ** (K.misses - 1)));
+                        deferDirect(quick ? 0 : 4000);
                     }
                     releaseDirect();
                     if (focused && !document.hidden) syncViewportPolicy(true);
@@ -30412,7 +30425,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             K.owner = input;
             try { K.api.overlaysContent = true; }
             catch (_) { releaseDirect(true); return; }
-            if (!keyboardOverlayMode()) { releaseDirect(true); return; }
+            if (!keyboardOverlayMode()) {
+                // A previously working setter can ignore a touch. Keep the
+                // resize fallback through its paired touchstart, then allow
+                // another real gesture. Explicit API errors still disable it.
+                if (K.proven) deferDirect(180);
+                releaseDirect(!K.proven);
+                return;
+            }
             inset = null;
             awaitGeometry(input);
         }
@@ -30483,35 +30503,44 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (v.measuredBottom <= edge + 2) return v;
             return { ...v, bottom: edge, measuredBottom: edge, height: edge - v.top, closing: true };
         }
-        function coverEdge(raw, width, top, scale, visualHeight, rect, layout) {
+        function coverEdge(raw, width, top, scale, visualHeight, rect, layout, geometry) {
             // This is an opt-in, per-tap estimate for a particular Edge cover
             // screen. Never move past a reported edge on a partial/floating IME.
             const c = inset;
-            if (!c?.cover || c.skipEstimate || K.owner !== c.input || !edgeAuto() || !automatic() ||
+            if (!c?.cover || !edgeAuto() || !automatic() ||
                 document.hidden || !c.input.isConnected || !c.input.contains(document.activeElement) ||
                 Math.abs(width - c.width) > 2 || Math.abs(top) > 2 || Math.abs(scale - 1) > .06 ||
                 !coverScreen(width) || !rect || Math.abs(rect.left) > 3 || Math.abs(rect.right - width) > 3 ||
                 Math.abs(rect.bottom - layout) > 3 || Math.abs(rect.bottom - rect.top - rect.height) > 2) return raw;
             const unit = c.width / 1080, reported = (raw - top) / unit;
             const h = layout / unit, now = performance.now();
-            if (c.firstEdge == null && (now - c.at > 900 || (c.until != null && now >= c.until))) return raw;
-            if (c.waitingPaint != null && Math.abs(rect.height - c.waitingPaint) > 2) return raw;
-            // A toolbar row may disappear while the IME is stationary. Compare
-            // its height and bottom together instead of locking to its first top.
-            if (c.firstEdge != null && Math.abs(rect.height - c.imeHeight) > 2) {
-                // The first matching frame may be a few pixels short. Accept
-                // convergence only towards the known height during acquisition.
-                if (c.lockedAt == null || Math.abs(c.imeHeight / unit - 926) > 20 || now > c.lockedAt + 180 || now > c.at + 900 ||
-                    Math.abs(rect.height / unit - 926) > 4 || Math.abs(c.imeHeight / unit - 926) <= 4) return raw;
+            const target = top + 1278 * unit;
+            if (!geometry) {
+                // A fresh visual-only shrink must agree with BOTH the saved and
+                // current full-width rectangle. On this cover Edge subtracts the
+                // old toolbar too. Never extend a genuinely resized document.
+                if (c.retainedTop == null || K.owner || nativePolicy() || siteWidget() ||
+                    Math.abs(layout - c.height) > 2 || Math.abs(window.innerHeight - document.documentElement.clientHeight) > 2 ||
+                    Math.abs(raw - c.retainedTop) > 2 || Math.abs(raw - rect.top) > 2 ||
+                    Math.abs(rect.height / unit - 926) > 4 || Math.abs((c.height - visualHeight) / unit - 926) > 6) return raw;
+                // If the browser actually clips the surface, do not put the
+                // bottom row below its touchable area. Recheck after resizing.
+                return document.elementFromPoint(width / 2, target - 12) ? target : raw;
             }
+            if (K.owner !== c.input) return raw;
             // A toolbar animation can also report any intermediate height.
             const regular = h >= 1996 - 24 && h <= 2132 + 24;
             const compact = Math.abs(h - 1920) <= 18 && Math.abs(c.height / unit - 1920) <= 18;
             if (!regular && !compact) return raw;
             if (c.staticToolbar && c.firstEdge == null && Math.abs(h - 1996) > 24) return raw;
-            const target = top + 1278 * unit;
             const ceiling = Math.min(window.innerHeight, document.documentElement.clientHeight, top + visualHeight);
             if (target > ceiling + 1) return raw;
+            // Reacquire an exact, paintable match after an intermediate frame
+            // or a toolbar change. Only approximate samples need a deadline.
+            if (Math.abs(rect.height / unit - 926) <= 4 && target > raw) return Math.min(ceiling, target);
+            if (c.skipEstimate || (c.firstEdge == null && (now - c.at > 900 || (c.until != null && now >= c.until)))) return raw;
+            if (c.waitingPaint != null && Math.abs(rect.height - c.waitingPaint) > 2) return raw;
+            if (c.firstEdge != null && Math.abs(rect.height - c.imeHeight) > 2) return raw;
             // During the opening animation a first sample can still contain
             // the thin address bar. Cap this overshoot only during acquisition.
             if (c.firstEdge == null && regular && Math.abs(reported - 1358) <= 18) return Math.min(ceiling, target);
@@ -30520,13 +30549,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function observeCover(v) {
             const c = inset;
-            if (!c?.cover || c.skipEstimate || !v.geometry || K.owner !== c.input ||
+            if (!c?.cover || !v.geometry || K.owner !== c.input ||
                 !c.input.contains(document.activeElement)) return;
             if (v.edgeAdjustment > 0) {
-                if (c.firstEdge == null) { c.firstEdge = v.rawBottom; c.lockedAt = performance.now(); }
+                if (c.firstEdge == null) c.firstEdge = v.rawBottom;
                 if (c.imeHeight == null || Math.abs(c.imeHeight - v.imeHeight) > 2) c.imeHeight = v.imeHeight;
                 return;
             }
+            if (c.skipEstimate) return;
             // A confirmed edge or a different IME ends acquisition. A matching
             // keyboard can arrive before the viewport is large enough to paint
             // it. Keep using the real edge until the two signals agree.
@@ -30608,8 +30638,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 height >= layoutBottom * .72 && !(rect && rect.height > 0 && !usableGeometry &&
                     (rect.width < width * .75 || rect.bottom < layoutBottom - 64));
             const rawBottom = geometry ? rect.top : layoutKeyboard ? layoutBottom : top + height;
-            const measuredBottom = geometry && !resizedLayout ?
-                coverEdge(rawBottom, width, top, scale, height, rect, layoutBottom) : rawBottom;
+            const retained = !overlays && viewportKeyboard && inset?.retainedTop != null && Math.abs(left) <= 2;
+            const measuredBottom = (geometry || retained) && !resizedLayout ?
+                coverEdge(rawBottom, width, top, scale, height, rect, layoutBottom, geometry) : rawBottom;
             const offset = keyboard ? configuredOffset : 0;
             // Calibration is only usable inside the browser's paintable surface.
             // A positive calibration cannot extend a resized browser surface. Doing
@@ -30617,7 +30648,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const layoutLimit = resizedLayout ? layoutBottom : Math.max(layoutBottom, measuredBottom);
             const bottom = Math.max(top + 1, Math.min(layoutLimit, measuredBottom + offset));
             return { top, left, height: bottom - top, width, bottom, scale, keyboard, geometry,
-                source: measuredBottom !== rawBottom ? 'edge-cover-estimate' :
+                source: measuredBottom !== rawBottom ? (geometry ? 'edge-cover-estimate' : 'edge-cover-visual') :
                     geometry ? 'virtual-keyboard' : layoutKeyboard ? 'layout-viewport' : 'visual-viewport',
                 rawBottom, edgeAdjustment: measuredBottom - rawBottom, imeHeight: rect?.height,
                 coverClipped: !!(geometry && inset?.cover && !resizedLayout &&
@@ -31642,15 +31673,18 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (options.suspended?.()) return;
             // A new tap can beat the animation frame for Android Back. Settle
             // that pending close before taking a new baseline, only when both
-            // the browser rectangle and the viewport say the IME has gone.
-            if (keyboardOpen && edgeAuto() && (!K.owner || (K.seen && K.owner === input)) &&
-                keyboardRect()?.height === 0 && !viewport(false).keyboard) sync();
-            if (edgeAuto() && !keyboardOpen) {
+            // the viewport is back and no live overlay says the IME is open.
+            if (edgeAuto() && (keyboardOpen || S.blockedHost?.contains(input)) &&
+                (!K.owner || (K.seen && K.owner === input)) && !viewport(false).keyboard &&
+                ((!K.owner && !keyboardOverlayMode()) || keyboardRect()?.height === 0)) {
+                if (keyboardOpen) sync();
                 // A site temporarily taking over translate must not disable a
                 // subsequent session when Android Back left focus in place.
-                if (S.blockedHost?.contains(input) && !viewport(false).keyboard &&
-                    !keyboardRect()?.height && ['none', '0px', '0px 0px'].includes(getComputedStyle(S.blockedHost).translate))
+                if (!keyboardOpen && S.blockedHost?.contains(input) &&
+                    ['none', '0px', '0px 0px'].includes(getComputedStyle(S.blockedHost).translate))
                     S.blockedHost = null;
+            }
+            if (edgeAuto() && !keyboardOpen) {
                 startDirect(input);
                 if (!nativePolicy()) syncViewportPolicy(true);
             }
@@ -41443,7 +41477,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41815_BOOT_PENDING__;
+        delete page.__CMU_41816_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

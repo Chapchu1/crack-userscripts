@@ -10,6 +10,7 @@ node tests/design/matrix.cjs
 node tests/design/behavior.cjs
 node tests/design/wish-notices.cjs
 node tests/design/mobile-review.cjs
+node tests/design/mobile-keyboard.cjs
 node tests/design/model-modes.cjs
 node tests/design/model-drawer.cjs
 node tests/design/model-motion.cjs
@@ -41,6 +42,7 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `model-motion.cjs`는 추가 모델이 늦게 로드될 때 첫 화면부터 모델창의 크기와 위치가 일정한지 확인한다. 두 배경 확장과 입력창 교체 상황에서 모델 버튼, 입력창, 하단 장식과 라디오존데의 위치를 프레임마다 비교하고 창 뒤의 라디오존데가 터치를 받지 않는지 검사한다.
 - `model-filter.cjs`는 조절창과 스토리의 표시 설정을 연동하고 해제할 때 목록, 숨김 적용 범위, 저장한 선택이 올바른지 확인한다.
 - `radio-layout.cjs`는 가로 공간에 따른 모델 간격, 가운데 정렬, 가로 스크롤과 새로고침 버튼을 확인한다.
+- `mobile-keyboard.cjs`는 Edge에서 이전 키보드 좌표가 남은 상태로 반복해서 입력할 때, 자판 높이가 바뀔 때, 측정 요청이 무시됐을 때 입력창의 실제 DOM 위치와 닫힘 복원을 확인합니다.
 - `mobile-review.cjs`는 상단 손잡이의 탭과 드래그, 모델별 선택, 라존데, 폴드 화면 전환, 로어 설정, 선택 교정 예외와 두 배경 확장의 추가 테마 44개를 모의 화면에서 확인한다.
 - `chat-art.cjs`는 두 배경 확장과 라이트·다크 모드에서 추가 테마 44개의 실제 그림을 불러옵니다. 한 답변의 말풍선 세 개마다 위아래 장식이 함께 붙고 첫 말풍선에만 그림이 나타나는지 확인합니다. 짧은 답변, 지문, 첫 대사 숨김·편집·삭제, 테마 변경, 하단 장식 켜기·끄기와 새로고침 후 설정 유지도 검사합니다.
 - `behavior.cjs`는 편집 초안, 스토리 전환, 출석 표시, 색상·슬라이더 입력, 두 배경의 실행 순서, 저장 한도, 복원과 수동 재시도 시각 등을 확인한다.
