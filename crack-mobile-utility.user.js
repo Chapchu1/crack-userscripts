@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.9
+// @version      4.18.10
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.9' || page.__CMU_4189_BOOT_PENDING__) return;
-    page.__CMU_4189_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.10' || page.__CMU_41810_BOOT_PENDING__) return;
+    page.__CMU_41810_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.9';
+    const VERSION = '4.18.10';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -11051,7 +11051,7 @@ function cmuMain() {
         const active = settings.keyboardStability !== false, unified = active && settings.keyboardCustom === false;
         const assist = active && (unified || !!settings.keyboardComposerAssist);
         return { active, unified, assist, lift: active && (unified || !!settings.keyboardReadingLift),
-            stabilize: assist && (unified || settings.keyboardComposerMotionGuard !== false),
+            stabilize: assist && !unified && settings.keyboardComposerMotionGuard !== false,
             manual: !unified && settings.keyboardComposerMode === 'manual' };
     }
     function cmuKeyboardNote() {
@@ -29874,7 +29874,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             width: 0, height: 0, screenHeight: 0, listeners: [], opening: null, openingTimer: 0, returning: null, nativeFit: false, nativeStyles: null };
         const D = { baseline: null, lastFocus: null, lastKeyboard: null, keyboardSession: null,
             trace: [], openingTrace: [], baselineTime: 0, at: 0, stage: '' };
-        const K = { api: null };
+        // An overlay lease is scoped to a single chat editor tap. A keyboard
+        // with no usable geometry falls back to resize for the rest of this page.
+        const K = { api: null, owner: null, seen: false, blocked: false, timer: 0, closing: null };
         const P = { node: null, original: null, applied: '', created: false };
         const M = { seed: null, active: null, timer: 0, last: null, blockedClick: 0, blockedControl: null };
         const unified = () => !!options.unified?.();
@@ -29886,6 +29888,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         let keyboardOpen = false, closedAt = -Infinity, inset = null, touched = null;
         function beginCycle(input) {
             closedAt = -Infinity;
+            K.closing = null;
             if (!unified() || keyboardOpen ||
                 (inset?.input === input && performance.now() - inset.at < 180)) return;
             const view = viewport(false);
@@ -29901,13 +29904,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const inside = host.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
             const outside = gap > 0 && gap <= 24 ? gap : 0;
             inset = { input, gap: outside, boxGap: outside + (inside > 0 && inside <= 32 ? inside : 0),
-                width: view.width, height: view.height, at: performance.now() };
+                width: view.width, height: view.height, top: view.top, at: performance.now() };
         }
         try { K.api = navigator.virtualKeyboard || null; } catch (_) { /* Unsupported context. */ }
         const editable = el => el instanceof Element && !!el.closest('textarea, input, [contenteditable="true"]');
         const automatic = () => options.mode?.() === 'auto';
         function motionAllowed() {
-            return !!options.stabilize?.() && !!options.enabled?.() && !options.suspended?.();
+            // Never paint a cropped copy over the live caret in automatic mode.
+            return !unified() && !!options.stabilize?.() && !!options.enabled?.() && !options.suspended?.();
         }
         function releaseMotion(reason = 'cancelled') {
             clearTimeout(M.timer); M.timer = 0;
@@ -30104,7 +30108,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function syncViewportPolicy(preTap = false) {
             const enabled = !!options.nativeResize?.() && !!options.enabled?.() &&
-                (!edgeAuto() || !keyboardOverlayMode());
+                (!edgeAuto() || (!keyboardOverlayMode() && !directAvailable() && !siteWidget()));
             if (!enabled) {
                 // Restore layout policy after the keyboard closes. Switching it
                 // mid-input changes the browser's own resize/pan behavior as well.
@@ -30118,7 +30122,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 Math.abs(view.scale - 1) > .06 || document.hidden) return;
             releaseViewportPolicy();
             let node = document.querySelector('meta[name="viewport" i]');
-            if (edgeAuto() && /interactive-widget\s*=\s*overlays-content/i.test(node?.getAttribute('content') || '')) return;
+            if (siteWidget()) return;
             const created = !node;
             if (!node) { node = document.createElement('meta'); node.name = 'viewport'; }
             const original = node.getAttribute('content');
@@ -30137,10 +30141,114 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 return Object.values(rect).every(Number.isFinite) ? rect : null;
             } catch (_) { return null; }
         }
+        function siteWidget() {
+            if (!edgeAuto() || nativePolicy()) return '';
+            const tag = document.querySelector('meta[name="viewport" i]');
+            return (tag?.content || '').match(/interactive-widget\s*=\s*([^,;\s]+)/i)?.[1].toLowerCase() || '';
+        }
         function keyboardOverlayMode() {
-            // Read an existing page policy only. Changing it on focus can suppress
-            // the initial native resize and give the next tap a different reference.
-            try { return K.api?.overlaysContent === true; } catch (_) { return false; }
+            try { if (K.api?.overlaysContent === true) return true; } catch (_) {}
+            return siteWidget() === 'overlays-content';
+        }
+        function directAvailable() {
+            if (!edgeAuto() || K.blocked || !K.api || !window.isSecureContext || window.top !== window ||
+                typeof K.api.addEventListener !== 'function' || siteWidget()) return false;
+            try { return typeof K.api.overlaysContent === 'boolean' && !!keyboardRect(); }
+            catch (_) { return false; }
+        }
+        function releaseDirect(failed = false) {
+            clearTimeout(K.timer); K.timer = 0;
+            if (!K.owner) return;
+            K.owner = null; K.seen = false;
+            if (failed) K.blocked = true;
+            try { if (K.api.overlaysContent === true) K.api.overlaysContent = false; }
+            catch (_) { K.blocked = true; }
+        }
+        function startDirect(input) {
+            // Only change browser behavior before native focus, never on autofocus
+            // or on a settings field. Leave the page's own policy alone.
+            if (K.owner || keyboardOpen || !directAvailable() || keyboardOverlayMode() ||
+                !options.enabled?.() || document.hidden || !input.isConnected ||
+                (editable(document.activeElement) && !input.contains(document.activeElement))) return;
+            const v = viewport(false);
+            if (v.keyboard || Math.abs(v.scale - 1) > .06 || keyboardRect()?.height || !findContext(input)) return;
+            releaseViewportPolicy();
+            if (siteWidget()) return;
+            K.owner = input;
+            try { K.api.overlaysContent = true; }
+            catch (_) { releaseDirect(true); return; }
+            if (!keyboardOverlayMode()) { releaseDirect(true); return; }
+            // A few WebViews expose the property but never send geometry.
+            // Revert to resize once. No forced blur, focus, or keyboard replay.
+            K.timer = setTimeout(() => {
+                if (K.owner !== input || K.seen) return;
+                if (!input.contains(document.activeElement) || !viewport(false).geometry) {
+                    const failed = input.contains(document.activeElement);
+                    releaseDirect(failed);
+                    if (failed) syncViewportPolicy(true);
+                }
+                settle();
+            }, 850);
+        }
+        function checkDirect(v, input) {
+            if (!K.owner) return;
+            if (!edgeAuto() || document.hidden || Math.abs(v.scale - 1) > .06 ||
+                !K.owner.isConnected || input !== K.owner || siteWidget() || !keyboardOverlayMode() ||
+                (editable(document.activeElement) && !K.owner.contains(document.activeElement))) {
+                releaseDirect(); return;
+            }
+            if (K.seen && !input.contains(document.activeElement)) {
+                // A blur to the page can arrive without a closing geometry event.
+                releaseDirect();
+                keyboardOpen = false; inset = null;
+                return;
+            }
+            if (v.geometry && input.contains(document.activeElement)) {
+                K.seen = true;
+                clearTimeout(K.timer); K.timer = 0;
+            } else if (K.seen && !keyboardRect()?.height) releaseDirect();
+        }
+        function openingView(v, input) {
+            // Without geometry Edge can grow the already-shrunken document in a
+            // single large step when its toolbar retracts. Follow a shrinking edge
+            // immediately. Ease just that second, downward step inside the live view.
+            const cycle = inset;
+            if (!v.layoutKeyboard || !cycle || cycle.input !== input || cycle.done ||
+                Math.abs(v.width - cycle.width) > 4 || !window.CSS?.supports?.('translate', '0px 1px')) return v;
+            const now = performance.now(), edge = v.measuredBottom;
+            if (cycle.low == null || edge < cycle.low) {
+                cycle.low = edge; cycle.since = now; cycle.ramp = null;
+                return v;
+            }
+            const growth = edge - cycle.low;
+            if (!cycle.ramp) {
+                if (growth < 12) return v;
+                if (growth > Math.min(100, cycle.height * .15) || now - cycle.since > 550 ||
+                    now - cycle.since < 40 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                    cycle.done = true; return v;
+                }
+                cycle.ramp = { start: now, target: edge };
+            }
+            const t = (now - cycle.ramp.start) / 145;
+            if (t >= 1 || Math.abs(edge - cycle.ramp.target) > 2) { cycle.done = true; return v; }
+            const bottom = Math.round(cycle.low + growth * t * t * (3 - 2 * t));
+            schedule();
+            return { ...v, bottom, measuredBottom: bottom, height: bottom - v.top };
+        }
+        function closingView(v, input) {
+            const c = K.closing;
+            if (!c) return v;
+            const edge = c.top + c.height;
+            // Edge may expose the area behind its toolbar for a few frames
+            // before the normal closed height returns. Never extend the page.
+            if (!edgeAuto() || input !== c.input || v.keyboard || Math.abs(c.width - v.width) > 4 ||
+                Math.abs(c.top - v.top) > 2 || performance.now() - closedAt > 650 ||
+                v.measuredBottom > edge + Math.min(120, c.height * .2)) {
+                K.closing = null;
+                return v;
+            }
+            if (v.measuredBottom <= edge + 2) return v;
+            return { ...v, bottom: edge, measuredBottom: edge, height: edge - v.top, closing: true };
         }
         function viewport(calibrated = true) {
             const vv = window.visualViewport;
@@ -30168,7 +30276,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const resizedLayout = S.height - layoutBottom >= Math.max(120, S.height * .18);
             // Only trust a shrunk content viewport when BOTH independent page
             // heights agree. A policy on its own is not proof the browser resized.
-            const layoutKeyboard = edgeAuto() && nativePolicy() && resizedLayout && !overlays &&
+            const layoutKeyboard = edgeAuto() && (nativePolicy() || siteWidget() === 'resizes-content') && resizedLayout && !overlays &&
                 Math.abs(window.innerHeight - document.documentElement.clientHeight) <= 2 &&
                 Math.abs(scale - 1) <= .06 && Math.abs(top) <= 2 && Math.abs(S.width - width) <= 4 &&
                 (!inset || (Math.abs(inset.width - width) < 5 && inset.height - layoutBottom >= 100)) &&
@@ -30248,6 +30356,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function recordDiagnostic(stage, baseline = false) {
             const now = performance.now();
+            if (unified() && baseline && D.stage === 'tap-before-keyboard' && now - D.at < 150) return;
             if (!baseline && D.stage === stage && now - D.at < 100) return;
             if (unified() && !baseline && D.stage === 'after-layout' && now - D.at < 80) return;
             const input = options.composer?.();
@@ -30322,6 +30431,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function reset() {
             CMU_READING.stopLift?.();
             releaseMotion('reset');
+            releaseDirect(); K.closing = null;
             keyboardOpen = false; closedAt = -Infinity; inset = null;
             M.blockedControl = null; M.blockedClick = 0; touched = null;
             if (S.frame) cancelAnimationFrame(S.frame);
@@ -30515,6 +30625,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             else t.port.style.removeProperty('scroll-behavior');
         }
         function cancelReturnForGesture(event) {
+            if (event.type !== 'pointerdown') {
+                if (inset) inset.done = true;
+                if (K.closing) { K.closing = null; schedule(); }
+            }
             const t = S.returning;
             if (t && t.port.contains(event.target) && !editable(event.target) &&
                 !event.target.closest?.('#cmu-settings-panel, #ciw-settings-overlay, #cerc-panel')) S.returning = null;
@@ -30705,7 +30819,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return { host, box };
         }
         function paintedInset(input) {
-            return unified() && input && inset?.input === input ? inset.boxGap : 0;
+            const margin = inset || K.closing;
+            return unified() && input && margin?.input === input ? margin.boxGap : 0;
         }
         function compactContext(context, input) {
             if (!unified() || !context || S.dock || context.box === context.host) return context;
@@ -30867,7 +30982,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // The inner box can end 16px above its host. Translating the whole
             // host to erase that inset adds scrollable overflow to its ancestors.
             // Bound both boxes, and ignore subpixel viewport rounding differences.
-            const keepInset = unified() && inset && host.contains(inset.input) ? inset.gap : 0;
+            const margin = v.closing ? K.closing : inset;
+            const keepInset = unified() && margin && host.contains(margin.input) ? margin.gap : 0;
             let roomBelow = v.measuredBottom - keepInset - Math.max(baseBottom, baseHostBottom);
             if (Math.abs(roomBelow) < 1) roomBelow = 0;
             const translation = getComputedStyle(host).translate;
@@ -30875,7 +30991,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const auto = automatic();
             const min = foreign ? 0 : auto ? v.top - baseTop : Math.min(0, Math.ceil(Math.max(-160, v.top + 8 - baseTop)));
             const max = foreign ? 0 : auto ? roomBelow : Math.max(0, Math.floor(Math.min(160, roomBelow) + .001));
-            const closedMargin = unified() && inset && box.contains(inset.input) ? inset.boxGap : 0;
+            const closedMargin = unified() && margin && box.contains(margin.input) ? margin.boxGap : 0;
             requested = auto ? v.measuredBottom - closedMargin - baseBottom : Math.round(Math.max(-160, Math.min(160, Number(requested) || 0)));
             const bounded = Math.max(min, Math.min(max, requested));
             const effective = Math.abs(bounded) < 1 ? 0 : bounded;
@@ -30939,18 +31055,26 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function layoutComposer() {
             if (S.frame) cancelAnimationFrame(S.frame);
             S.frame = 0;
-            const initialView = viewport(); remember(initialView);
+            let initialView = viewport();
+            remember(initialView);
             updateMotion(viewport(false));
             syncViewportPolicy();
             options.onViewport?.();
             if (!options.enabled?.() || options.suspended?.() || document.hidden || Math.abs(initialView.scale - 1) > .06) {
                 cancelOpening(); restore(true); S.beforeKeyboard = null; S.returning = null;
+                releaseDirect(); K.closing = null;
                 keyboardOpen = false; closedAt = -Infinity; inset = null;
                 return;
+            }
+            const input = options.composer?.();
+            if (K.owner) {
+                checkDirect(initialView, input);
+                if (!K.owner) initialView = viewport();
             }
             if (unified()) {
                 if (!initialView.keyboard && keyboardOpen) {
                     closedAt = performance.now();
+                    K.closing = edgeAuto() && inset && inset.input === input ? inset : null;
                     inset = null;
                     releaseMotion('closed');
                 }
@@ -30959,15 +31083,18 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             } else {
                 keyboardOpen = false; closedAt = -Infinity; inset = null;
             }
-            const input = options.composer?.();
             const focused = input instanceof HTMLElement && input.isConnected &&
                 (input === document.activeElement || input.contains(document.activeElement));
-            if (!focused) { cancelOpening(); restore(); reconcileReturn(); S.blockedHost = null; S.beforeKeyboard = null; return; }
-            const v = viewport();
+            if (!focused) {
+                cancelOpening(); restore(); reconcileReturn();
+                K.closing = null;
+                S.blockedHost = null; S.beforeKeyboard = null; return;
+            }
+            const v = openingView(closingView(initialView, input), input);
             recordDiagnostic('before-layout');
             if (v.measuredBottom - v.top < 80) { cancelOpening(); restore(); return; }
             // Focus by itself, address-bar movement and hardware keyboards do not move the input.
-            if (!v.keyboard) {
+            if (!v.keyboard && !v.closing) {
                 cancelOpening();
                 const returning = !!S.transcript;
                 restore();
@@ -31134,7 +31261,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (point.clientY < r.top - 16 || point.clientY > r.bottom + 16) return;
             }
             if (options.suspended?.()) return;
-            if (edgeAuto() && !keyboardOpen && !nativePolicy()) syncViewportPolicy(true);
+            if (edgeAuto() && !keyboardOpen) {
+                startDirect(input);
+                if (!nativePolicy()) syncViewportPolicy(true);
+            }
             const view = viewport(false);
             touched = { main: chatMain(input), at: performance.now(), view };
             beginCycle(input);
@@ -31198,6 +31328,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(document, 'touchmove', cancelReturnForGesture);
         listen(document, 'input', () => {
             releaseMotion('typing');
+            if (inset) inset.done = true;
             // ResizeObserver handles real line growth. IME composition/counter updates alone are not resizes.
             if (S.host && !S.resize) schedule();
         }, true);
@@ -31207,7 +31338,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(document, 'keydown', () => releaseMotion('key'), true);
         listen(window, 'pagehide', reset);
         listen(document, 'visibilitychange', () => {
-            if (document.hidden) { touched = null; releaseMotion('hidden'); cancelOpening(); restore(true); S.returning = null; }
+            if (document.hidden) { releaseDirect(); K.closing = null; touched = null; releaseMotion('hidden'); cancelOpening(); restore(true); S.returning = null; }
             else schedule();
         });
         function calibration(requested = options.offset?.()) {
@@ -40913,7 +41044,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4189_BOOT_PENDING__;
+        delete page.__CMU_41810_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
