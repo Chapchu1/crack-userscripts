@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.7 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.8 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.135 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,13 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 21일 모바일 유틸 4.18.8 대화 화면 정리
+
+- 설정 → 화면 → 대화 화면에서 **키보드 화면 안정화** 하나로 입력창과 읽던 글을 함께 맞춥니다. 자동 모드는 브라우저의 기본 화면 크기 정책을 유지합니다.
+- 키보드와 주소창 높이가 연달아 바뀔 때 두 번째 움직임을 줄였습니다. 바로 입력하거나 스크롤하면 임시 화면은 해제됩니다. 브라우저가 웹페이지 밖에 그리는 여백은 남을 수 있습니다.
+- **세부 설정 → 직접 설정**에서 기존 이동·보정·전환 스위치와 수동 위치를 쓸 수 있습니다. 수동 모드는 유지하고, 이동과 보정을 모두 꺼 둔 경우에는 안정화도 꺼진 채로 시작합니다. 그 외에는 자동으로 시작하며 저장한 개별 값은 남아 있습니다.
+- 자동 스크롤 방지, 읽던 위치 복원, 편집 커서 보호, 키보드 진단도 세부 설정에 모았습니다. 읽기와 편집 기능은 안정화 스위치와 독립적으로 동작합니다.
 
 ## 2026년 12월 21일 모바일 유틸 4.18.7 입력창 다시 누르기
 

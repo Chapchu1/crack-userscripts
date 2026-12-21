@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.7
+// @version      4.18.8
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.7' || page.__CMU_4187_BOOT_PENDING__) return;
-    page.__CMU_4187_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.8' || page.__CMU_4188_BOOT_PENDING__) return;
+    page.__CMU_4188_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.7';
+    const VERSION = '4.18.8';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1279,6 +1279,8 @@ function cmuMain() {
         notifyDone: true, notifySound: false, notifySummary: true, notifyCrack: true, notifyAttend: true, notifyAttendAuto: false, notifySettings: true,
         chatList: true, chatListCurrent: true, chatListColors: true, chatListBranch: true,
         scrollLock: true,
+        keyboardStability: true,
+        keyboardCustom: false,
         keyboardReadingLift: true,
         wrapMessageText: true,
         quickMessageCopy: true,
@@ -1759,6 +1761,11 @@ function cmuMain() {
             ? source.radiosondeShape : 'circle';
         merged.keyboardComposerMode = source.keyboardComposerMode === 'manual' ? 'manual' : 'auto';
         merged.keyboardComposerMotionGuard = source.keyboardComposerMotionGuard !== false;
+        // Keep the old profile intact, including dormant manual calibration.
+        merged.keyboardStability = typeof source.keyboardStability === 'boolean' ? source.keyboardStability :
+            merged.keyboardReadingLift || !!merged.keyboardComposerAssist;
+        merged.keyboardCustom = typeof source.keyboardCustom === 'boolean' ? source.keyboardCustom :
+            merged.keyboardComposerMode === 'manual' || !merged.keyboardReadingLift;
         let captureRules = normalizeLogCaptureRules(source.logCaptureRules ?? merged.logCaptureRules);
         if (!captureRules.some(rule => String(rule.from || '').trim() || String(rule.to || '').trim())) {
             const migrated = [];
@@ -3785,6 +3792,17 @@ function cmuMain() {
       color: var(--sub);
     }
     #cmu-settings-panel .qputil .cmu-page > .sec:first-child,
+    #cmu-settings-panel [data-cmu-keyboard-details] { border-top:1px solid var(--bd); }
+    #cmu-settings-panel [data-cmu-keyboard-details] > summary {
+        cursor:pointer; font:inherit; font-size:13px; padding:12px 16px; min-height:42px; box-sizing:border-box;
+    }
+    #cmu-settings-panel [data-cmu-keyboard-custom][hidden] { display:none !important; }
+    #cmu-settings-panel [data-cmu-keyboard-details] .cmu-reading-heading {
+        padding:14px 14px 4px; font-size:12px; line-height:1.5; opacity:.84;
+    }
+    #cmu-settings-panel .qputil [data-cmu-keyboard-details] .qcard {
+        border:0 !important; box-shadow:none !important; border-radius:0; background:transparent; margin:0;
+    }
     #cmu-settings-panel .qputil .cmu-page > .qcard:first-child { margin-top: 6px; }
     #cmu-settings-panel .qputil .qcard {
       margin-bottom: 2px;
@@ -9587,6 +9605,7 @@ function cmuMain() {
     function cmuTabKeyOn(key) {
         if (isCmuThemeSettingKey(key) && isCmuExternalThemeActive())
             return false;
+        if (key === 'keyboardStability') return cmuKeyboardPolicy().active;
         if (key === 'fullscreenButton' && !isCmuFullscreenSupported())
             return false;
         return !!settings[key];
@@ -9715,7 +9734,7 @@ function cmuMain() {
     const CMU_TAB_ICONONLY_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>`;
     const CMU_SEARCH_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>`;
     const CMU_TABS = Object.freeze([
-        { id: 'ui', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 5h20v13H2z M8 22h8 M12 18v4"/></svg>', label: '화면', keys: ['classicComposerControls', 'chatJumpIcons', 'compactInputTools', 'wrapMessageText', 'quickMessageCopy', 'quickMessageDelete', 'failedDeleteRepair', 'restoreReading', 'editCaretGuard', 'scrollLock', 'keyboardReadingLift', 'autoHideHeader', 'wideView', 'hideStatBar', 'fullscreenButton', 'composerExpandButton', 'inputCharacterCounter', 'keyboardComposerAssist', 'keyboardComposerMotionGuard', 'shortcutEditor', 'shortcutSorterEnabled', 'inputWrapper', 'selectionTextCounter', 'mobileMenuSwipeZone', 'mobileLeftMenuButton', 'mobileRightMenuButton', 'emptySendGuard', 'draftAutoSave', 'hideEndingHint'] },
+        { id: 'ui', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 5h20v13H2z M8 22h8 M12 18v4"/></svg>', label: '화면', keys: ['classicComposerControls', 'chatJumpIcons', 'compactInputTools', 'wrapMessageText', 'quickMessageCopy', 'quickMessageDelete', 'failedDeleteRepair', 'restoreReading', 'editCaretGuard', 'scrollLock', 'keyboardStability', 'autoHideHeader', 'wideView', 'hideStatBar', 'fullscreenButton', 'composerExpandButton', 'inputCharacterCounter', 'shortcutEditor', 'shortcutSorterEnabled', 'inputWrapper', 'selectionTextCounter', 'mobileMenuSwipeZone', 'mobileLeftMenuButton', 'mobileRightMenuButton', 'emptySendGuard', 'draftAutoSave', 'hideEndingHint'] },
         { id: 'chatlist', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6"/></svg>', label: '채팅방', keys: ['drawerSwitch', 'chatList', 'chatListCurrent', 'chatListColors', 'chatListBranch'] },
         { id: 'message', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M14 5l5 5 M4 20l5-1L21 7l-4-4L5 15z"/></svg>', label: '편집', keys: ['pinsetEnabled', 'messageLongPressMenu', 'editPasteFix', 'editTextCleaner', 'messageDoubleClickEdit', 'messageWordWrap'] },
         { id: 'memory', icon: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 3h16v18H4z M8 3v18 M11 8h5 M11 12h4"/></svg>', label: '기억', keys: ['modeNotes', 'modeNoteExpansion', 'profileManager', 'memoryUi', 'userNoteUi', 'memoryDraftOverflow'] },
@@ -9782,6 +9801,11 @@ function cmuMain() {
             if (ok)
                 hit++;
         });
+        const keyboard = panel.querySelector('[data-cmu-keyboard-details]');
+        if (keyboard?.querySelector('[data-cmu-keyboard-custom] .subrow:not(.cmu-hit-off)')) {
+            keyboard.querySelector('[data-key="keyboardCustom"]')?.closest('.subrow')?.classList.remove('cmu-hit-off');
+            keyboard.closest('.qcard')?.querySelector('[data-key="keyboardStability"]')?.closest('.subrow')?.classList.remove('cmu-hit-off');
+        }
         panel.querySelectorAll('.cmu-page details').forEach(details => {
             if (!details.matches('.subrow:not(.cmu-hit-off)') && !details.querySelector('.subrow:not(.cmu-hit-off)')) return;
             if (!Object.prototype.hasOwnProperty.call(details.dataset, 'cmuSearchOpen'))
@@ -11020,6 +11044,49 @@ function cmuMain() {
             syncCmuFullscreenControls();
         }
     }
+    // The preset changes effective behavior, never the saved custom controls.
+    const cmuKeyboardKeys = ['keyboardStability', 'keyboardCustom', 'keyboardReadingLift',
+        'keyboardComposerAssist', 'keyboardComposerMotionGuard', 'keyboardComposerMode', 'keyboardComposerOffset'];
+    function cmuKeyboardPolicy() {
+        const active = settings.keyboardStability !== false, unified = active && settings.keyboardCustom === false;
+        const assist = active && (unified || !!settings.keyboardComposerAssist);
+        return { active, unified, assist, lift: active && (unified || !!settings.keyboardReadingLift),
+            stabilize: assist && (unified || settings.keyboardComposerMotionGuard !== false),
+            manual: !unified && settings.keyboardComposerMode === 'manual' };
+    }
+    function cmuKeyboardNote() {
+        const p = cmuKeyboardPolicy();
+        if (!p.active) return '입력창은 브라우저와 크랙의 기본 동작을 따라요.';
+        if (p.unified) return '키보드를 열고 닫을 때 입력창과 읽던 글을 함께 맞춰요.';
+        if (!p.lift && !p.assist) return '직접 설정에서 이동과 위치 보정이 모두 꺼져 있어요.';
+        if (!p.assist) return '직접 설정 · 읽던 글이 입력창을 따라 움직여요.';
+        if (!p.lift) return '직접 설정 · 입력창 위치만 맞춰요.';
+        return '직접 설정 · 저장한 값으로 입력창과 읽던 글을 맞춰요.';
+    }
+    function cmuKeyboardPanelSync(panel, refreshOffset = false) {
+        const details = panel?.querySelector('[data-cmu-keyboard-details]');
+        if (!details) return;
+        const custom = details.querySelector('[data-cmu-keyboard-custom]');
+        custom.hidden = !settings.keyboardCustom;
+        const row = panel.querySelector('[data-key="keyboardStability"]')?.closest('.subrow');
+        const note = row?.querySelector('.note');
+        if (note && note.textContent !== cmuKeyboardNote()) {
+            note.textContent = cmuKeyboardNote();
+            delete row.dataset.search;
+            cmuIndexSettingsSearch(panel);
+        }
+        for (const key of cmuKeyboardKeys) {
+            const sw = panel.querySelector(`.sw[data-key="${key}"]`);
+            if (sw) syncQToggleElement(sw, !!settings[key]);
+        }
+        if (refreshOffset) {
+            const card = custom.querySelector('[data-action="keyboard-mode"]')?.closest('.qcard');
+            if (card) card.outerHTML = cmuKeyboardOffsetCard();
+            cmuIndexSettingsSearch(panel);
+        }
+        cmuUpdateKeyboardOffsetStatus(panel);
+        if (cmuSettingsQuery) cmuApplySettingsSearch(panel);
+    }
     function setSettingFromQ(key, value) {
         const noteChanged = settings[key] !== value;
         const noteControl = document.querySelector(`#${ID.panel} [data-key="${CSS.escape(key)}"]`);
@@ -11030,7 +11097,17 @@ function cmuMain() {
             document.querySelectorAll('.cac-answer-cost').forEach(el => el.remove());
             document.querySelectorAll('.cmi-model-slot:empty').forEach(el => el.remove());
         }
-        saveSettings(key);
+        const keys = [key];
+        if (cmuKeyboardKeys.includes(key)) {
+            if (key === 'keyboardStability' && value && !settings.keyboardReadingLift && !settings.keyboardComposerAssist) {
+                settings.keyboardCustom = false;
+                keys.push('keyboardCustom');
+            } else if (!['keyboardStability', 'keyboardCustom'].includes(key) && !settings.keyboardCustom) {
+                settings.keyboardCustom = true;
+                keys.push('keyboardCustom');
+            }
+        }
+        saveSettings(...keys);
         applyState();
         if (key === 'profileManager')
             cmuProfileManagerSetEnabled(value);
@@ -11050,7 +11127,11 @@ function cmuMain() {
         if (key === 'enabled')
             scheduleInject('setting-enabled');
         if (key === 'shortcutEditor' || key === 'enabled') CMU_SHORTCUT_EDITOR.sync();
-        if (['keyboardComposerAssist', 'keyboardComposerOffset', 'keyboardComposerMode', 'keyboardComposerMotionGuard', 'enabled'].includes(key)) CMU_KEYBOARD_COMPOSER.sync();
+        if (cmuKeyboardKeys.includes(key) || key === 'enabled') {
+            if (!settings.keyboardStability || !settings.enabled) CMU_KEYBOARD_COMPOSER.reset();
+            CMU_KEYBOARD_COMPOSER.sync();
+            cmuKeyboardPanelSync(document.getElementById(ID.panel));
+        }
         CMU_TEXT_TOOLS.sync();
         if (['settingsPalette', 'settingsTabLabels'].includes(key)) renderSettingsPanel();
         if (['nativeModelFilter', 'outputModelSync', 'outputModelFilter', 'enabled'].includes(key)) omfScanOpenDialogs();
@@ -11420,16 +11501,32 @@ function cmuMain() {
         ${qSwitch('pauseAnimatedThumbs', '썸네일 움짤 정지', '목록의 움직이는 이미지를 정적 썸네일로 표시')}
       `)}
 
-      <div class="sec">메시지 · 스크롤</div>
+      <div class="sec">메시지</div>
       ${qCard(`
         ${qSwitch('wrapMessageText', '긴 글 잘림 방지', '긴 주소와 코드, 수식을 화면 폭에 맞춰 보여줘요.')}
         ${qSwitch('quickMessageCopy', '내 메시지 바로 복사', '복사 아이콘을 누르면 보낸 글의 원문 전체를 복사해요.')}
         ${qSwitch('quickMessageDelete', '메시지 바로 삭제', '휴지통을 한 번 누르면 내 글이나 AI 답변을 추가 확인 없이 삭제해요.')}
         ${qSwitch('failedDeleteRepair', '생성 실패 답변 삭제 보정', '직접 삭제할 때 마지막 오류와 서버의 빈 답변이 일치하는지 확인해요.')}
+      `)}
+
+      <div class="sec">대화 화면</div>
+      ${qCard(`
+        ${qSwitch('keyboardStability', '키보드 화면 안정화', cmuKeyboardNote())}
+        <details data-cmu-keyboard-details>
+          <summary>세부 설정</summary>
+          ${qSwitch('keyboardCustom', '직접 설정', '끄면 자동으로 맞춰요. 직접 고른 값은 그대로 보관돼요.')}
+          <div data-cmu-keyboard-custom${settings.keyboardCustom ? '' : ' hidden'}>
+            ${qSwitch('keyboardReadingLift', '입력창과 대화 함께 올리기', '읽던 줄과 입력창 사이 간격을 유지해요.')}
+            ${qSwitch('keyboardComposerAssist', '키보드 입력창 위치 보정', '입력창을 키보드 위에 맞춰요.')}
+            ${qSwitch('keyboardComposerMotionGuard', '키보드 전환 화면 유지', '위치 보정 중 화면이 안정될 때까지 잠깐 기다려요.', {dep: 'keyboardComposerAssist'})}
+            ${cmuKeyboardOffsetCard()}
+          </div>
+          ${cmuKeyboardDiagnosticCard()}
+          <div class="cmu-reading-heading">읽기와 편집 · 키보드 설정과 별도로 동작해요</div>
         ${qSwitch('scrollLock', '자동 스크롤 방지', '새 답변이 나오는 중에도, 끝난 뒤에도 읽던 줄을 유지해요. 직접 스크롤하면 그 자리로 바뀌어요.')}
-        ${qSwitch('keyboardReadingLift', '입력창과 대화 함께 올리기', '키보드가 열리면 읽던 글이 입력창과 함께 올라가요. 직접 스크롤하면 그 위치를 우선해요.')}
         ${qSwitch('restoreReading', '읽던 위치 복원', '같은 탭에서 30분 안에 새로고침하면 읽던 문단으로 돌아가요.')}
         ${qSwitch('editCaretGuard', '편집 커서 보호', '보낸 메시지를 수정할 때 입력 위치가 키보드에 가려지지 않게 해요.')}
+        </details>
       `)}
 
       <div class="sec">긴 방 가볍게</div>
@@ -11451,12 +11548,6 @@ function cmuMain() {
         ${qSwitch('inputCharacterCounter', '입력 글자수 표시', '전송 버튼 위쪽 · 2,000자 경고')}
         ${qSwitch('emptySendGuard', '빈 입력 ▶ 자동진행 막기', '빈 입력창의 ▶는 크래커를 쓰는 스토리 자동진행이라 실수로 누르지 않게 막음')}
       `)}
-
-      <div class="sec">키보드</div>
-      ${qCard(qSwitch('keyboardComposerAssist', '키보드 입력창 위치 보정', '기본 OFF · 키보드 위에 입력창을 맞추고 마지막 대화가 그 위에 보이도록 함께 조절'))}
-      ${qCard(qSwitch('keyboardComposerMotionGuard', '키보드 전환 화면 유지', '키보드가 열리는 동안 직전 화면을 잠깐 유지해요. 검게 가리지 않고, 안정되면 입력 화면으로 전환해요.'))}
-      ${cmuKeyboardOffsetCard()}
-      ${cmuKeyboardDiagnosticCard()}
 
       <div class="sec">글쓰기 도구</div>
       ${qCard(`
@@ -26056,8 +26147,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const liftStatus = () => liftReport;
         const liftPending = () => !!lift;
         const lifting = (el = port) => !!lift && !lift.released && lift.port === el;
-        const liftMoving = el => lifting(el) && (!lift.active || lift.closing || performance.now() <= lift.until ||
-            Math.abs(lift.view(false).height - lift.lastHeight) > 1);
+        const liftMoving = el => lifting(el) && (!lift.active || lift.closing || lift.repair || performance.now() <= lift.until ||
+            Math.abs(lift.view(false).height - lift.lastHeight) > 1 ||
+            (lift.shell.isConnected && Math.abs(lift.shell.getBoundingClientRect().bottom - lift.lastBottom) > 1));
         function yieldLift() {
             // A finger may take over while the last line is in temporary scroll
             // space. Removing it now would clamp the list under that finger.
@@ -26078,7 +26170,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 l.port.style.removeProperty('--cmu-lift-space');
         }
         function stageLift(input, getShell, v, scheduleLayout, view) {
-            if (!settings.keyboardReadingLift || !live() || !isMobileLike() || document.hidden ||
+            if (!cmuKeyboardPolicy().lift || !live() || !isMobileLike() || document.hidden ||
                 restoring() || editing() || movingTouch) return;
             // Android Back often keeps the editor focused. A stale keyboard flag
             // cannot tell us whether this new tap will raise the composer again.
@@ -26134,7 +26226,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!l) return;
             const now = performance.now();
             if (l.port === port && !current() && live()) bindPort();
-            if (!current() || l.port !== port || !settings.keyboardReadingLift || suspended || document.hidden ||
+            if (!current() || l.port !== port || !cmuKeyboardPolicy().lift || suspended || document.hidden ||
                 restoring() || editing() || Math.abs(v.scale - l.scale) > .06 ||
                 Math.abs(v.width - l.width) > Math.max(40, l.width * .1)) return stopLift();
             if (!l.input.isConnected || !l.shell.isConnected || !l.shell.contains(l.input)) {
@@ -26192,6 +26284,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             } else if (!closing && l.closing) {
                 clearTimeout(l.timer); l.closing = false;
             }
+            if (!closing && !moved && !resized && l.typing && !l.repair) return;
             if (!closing && now > l.until && !l.repair) return;
             l.repair = false;
             const p = box(port);
@@ -26293,7 +26386,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 o.held = port;
             }
             guard();
-            if (!o.stable || movingTouch || performance.now() < movingUntil || finger()) return;
+            if (!o.stable || movingTouch || performance.now() < movingUntil || finger() ||
+                (lift?.active && liftMoving(port))) return;
             const y = outputTarget(o.stable);
             // An illustration or font above the visible paragraph can resize
             // the same message without changing the list or its last child.
@@ -26658,7 +26752,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             // A late site restore may arrive with no viewport event. Give a
             // short retry window to this specific tap, never to ordinary reading.
-            if (!user && lifting() && lift.active && !lift.closing &&
+            if (!user && lifting() && lift.active && !lift.typing && !lift.closing &&
                 Math.abs(port.scrollTop - lift.written) >= 2 && performance.now() <= lift.until + 720 &&
                 (lift.resets || 0) < 3) {
                 lift.resets = (lift.resets || 0) + 1;
@@ -26687,8 +26781,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function sync() {
             if (disposed) return;
             if (!shouldRun() || settings.enabled === false || !getChatId() ||
-                !(settings.scrollLock || settings.restoreReading || settings.editCaretGuard || settings.keyboardReadingLift)) { reset(); return; }
-            if (lift && !settings.keyboardReadingLift) stopLift();
+                !(settings.scrollLock || settings.restoreReading || settings.editCaretGuard || cmuKeyboardPolicy().lift)) { reset(); return; }
+            if (lift && !cmuKeyboardPolicy().lift) stopLift();
             if (route !== path()) { reset(); route = path(); }
             const previous = port;
             const oldMarker = marker;
@@ -26752,6 +26846,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(document, 'input', e => {
             if (editor?.contains(e.target)) { paused = false; schedule(); }
             else if (isDraft(e.target)) {
+                if (lift?.input.contains(e.target)) { lift.typing = true; lift.repair = false; }
                 if (restoring()) free(0);
             }
         });
@@ -29745,7 +29840,26 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             trace: [], openingTrace: [], baselineTime: 0, at: 0, stage: '' };
         const K = { api: null };
         const P = { node: null, original: null, applied: '', created: false };
-        const M = { seed: null, active: null, timer: 0, last: null, blockedClick: 0 };
+        const M = { seed: null, active: null, timer: 0, last: null, blockedClick: 0, blockedControl: null };
+        const unified = () => !!options.unified?.();
+        // A closed keyboard can leave the editor focused. Do not arm another
+        // correction for a late, smaller resize unless a new tap starts a cycle.
+        let keyboardOpen = false, closedAt = -Infinity, inset = null;
+        function beginCycle(input) {
+            closedAt = -Infinity;
+            if (!unified() || keyboardOpen ||
+                (inset?.input === input && performance.now() - inset.at < 180)) return;
+            const view = viewport(false);
+            if (view.keyboard) return;
+            const host = findContext(input)?.host;
+            if (!host) { inset = null; return; }
+            // Preserve a small intentional margin. A toolbar disappearing above
+            // the keyboard may also expose an unrelated gap outside the main area.
+            const main = input.closest('main');
+            const edge = Math.min(view.measuredBottom, main?.getBoundingClientRect().bottom ?? view.measuredBottom);
+            const gap = edge - host.getBoundingClientRect().bottom;
+            inset = { input, gap: gap > 0 && gap <= 24 ? gap : 0, at: performance.now() };
+        }
         try { K.api = navigator.virtualKeyboard || null; } catch (_) { /* Unsupported context. */ }
         const editable = el => el instanceof Element && !!el.closest('textarea, input, [contenteditable="true"]');
         const automatic = () => options.mode?.() === 'auto';
@@ -29851,13 +29965,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (v.keyboard || Math.abs(v.scale - 1) > .06) return;
             if (M.seed?.input === input && now - M.seed.at < 200) return;
             const shot = snapshotMotion(input, v);
-            M.seed = shot ? { ...shot, input, height: v.measuredBottom - v.top, width: v.width, at: now } : null;
+            if (!shot) { releaseMotion('unavailable'); return; }
+            clearTimeout(M.timer);
+            const seed = M.seed = { ...shot, input, height: v.measuredBottom - v.top, width: v.width, at: now };
+            M.timer = setTimeout(() => {
+                if (M.seed === seed && !M.active) releaseMotion('no-keyboard');
+            }, 1800);
         }
         function queueMotionRelease() {
             const active = M.active;
             if (!active || active.finishing) return;
             clearTimeout(M.timer);
-            const deadline = Math.min(active.start + 650, Math.max(active.start + 200, active.changed + 160));
+            // Android can report a second, larger visual viewport as the
+            // browser controls leave. Reveal the settled screen only once.
+            const deadline = Math.min(active.start + 650,
+                Math.max(active.start + (unified() ? 300 : 200), active.changed + (unified() ? 175 : 160)));
             M.timer = setTimeout(() => {
                 if (M.active !== active) return;
                 active.finishing = true;
@@ -29874,7 +29996,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const now = performance.now(), height = v.measuredBottom - v.top;
             if (!M.active) {
                 if (now - seed.at > 1800) { M.seed = null; return; }
-                if (seed.height - height < 24) return;
+                if (seed.height - height < 24) {
+                    // If CSS alone has already raised the shell, a delayed visual
+                    // viewport event must not put an older frame back on screen.
+                    if (unified() && seed.box?.isConnected && seed.boxTop - seed.box.getBoundingClientRect().top > 32)
+                        releaseMotion('site-already-moved');
+                    return;
+                }
+                if (unified() && !v.keyboard && !(seed.box?.isConnected &&
+                    seed.boxTop - seed.box.getBoundingClientRect().top > 20)) return;
                 M.active = { surface: seed.surface, start: now, changed: now, values: [], changes: 0, finishing: false };
                 document.body.append(seed.surface);
                 // A dedicated noninteractive top-layer surface also covers a docked
@@ -29892,13 +30022,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // Only a direct tap moves its contents with the real composer.
             active.surface.style.setProperty('height', `${Math.max(0, Math.min(seed.bottom, v.measuredBottom) - seed.top)}px`, 'important');
             const values = [v.top, v.measuredBottom, v.width, window.innerHeight];
+            if (unified() && seed.box?.isConnected) values.push(seed.box.getBoundingClientRect().bottom);
             if (!active.values.length || values.some((value, i) => Math.abs(value - active.values[i]) > 1)) {
                 active.values = values; active.changed = now; active.changes++;
             }
             queueMotionRelease();
         }
         function motionResize() {
-            updateMotion(viewport(false));
+            // A window and visualViewport event in the same tick share one frame.
+            if (!unified()) updateMotion(viewport(false));
             settle();
         }
         function liftMotionSurface() {
@@ -30043,7 +30175,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     clientHeight: document.documentElement.clientHeight, scrollY: window.scrollY },
                 virtualKeyboard: { supported: !!K.api, overlaysContent: keyboardOverlayMode(),
                     policy: 'native-read-only', rect: keyboardRect() },
-                alignment: automatic() ? 'auto' : 'manual',
+                alignment: automatic() ? 'auto' : 'manual', unified: unified(),
                 motionGuard: { enabled: !!options.stabilize?.(), frozen: !!M.active, last: M.last },
                 mode: S.nativeFit ? 'native-resize' : S.dock ? 'top-layer' : S.applied ? 'translate' : 'native',
                 nativeAdjustment: S.nativeFit && context ? nativeAdjustment(view, context) : null,
@@ -30056,6 +30188,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function recordDiagnostic(stage, baseline = false) {
             const now = performance.now();
             if (!baseline && D.stage === stage && now - D.at < 100) return;
+            if (unified() && !baseline && D.stage === 'after-layout' && now - D.at < 80) return;
             const input = options.composer?.();
             if (!input || (!baseline && !input.contains(document.activeElement))) return;
             try {
@@ -30101,14 +30234,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 current: { enabled: current.enabled, suspended: current.suspended, focused: current.focused,
                     viewport: current.viewport, mode: current.mode, box: current.box?.rect, host: current.host?.rect,
                     conversationEnd: current.conversation.last?.rect?.bottom },
-                alignment: automatic() ? 'auto' : 'manual', configuredOffset: Number(options.offset?.()) || 0,
+                alignment: automatic() ? 'auto' : 'manual', unified: unified(), configuredOffset: Number(options.offset?.()) || 0,
                 motionGuard: current.motionGuard, readingLift: CMU_READING.liftStatus?.(),
                 settingsPanel: diagnosticNode(document.getElementById('cmu-settings-panel')) };
             return '[CMU 키보드 진단]\n' +
                 (D.lastFocus ? '문제가 보인 직후의 화면 정보예요. 대화 내용과 초안은 포함하지 않아요.\n' :
                     '기록 없음: 설정을 닫고 채팅 입력창을 눌러 문제를 재현한 뒤 다시 복사해 주세요.\n') + JSON.stringify(data, null, 2);
         }
-        function restore() {
+        function restore(quiet = false) {
             S.resize?.disconnect(); S.mutation?.disconnect();
             S.resize = S.mutation = null;
             const anchor = S.transcript && !S.transcript.follow ? S.transcript.anchor || readAnchor(S.transcript) : null;
@@ -30122,18 +30255,20 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 }
                 S.host.removeAttribute('data-cmu-keyboard-composer');
             }
-            releaseTranscript(anchor);
+            releaseTranscript(anchor, quiet);
             S.host = S.saved = S.box = S.input = null; S.shift = 0; S.applied = ''; S.nativeFit = false;
         }
         function reset() {
             CMU_READING.stopLift?.();
             releaseMotion('reset');
+            keyboardOpen = false; closedAt = -Infinity; inset = null;
+            M.blockedControl = null; M.blockedClick = 0;
             if (S.frame) cancelAnimationFrame(S.frame);
             S.frame = 0;
             for (const timer of S.timers) clearTimeout(timer);
             S.timers = [];
             cancelOpening();
-            restore(); S.blockedHost = null; S.beforeKeyboard = null; S.returning = null;
+            restore(true); S.blockedHost = null; S.beforeKeyboard = null; S.returning = null;
             releaseViewportPolicy();
         }
         function cancelOpening() {
@@ -30200,7 +30335,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const nodes = messages(t.main).filter(node => t.document || t.port.contains(node));
             const node = nodes.filter(node => node.getBoundingClientRect().bottom > top + 2)
                 .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
-            return node ? { node, top: node.getBoundingClientRect().top - transcriptTop(t) } : null;
+            return node ? { node, top: node.getBoundingClientRect().top - transcriptTop(t),
+                group: node.closest('[data-message-group-id]')?.getAttribute('data-message-group-id') } : null;
         }
         function captureTranscript(input) {
             const t = findTranscript(input);
@@ -30265,14 +30401,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             t.written = t.port.scrollTop;
         }
         function preserveAnchor(t, anchor) {
-            if (!anchor?.node.isConnected || !t.port.contains(anchor.node)) return;
+            if (!anchor?.node.isConnected || !t.port.contains(anchor.node) ||
+                (anchor.group && anchor.node.closest('[data-message-group-id]')?.getAttribute('data-message-group-id') !== anchor.group)) return;
             const delta = anchor.node.getBoundingClientRect().top - transcriptTop(t) - anchor.top;
             if (Math.abs(delta) > 1) scrollTranscript(t, t.port.scrollTop + delta / transcriptScale(t));
         }
         function transcriptScale(t) {
             return !t.document && t.port.offsetHeight ? Math.max(.25, t.port.getBoundingClientRect().height / t.port.offsetHeight) : 1;
         }
-        function releaseTranscript(previousAnchor) {
+        function releaseTranscript(previousAnchor, quiet = false) {
             const t = S.transcript;
             if (!t) return;
             S.transcript = null;
@@ -30284,14 +30421,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (prop === 'scroll-behavior') continue;
                 restoreStyles({ host: t.host, styles: new Map([[prop, saved]]) });
             }
-            if (t.port.isConnected) {
+            const handoff = quiet || (unified() && CMU_READING.lifting?.(t.port));
+            if (!handoff && t.port.isConnected) {
                 if (t.follow && !t.nativeFit) scrollTranscript(t, t.reverse ? 0 : t.port.scrollHeight);
                 else preserveAnchor(t, anchor);
             }
             const behavior = t.styles.get('scroll-behavior');
             if (behavior) restoreStyles({ host: t.host, styles: new Map([['scroll-behavior', behavior]]) });
             t.port.removeAttribute('data-cmu-keyboard-transcript');
-            if (!S.disposed && !yielding(t)) S.returning = { ...t, anchor: t.follow ? null : readAnchor(t),
+            if (!handoff && !S.disposed && !yielding(t)) S.returning = { ...t, anchor: t.follow ? null : readAnchor(t),
                 until: performance.now() + 1100, corrections: 0 };
         }
         function reconcileReturn() {
@@ -30634,9 +30772,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // The inner box can end 16px above its host. Translating the whole
             // host to erase that inset adds scrollable overflow to its ancestors.
             // Bound both boxes, and ignore subpixel viewport rounding differences.
-            let roomBelow = v.measuredBottom - Math.max(baseBottom, baseHostBottom);
+            const keepInset = unified() && inset && host.contains(inset.input) ? inset.gap : 0;
+            let roomBelow = v.measuredBottom - keepInset - Math.max(baseBottom, baseHostBottom);
             if (Math.abs(roomBelow) < 1) roomBelow = 0;
-            const foreign = !(S.nativeFit && S.saved) && !['none', '0px', '0px 0px'].includes(getComputedStyle(host).translate);
+            const translation = getComputedStyle(host).translate;
+            const foreign = !(S.nativeFit && S.saved) && !['none', '0px', '0px 0px'].includes(translation || 'none');
             const auto = automatic();
             const min = foreign ? 0 : auto ? v.top - baseTop : Math.min(0, Math.ceil(Math.max(-160, v.top + 8 - baseTop)));
             const max = foreign ? 0 : auto ? roomBelow : Math.max(0, Math.floor(Math.min(160, roomBelow) + .001));
@@ -30646,7 +30786,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const room = auto ? bounds(host, v) : null;
             return { reference: auto ? 'measured-bottom' : 'native-composer', baseTop, baseBottom, baseHostBottom, min, max, requested, effective,
                 applied: Math.round(applied * 100) / 100, limited: Math.abs(effective - requested) > .5, foreign,
-                eligible: v.resizedLayout && (auto
+                // A visual-only resize can already be handled by the site.
+                // Leave that layout in place instead of promoting it to a popover.
+                eligible: (v.resizedLayout || (unified() && auto && (Math.abs(roomBelow) < 2 ||
+                    (!foreign && translation != null)))) && (auto
                     ? rect.height <= v.measuredBottom - v.top && room.bottom >= v.measuredBottom - 1 && room.top <= v.top + 1
                     : baseTop >= v.top - 1 && baseBottom <= v.measuredBottom + 1 && (S.nativeFit || v.measuredBottom - baseBottom <= 32)) };
         }
@@ -30682,7 +30825,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // default mode where the extension never moves the composer.
             if (!CMU_READING.liftPending?.()) return;
             const applied = CMU_READING.syncLift(viewport(false), options.suspended?.(), options.composer, liftBox);
-            if (applied && M.active && M.seed?.box?.isConnected) {
+            if (!unified() && applied && M.active && M.seed?.box?.isConnected) {
                 const dy = Math.min(0, M.seed.box.getBoundingClientRect().top - M.seed.boxTop);
                 if (dy !== M.active.liftY) {
                     M.active.liftY = dy;
@@ -30704,11 +30847,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             updateMotion(viewport(false));
             syncViewportPolicy();
             options.onViewport?.();
-            if (!options.enabled?.() || options.suspended?.() || Math.abs(initialView.scale - 1) > .06) {
-                cancelOpening(); restore(); S.beforeKeyboard = null;
-                if (options.enabled?.() && Math.abs(initialView.scale - 1) <= .06) reconcileReturn();
-                else S.returning = null;
+            if (!options.enabled?.() || options.suspended?.() || document.hidden || Math.abs(initialView.scale - 1) > .06) {
+                cancelOpening(); restore(true); S.beforeKeyboard = null; S.returning = null;
+                keyboardOpen = false; closedAt = -Infinity; inset = null;
                 return;
+            }
+            if (unified()) {
+                if (!initialView.keyboard && keyboardOpen) {
+                    closedAt = performance.now();
+                    inset = null;
+                    releaseMotion('closed');
+                }
+                if (initialView.keyboard && performance.now() - closedAt < 320) return;
+                keyboardOpen = initialView.keyboard;
+            } else {
+                keyboardOpen = false; closedAt = -Infinity; inset = null;
             }
             const input = options.composer?.();
             const focused = input instanceof HTMLElement && input.isConnected &&
@@ -30737,7 +30890,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             // Native Android resize may already put the whole composer in view.
             // Do not wait 360ms and then replace its native 16px inset with 8px.
-            const nativeFit = !S.dock && (!S.applied || S.nativeFit) && nativeAdjustment(v, context).eligible;
+            const natural = !S.dock && (!S.applied || S.nativeFit) && nativeAdjustment(v, context);
+            if (unified() && natural && Math.abs(natural.effective) < 1 && natural.baseTop >= v.top - 1 &&
+                natural.baseBottom <= v.measuredBottom + 1 && v.measuredBottom - natural.baseHostBottom <= 24) {
+                if (S.host || S.transcript) restore(true);
+                S.beforeKeyboard = S.returning = null;
+                cancelOpening();
+                recordDiagnostic('after-layout');
+                return;
+            }
+            const nativeFit = !!natural?.eligible;
             const continuingNative = S.nativeFit;
             if (continuingNative && !nativeFit) {
                 // Preserve the current read/follow intent if fallback becomes necessary.
@@ -30832,7 +30994,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (event.type === 'focusin') {
                 S.blockedHost = null;
                 const input = options.composer?.();
-                if (input?.contains(event.target)) armMotion(input);
+                if (input?.contains(event.target)) { beginCycle(input); armMotion(input); }
                 if (!S.host && input?.contains(event.target)) {
                     if (options.enabled?.()) S.beforeKeyboard = captureTranscript(input);
                     recordDiagnostic('focus-before-keyboard', true);
@@ -30861,17 +31023,25 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (point.clientY < r.top - 16 || point.clientY > r.bottom + 16) return;
             }
             if (options.suspended?.()) return;
+            beginCycle(input);
+            if (unified()) armMotion(input);
             if (CMU_READING.stageLift(input, liftBox, viewport(false), schedule, viewport)) settle();
         }
         function prepare(event) {
-            M.blockedClick = 0;
+            M.blockedClick = 0; M.blockedControl = null;
             if (M.active) {
-                // The snapshot and live controls have different coordinates. A tap
-                // dismisses the snapshot without accidentally pressing a hidden Send.
-                M.blockedClick = performance.now() + 800;
+                // Let the real editor, caret and scrolling take over immediately.
+                // Only guard a control hidden behind the temporary frame.
+                const control = event.target?.closest?.('button, a, [role="button"]');
+                const layer = M.active.surface.getBoundingClientRect();
+                const covered = control && event.clientY >= layer.top && event.clientY <= layer.bottom &&
+                    event.clientX >= layer.left && event.clientX <= layer.right;
                 releaseMotion('pointer');
-                event.preventDefault(); event.stopImmediatePropagation();
-                return;
+                if (covered) {
+                    M.blockedControl = control; M.blockedClick = performance.now() + 550;
+                    event.preventDefault(); event.stopImmediatePropagation();
+                    return;
+                }
             }
             cancelReturnForGesture(event);
             const input = options.composer?.();
@@ -30904,8 +31074,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(window, 'touchstart', captureTap, { capture: true, passive: true });
         listen(document, 'pointerdown', prepare, true);
         listen(document, 'click', event => {
-            const blocked = M.blockedClick; M.blockedClick = 0;
-            if (blocked > performance.now()) { event.preventDefault(); event.stopImmediatePropagation(); }
+            const blocked = M.blockedClick, control = M.blockedControl;
+            M.blockedClick = 0; M.blockedControl = null;
+            if (blocked > performance.now() && control?.contains(event.target)) {
+                event.preventDefault(); event.stopImmediatePropagation();
+            }
         }, true);
         listen(document, 'wheel', cancelReturnForGesture);
         listen(document, 'touchmove', cancelReturnForGesture);
@@ -30919,7 +31092,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(document, 'touchmove', () => releaseMotion('gesture'));
         listen(document, 'keydown', () => releaseMotion('key'), true);
         listen(window, 'pagehide', reset);
-        listen(document, 'visibilitychange', () => { if (document.hidden) releaseMotion('hidden'); });
+        listen(document, 'visibilitychange', () => {
+            if (document.hidden) { releaseMotion('hidden'); cancelOpening(); restore(true); S.returning = null; }
+            else schedule();
+        });
         function calibration(requested = options.offset?.()) {
             requested = Math.max(-160, Math.min(160, Math.round(Number(requested) || 0)));
             const current = viewport(false), input = options.composer?.();
@@ -30961,10 +31137,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     const CMU_KEYBOARD_COMPOSER = cmuCreateKeyboardComposer({
         onLayout: CMU_COVER.schedule,
         version: VERSION,
-        nativeResize: () => /Android/i.test(navigator.userAgent),
-        mode: () => settings.keyboardComposerMode === 'manual' ? 'manual' : 'auto',
-        stabilize: () => settings.keyboardComposerMotionGuard !== false,
-        enabled: () => shouldRun() && settings.enabled !== false && !!settings.keyboardComposerAssist && isMobileLike() && isChatRoomPath(),
+        unified: () => cmuKeyboardPolicy().unified,
+        nativeResize: () => !cmuKeyboardPolicy().unified && /Android/i.test(navigator.userAgent),
+        mode: () => cmuKeyboardPolicy().manual ? 'manual' : 'auto',
+        stabilize: () => cmuKeyboardPolicy().stabilize,
+        enabled: () => shouldRun() && settings.enabled !== false && cmuKeyboardPolicy().assist && isMobileLike() && isChatRoomPath(),
         suspended: () => cmuUserNoteGuardActive() || document.documentElement.classList.contains('cmu-panel-open') ||
             [...document.querySelectorAll('#ciw-settings-overlay, #cerc-panel:not([hidden])')].some(el =>
                 !el.hidden && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length &&
@@ -31054,6 +31231,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
           <button type="button" class="step-btn" style="flex:1 1 0;width:auto;min-width:0;height:38px;padding:8px 12px;white-space:nowrap;font-size:14px;text-align:center" data-action="keyboard-offset-save">저장</button></div></div></div>`);
     }
     function cmuKeyboardAutoStatus() {
+        if (!settings.keyboardStability) return '키보드 화면 안정화를 켜면 저장된 설정이 적용돼요.';
         return settings.keyboardComposerAssist
             ? '자동 맞춤 사용 중 · 입력창 전체가 화면 안에 머물도록 대화와 함께 조절해요. 기본 하단 여백은 유지해요.'
             : '위의 키보드 입력창 위치 보정을 켜면 자동 맞춤을 사용해요.';
@@ -31073,6 +31251,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     }
     function cmuKeyboardOffsetStatus(value, dirty = false) {
         const saved = dirty ? `${value}px 변경됨 · 저장을 눌러 주세요.` : `${value}px 저장됨.`;
+        if (!settings.keyboardStability) return `${saved} 키보드 화면 안정화를 켜면 적용돼요.`;
         if (!settings.keyboardComposerAssist) return `${saved} 키보드 보정을 켜면 사용돼요.`;
         const result = CMU_KEYBOARD_COMPOSER.calibration(value);
         if (!result.known) return `${saved} 채팅창의 키보드를 열면 이동 가능 범위를 확인해요.`;
@@ -37745,9 +37924,11 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
             if (panel) cmuSyncTabDots(panel);
             ensureInlineBlocks();
         }
-        let toolsChanged = false;
-        for (const key of ['wrapMessageText', 'quickMessageCopy', 'quickMessageDelete', 'failedDeleteRepair', 'restoreReading', 'editCaretGuard', 'scrollLock', 'keyboardReadingLift']) {
+        let toolsChanged = false, keyboardChanged = false, offsetChanged = false;
+        for (const key of ['wrapMessageText', 'quickMessageCopy', 'quickMessageDelete', 'failedDeleteRepair', 'restoreReading', 'editCaretGuard', 'scrollLock', ...cmuKeyboardKeys]) {
             if (settings[key] === saved[key]) continue;
+            if (cmuKeyboardKeys.includes(key)) keyboardChanged = true;
+            if (key === 'keyboardComposerMode' || key === 'keyboardComposerOffset') offsetChanged = true;
             toolsChanged = true; settings[key] = saved[key];
             const control = document.getElementById(ID.panel)?.querySelector('[data-key="' + key + '"]');
             if (control) syncQToggleElement(control, saved[key]);
@@ -37755,6 +37936,12 @@ textarea:focus{background:var(--surface-2);box-shadow:inset 0 0 0 1.5px var(--pi
         if (toolsChanged) {
             applyState();
             const panel = document.getElementById(ID.panel);
+            if (keyboardChanged) {
+                if (!settings.keyboardStability) CMU_KEYBOARD_COMPOSER.reset();
+                CMU_KEYBOARD_COMPOSER.sync();
+                cmuKeyboardPanelSync(panel, offsetChanged);
+                cmuSyncPanelDeps(panel);
+            }
             if (panel) cmuSyncTabDots(panel);
         }
         settings.notifyAttend = saved.notifyAttend; settings.notifyAttendAuto = saved.notifyAttendAuto;
@@ -40611,7 +40798,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4187_BOOT_PENDING__;
+        delete page.__CMU_4188_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
