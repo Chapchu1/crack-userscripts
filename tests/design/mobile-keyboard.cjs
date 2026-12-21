@@ -2,6 +2,61 @@
 // openings and measure the painted box after each real userscript layout.
 const assert = require('node:assert/strict');
 const { browser, page, run } = require('./fixture.cjs');
+const firstPan = 4.5714287757873535; // 12 physical pixels at 2.625 DPR
+
+// The keyboard stays up while Edge pans to a new line. A fixed element's
+// client rect is relative to the layout viewport, not the visible screen.
+async function enterLines(p, bottom) {
+    const measure = async (pan, height = 405.33334) => p.evaluate(async ({ pan, height }) => {
+        const v = visualViewport, changed = height !== v.height;
+        v.offsetTop = pan;
+        v.height = height;
+        v.dispatchEvent(new Event(changed ? 'resize' : 'scroll'));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const box = document.querySelector('#compose').getBoundingClientRect();
+        const port = document.querySelector('[data-cmu-keyboard-transcript]').getBoundingClientRect();
+        return { bottom: box.bottom - v.offsetTop, height: box.height, gap: box.top - port.bottom,
+            atEdit: document.activeElement.bottomAtEdit };
+    }, { pan, height });
+    const editor = p.locator('.__chat_input_textarea');
+    await editor.evaluate(input => {
+        input.innerHTML = '<div>첫 줄</div>';
+        getSelection().collapse(input.lastChild, 1);
+        input.style.cssText = 'line-height:25.6px;height:auto;padding-bottom:12px;min-height:40px;max-height:126.4px;overflow-y:auto';
+        const box = input.closest('#compose');
+        box.style.height = 'auto';
+        input.addEventListener('input', () => {
+            // Inspect before ResizeObserver can schedule a correction for the next frame.
+            input.bottomAtEdit = box.getBoundingClientRect().bottom - visualViewport.offsetTop;
+        });
+    });
+    const start = await measure(0);
+    for (const [key, pan] of [['Enter', firstPan], ['Enter', firstPan], ['Enter', 12], ['Enter', 24],
+        ['Enter', 24], ['Backspace', 12], ['Backspace', 0]]) {
+        await p.keyboard.press(key);
+        const state = await measure(pan);
+        console.log('line edit', key, pan, state);
+        assert.ok(state.height > start.height + 20, 'the editor should grow with its content');
+        assert.ok(Math.abs(state.bottom - bottom) < 1, 'visible bottom changed after ' + key + ': ' + state.bottom);
+        assert.ok(Math.abs(state.atEdit - bottom) < 1, 'line growth displaced the controls before resize: ' + state.atEdit);
+        assert.ok(state.gap >= 0, 'history should stay above the growing composer');
+        assert.ok(await editor.evaluate(input => input === document.activeElement && input.innerText.includes('첫 줄')));
+    }
+    assert.ok((await measure(24, 358)).bottom <= 358, 'real keyboard growth still wins during a pan');
+    assert.ok(Math.abs((await measure(24)).bottom - bottom) < 1, 'reacquire at the same pan');
+    await p.evaluate(() => {
+        const hit = document.elementFromPoint.bind(document);
+        document.elementFromPoint = (x, y) => y >= visualViewport.offsetTop + visualViewport.height ? null : hit(x, y);
+    });
+    assert.ok((await measure(24)).bottom <= 405.34, 'a confirmed pan cannot override actual clipping');
+    await p.evaluate(() => { delete document.elementFromPoint; });
+    assert.ok((await measure(300)).bottom <= 405.34, 'do not extend beyond the layout viewport');
+    await editor.evaluate(input => {
+        input.style.cssText = 'height:63px';
+        input.closest('#compose').style.height = '192.7px';
+    });
+    await measure(0);
+}
 
 // Edge can retain the *same* rectangle before tapping, while open and after
 // Back. Only visualViewport changes. The themed composer sits inside a
@@ -14,7 +69,7 @@ async function retainedRect(b) {
             Object.defineProperties(screen, { height: { value: 960 }, width: { value: 412 } });
             Object.defineProperties(visualViewport, {
                 width: { value: 411.42856 }, height: { value: 759.619, writable: true },
-                scale: { value: 1, writable: true }
+                scale: { value: 1, writable: true }, offsetTop: { value: 0, writable: true }
             });
             Object.defineProperty(navigator, 'virtualKeyboard', { value: Object.assign(new EventTarget(), {
                 overlaysContent: false, boundingRect: new DOMRect(0, 406, 411, 353)
@@ -43,6 +98,11 @@ async function retainedRect(b) {
         for (let i = 0; i < 3; i++) {
             await editor.tap();
             assert.ok(Math.abs(await resize(759.619) - 731.6) < 1, 'stale rectangle alone must not lift the editor');
+            if (i === 1) {
+                await p.evaluate(pan => { visualViewport.offsetTop = pan; }, firstPan);
+                assert.ok(await resize(405.33334) - firstPan <= 405.34, 'a new opening needs its own unpanned measurement');
+                await p.evaluate(() => { visualViewport.offsetTop = 0; });
+            }
             if (i === 2) {
                 // A genuinely clipped WebView cannot hit-test below its visible edge.
                 await p.evaluate(() => {
@@ -76,6 +136,7 @@ async function retainedRect(b) {
             await editor.dispatchEvent('compositionstart', { data: 'ㅎ' });
             assert.ok(Math.abs(await resize(405.33334) - bottom) < 1, 'stable during composition');
             await editor.dispatchEvent('compositionend', { data: '한' });
+            if (!i) await enterLines(p, bottom);
             if (i === 1) {
                 assert.ok(await resize(358) <= 358, 'a different visual height must override the stale rectangle');
                 assert.ok(Math.abs(await resize(405.33334) - bottom) < 1, 'reacquire after the toolbar changes');

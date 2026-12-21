@@ -83,15 +83,18 @@ async function check(b, mode) {
         if (mode !== 'mobile') {
             assert.equal(info.chatFocused, false, 'release Android chat keyboard');
             assert.ok(info.top, 'the manager must receive touches over the old editor position');
-            await p.evaluate(() => {
-                const field = document.createElement('input');
-                field.id = 'wish-test-field';
-                document.querySelector('#wish-rp-root .m3-shell').append(field);
-                field.focus();
-            });
+            // A manager repaint removes unowned nodes appended to the shell.
+            // Exercise the actual search field through an IME resize.
+            await p.locator(overlay + ' .m3-headtools [data-act="search"]').tap({ timeout: 10000 });
+            const field = p.locator('#wish-rp-root .wish-dlg-layer input[data-bind="ui.search"]');
+            await field.focus({ timeout: 10000 });
+            await p.keyboard.insertText('검색');
             await resize(p, 390);
-            assert.ok(await p.evaluate(() => document.activeElement.id === 'wish-test-field'));
+            assert.ok(await field.evaluate(el => el === document.activeElement), 'search must keep focus');
+            assert.equal(await field.inputValue(), '검색');
             await resize(p, 759.619);
+            await p.locator('#wish-rp-root .wish-dlg-layer .m3-dialog header [data-act="closeDlg"]').tap({ timeout: 10000 });
+            await field.waitFor({ state: 'detached', timeout: 10000 });
             await closePanel(p);
         } else {
             await resize(p, 759.619);

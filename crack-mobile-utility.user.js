@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.17
+// @version      4.18.18
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.17' || page.__CMU_41817_BOOT_PENDING__) return;
-    page.__CMU_41817_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.18' || page.__CMU_41818_BOOT_PENDING__) return;
+    page.__CMU_41818_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.17';
+    const VERSION = '4.18.18';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -30613,19 +30613,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const c = inset;
             if (!c?.cover || !edgeAuto() || !automatic() ||
                 document.hidden || !c.input.isConnected || !c.input.contains(document.activeElement) ||
-                Math.abs(width - c.width) > 2 || Math.abs(top) > 2 || Math.abs(scale - 1) > .06 ||
+                Math.abs(width - c.width) > 2 || top < -2 || (top > 2 && (geometry || !c.visualConfirmed)) ||
+                Math.abs(scale - 1) > .06 ||
                 !coverScreen(width) || !rect || Math.abs(rect.left) > 3 || Math.abs(rect.right - width) > 3 ||
                 Math.abs(rect.bottom - layout) > 3 || Math.abs(rect.bottom - rect.top - rect.height) > 2) return raw;
             const unit = c.width / 1080, reported = (raw - top) / unit;
             const h = layout / unit, now = performance.now();
             const target = top + 1278 * unit;
             if (!geometry) {
-                // A fresh visual-only shrink must agree with BOTH the saved and
-                // current full-width rectangle. On this cover Edge subtracts the
-                // old toolbar too. Never extend a genuinely resized document.
+                // Enter can pan the visual viewport to reveal the caret. Once
+                // confirmed at rest, compare heights without that pan. Only the
+                // fixed composer's target needs the layout-coordinate offset.
                 if (c.retainedTop == null || K.owner || nativePolicy() || siteWidget() ||
                     Math.abs(layout - c.height) > 2 || Math.abs(window.innerHeight - document.documentElement.clientHeight) > 2 ||
-                    Math.abs(raw - c.retainedTop) > 2 || Math.abs(raw - rect.top) > 2 ||
+                    target > Math.min(window.innerHeight, document.documentElement.clientHeight) + 1 ||
+                    Math.abs(visualHeight - c.retainedTop) > 2 || Math.abs(visualHeight - rect.top) > 2 ||
                     Math.abs(rect.height / unit - 926) > 4 || Math.abs((c.height - visualHeight) / unit - 926) > 6) return raw;
                 // If the browser actually clips the surface, do not put the
                 // bottom row below its touchable area. Recheck after resizing.
@@ -30653,7 +30655,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function observeCover(v) {
             const c = inset;
-            if (!c?.cover || !v.geometry || K.owner !== c.input ||
+            if (!c?.cover) return;
+            if (v.source === 'edge-cover-visual') c.visualConfirmed = true;
+            if (!v.geometry || K.owner !== c.input ||
                 !c.input.contains(document.activeElement)) return;
             if (v.edgeAdjustment > 0) {
                 if (c.firstEdge == null) c.firstEdge = v.rawBottom;
@@ -31417,13 +31421,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 return false;
             }
         }
-        function setDockPosition(v) {
+        function setDockPosition(v, bottom = null) {
             const dock = S.dock;
             if (!dock) return;
             const width = Math.max(40, Math.min(v.width, dock.fluid ? v.width - dock.leftGap - dock.rightGap : dock.width));
             const left = v.left + Math.max(0, Math.min(dock.leftGap, v.width - width));
             for (const [prop, value] of Object.entries({
-                position: 'fixed', top: `${dock.top}px`, right: 'auto', bottom: 'auto', left: `${left}px`,
+                position: 'fixed', top: bottom == null ? `${dock.top}px` : 'auto', right: 'auto',
+                bottom: bottom == null ? 'auto' : `calc(100% - ${bottom}px)`, left: `${left}px`,
                 width: `${width}px`, 'max-width': 'none', 'min-width': '0px', 'box-sizing': 'border-box',
                 'margin-top': '0px', 'margin-right': '0px', 'margin-bottom': '0px', 'margin-left': '0px',
                 transform: 'none', translate: 'none', rotate: 'none', scale: 'none', transition: 'none', animation: 'none',
@@ -31437,12 +31442,29 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!dock.host.matches(':popover-open')) {
                 try { dock.host.showPopover(); liftMotionSurface(); } catch (_) { restore(); return; }
             }
+            const target = automatic() ? v.measuredBottom - paintedInset(S.input) : v.bottom - 8;
+            // A top-anchored editor grows down across the reported keyboard
+            // edge before ResizeObserver fires. Let CSS grow the box upward
+            // immediately, leaving the native caret and Send button in view.
+            if (v.source === 'edge-cover-visual' && dock.host === S.box && !dock.pinFailed &&
+                S.box.getBoundingClientRect().height <= v.height - 16) {
+                setDockPosition(v, target);
+                const rect = S.box.getBoundingClientRect();
+                if (Math.abs(rect.bottom - target) <= 1 && rect.height <= v.height - 16) {
+                    const moved = Math.abs(rect.top - dock.top) > 1;
+                    dock.top = rect.top;
+                    if (moved) options.onMove?.();
+                    return;
+                }
+                // If the fixed containing block disagrees, use measured
+                // positioning for the rest of this dock's lifetime.
+                dock.pinFailed = true;
+            }
             setDockPosition(v);
             let moved = false;
             for (let pass = 0; pass < 2; pass++) {
                 const rect = S.box.getBoundingClientRect();
                 const editor = S.input.getBoundingClientRect();
-                const target = automatic() ? v.measuredBottom - paintedInset(S.input) : v.bottom - 8;
                 const edge = rect.height <= v.height - 16 ? rect.bottom : editor.bottom;
                 const delta = target - edge;
                 if (!Number.isFinite(delta) || Math.abs(delta) <= 1) break;
@@ -41589,7 +41611,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41817_BOOT_PENDING__;
+        delete page.__CMU_41818_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
