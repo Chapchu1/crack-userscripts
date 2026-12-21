@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.8 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.9 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.135 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,12 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 21일 모바일 유틸 4.18.9 키보드 위 입력창 위치
+
+- 안드로이드 Edge의 자동 모드에서 주소창과 키보드가 함께 바뀔 때 입력창이 본문 중간에 뜨는 문제를 완화했습니다. 문서 높이와 보이는 화면 높이가 다르면 실제 레이아웃이 줄었는지 먼저 확인합니다.
+- 입력창 바깥의 빈 영역을 제외하고 실제 테두리를 기준으로 위치를 맞춥니다. 처음 열 때와 커서가 남은 상태에서 다시 열 때 화면 유지 시간을 줄였습니다.
+- 대화 목록 안에 입력창이 고정된 화면과 마지막 문단에서도 읽던 줄이 같이 올라갈 공간을 확보합니다. 키보드 화면 안정화 스위치와 직접 설정은 그대로입니다.
 
 ## 2026년 12월 21일 모바일 유틸 4.18.8 대화 화면 정리
 
