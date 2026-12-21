@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.11
+// @version      4.18.12
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.11' || page.__CMU_41811_BOOT_PENDING__) return;
-    page.__CMU_41811_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.12' || page.__CMU_41812_BOOT_PENDING__) return;
+    page.__CMU_41812_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.11';
+    const VERSION = '4.18.12';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -26891,7 +26891,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(window.visualViewport, 'scroll', schedule);
         listen(window, 'resize', schedule);
         listen(document, 'visibilitychange', () => {
-            if (document.hidden) { stopLift(); endOutput(); watchOutputShell(null); save(); }
+            if (document.hidden) {
+                // Save the reading position without the temporary keyboard lift.
+                // Revalidate the same paragraph, and never reverse a user's scroll.
+                const l = lift;
+                const unwind = l?.active && !l.released && l.snap && l.port === port && current() &&
+                    cmuKeyboardPolicy().unified && !movingTouch && Math.abs(port.scrollTop - l.written) < 2;
+                stopLift(); endOutput(); watchOutputShell(null);
+                if (unwind && current()) write(port, outputTarget(l.snap, true));
+                save();
+            }
             else sync();
         });
         listen(window, 'pagehide', () => { finishEditor(); save(); reset(); });
@@ -29886,11 +29895,17 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         // A closed keyboard can leave the editor focused. Do not arm another
         // correction for a late, smaller resize unless a new tap starts a cycle.
         let keyboardOpen = false, closedAt = -Infinity, inset = null, touched = null;
+        function coverScreen(width) {
+            const screen = window.screen, dpr = window.devicePixelRatio;
+            return Math.abs(screen?.width - width) <= 3 && Math.abs(width * dpr - 1080) <= 12 &&
+                Math.abs(screen?.height * dpr - 2520) <= 18;
+        }
         function beginCycle(input) {
             closedAt = -Infinity;
             K.closing = null;
             if (!unified() || keyboardOpen ||
-                (inset?.input === input && performance.now() - inset.at < 180)) return;
+                (inset?.input === input && performance.now() - inset.at < (K.owner === input ? 450 : 180) &&
+                    Math.abs(inset.width - window.innerWidth) <= 3)) return;
             const view = viewport(false);
             if (view.keyboard) return;
             const context = findContext(input);
@@ -29907,13 +29922,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             inset = { input, gap: outside, boxGap: outside + (inside > 0 && inside <= 32 ? inside : 0),
                 width: view.width, height: view.height, top: view.top, at: performance.now(),
                 closedBottom: boxBottom - view.top, cover: false };
-            // Keep the pre-tap reference independent of our own translations.
-            // Portrait Edge cover display, full width, bottom toolbar visible.
-            if (edgeAuto() && Math.abs(view.scale - 1) <= .06 && Math.abs(view.top) <= 2) {
-                const screen = window.screen, dpr = window.devicePixelRatio, unit = view.width / 1080;
-                inset.cover = Math.abs(screen?.width - view.width) <= 3 &&
-                    Math.abs(view.width * dpr - 1080) <= 12 && Math.abs(screen?.height * dpr - 2520) <= 18 &&
-                    Math.abs(view.height / unit - 1996) <= 84 && Math.abs(inset.closedBottom / unit - 1920) <= 26;
+            // Match the painted editor before any keyboard translation. Scrolling
+            // can hide one row of Edge's toolbar before the next tap.
+            if (edgeAuto() && Math.abs(view.scale - 1) <= .06 && Math.abs(view.top) <= 2 && coverScreen(view.width)) {
+                const unit = view.width / 1080, h = view.height / unit, y = inset.closedBottom / unit;
+                inset.cover = (Math.abs(h - 1996) <= 84 && Math.abs(y - 1920) <= 26) ||
+                    (h >= 1996 && h <= 2152 && Math.abs(h - y - 76) <= 16);
             }
         }
         try { K.api = navigator.virtualKeyboard || null; } catch (_) { /* Unsupported context. */ }
@@ -30260,30 +30274,56 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (v.measuredBottom <= edge + 2) return v;
             return { ...v, bottom: edge, measuredBottom: edge, height: edge - v.top, closing: true };
         }
-        function coverEdge(raw, width, top, scale, visualHeight) {
-            // In one Edge layout the two-row toolbar collapses to a thin strip
-            // above the IME. The keyboard origin can still use the old toolbar.
-            // The screen alone is not evidence. Also require the recorded closed
-            // and open positions, unchanged document and focused chat editor.
+        function coverEdge(raw, width, top, scale, visualHeight, rect, layout) {
+            // This is an opt-in, per-tap estimate for a particular Edge cover
+            // screen. Never move past a reported edge on a partial/floating IME.
             const c = inset;
             if (!c?.cover || c.skipEstimate || K.owner !== c.input || !edgeAuto() || !automatic() ||
                 document.hidden || !c.input.isConnected || !c.input.contains(document.activeElement) ||
                 Math.abs(width - c.width) > 2 || Math.abs(top) > 2 || Math.abs(scale - 1) > .06 ||
-                (c.firstEdge != null && Math.abs(raw - c.firstEdge) > 2)) return raw;
-            const unit = c.width / 1080;
-            const reported = (raw - top) / unit;
-            // Reject a different IME height or an already corrected viewport.
-            // 926 is the recorded travel of the painted box in display pixels.
-            const travel = (c.closedBottom + c.boxGap) / unit - reported;
-            if (reported < 974 || reported > 1092 || Math.abs(travel - 926) > 26) return raw;
-            // The usable page fell by 718px, not by the editor's full travel.
-            // Use an absolute edge once. Never stack a second correction on a
-            // fresh viewport, or place controls past a real document boundary.
-            const target = top + Math.min(1278 * unit, c.height - 718 * unit);
-            const ceiling = Math.min(window.innerHeight, document.documentElement.clientHeight,
-                top + visualHeight);
-            if (target > ceiling + 1 || target <= raw) return raw;
+                !coverScreen(width) || !rect || Math.abs(rect.left) > 3 || Math.abs(rect.right - width) > 3 ||
+                Math.abs(rect.bottom - layout) > 3 || Math.abs(rect.bottom - rect.top - rect.height) > 2) return raw;
+            const unit = c.width / 1080, reported = (raw - top) / unit;
+            const h = layout / unit, now = performance.now();
+            if (c.firstEdge == null && (now - c.at > 900 || (c.until != null && now >= c.until))) return raw;
+            // A toolbar row may disappear while the IME is stationary. Compare
+            // its height and bottom together instead of locking to its first top.
+            if (c.firstEdge != null && Math.abs(rect.height - c.imeHeight) > 2) return raw;
+            // A toolbar animation can also report any intermediate height.
+            const regular = h >= 1996 - 24 && h <= 2132 + 24;
+            const compact = Math.abs(h - 1920) <= 18 && Math.abs(c.height / unit - 1920) <= 18;
+            if (!regular && !compact) return raw;
+            const target = top + 1278 * unit;
+            const ceiling = Math.min(window.innerHeight, document.documentElement.clientHeight, top + visualHeight);
+            if (target > ceiling + 1) return raw;
+            // During the opening animation a first sample can still contain
+            // the thin address bar. Cap this overshoot only during acquisition.
+            if (c.firstEdge == null && regular && Math.abs(reported - 1358) <= 18) return Math.min(ceiling, target);
+            if (Math.abs(rect.height / unit - 926) > 20 || target <= raw) return raw;
             return Math.min(ceiling, target);
+        }
+        function observeCover(v) {
+            const c = inset;
+            if (!c?.cover || c.skipEstimate || !v.geometry || K.owner !== c.input ||
+                !c.input.contains(document.activeElement)) return;
+            if (v.edgeAdjustment > 0) {
+                if (c.firstEdge == null) { c.firstEdge = v.rawBottom; c.imeHeight = v.imeHeight; }
+                return;
+            }
+            // A confirmed edge or a different IME ends acquisition. A matching
+            // keyboard can arrive before the viewport is large enough to paint
+            // it. Keep using the real edge until the two signals agree.
+            const now = performance.now(), unit = c.width / 1080;
+            const reported = (v.rawBottom - v.top) / unit;
+            const sameIME = Math.abs(v.imeHeight / unit - 926) <= 20 && !v.resizedLayout;
+            if (c.firstEdge != null && sameIME && Math.abs(v.imeHeight - c.imeHeight) <= 2) return;
+            if (c.firstEdge != null || (reported <= 1300 && !sameIME) || now - c.at > 900 ||
+                (c.until != null && now >= c.until)) {
+                c.skipEstimate = true;
+            } else if (c.until == null) {
+                c.until = Math.min(c.at + 900, now + 380);
+                S.timers.push(setTimeout(schedule, Math.ceil(c.until - now) + 1));
+            }
         }
         function viewport(calibrated = true) {
             const vv = window.visualViewport;
@@ -30319,7 +30359,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     (rect.width < width * .75 || rect.bottom < layoutBottom - 64));
             const rawBottom = geometry ? rect.top : layoutKeyboard ? layoutBottom : top + height;
             const measuredBottom = geometry && !resizedLayout ?
-                coverEdge(rawBottom, width, top, scale, height) : rawBottom;
+                coverEdge(rawBottom, width, top, scale, height, rect, layoutBottom) : rawBottom;
             const offset = keyboard ? configuredOffset : 0;
             // Calibration is only usable inside the browser's paintable surface.
             // A positive calibration cannot extend a resized browser surface. Doing
@@ -30329,7 +30369,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return { top, left, height: bottom - top, width, bottom, scale, keyboard, geometry,
                 source: measuredBottom !== rawBottom ? 'edge-cover-estimate' :
                     geometry ? 'virtual-keyboard' : layoutKeyboard ? 'layout-viewport' : 'visual-viewport',
-                rawBottom, edgeAdjustment: measuredBottom - rawBottom,
+                rawBottom, edgeAdjustment: measuredBottom - rawBottom, imeHeight: rect?.height,
                 layoutKeyboard, measuredBottom, offset,
                 appliedOffset: bottom - measuredBottom, layoutLimit, resizedLayout,
                 nativeResize: nativePolicy() };
@@ -30412,9 +30452,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (keyboard) D.lastKeyboard = data;
                 if (keyboard && D.openingTrace.length < 12) {
                     const sample = { ms: Math.round(now - D.baselineTime), stage, height: v.measuredBottom - v.top,
-                        inner: data.viewport.innerHeight, boxBottom: data.box?.rect.bottom, mode: data.mode };
+                        inner: data.viewport.innerHeight, boxBottom: data.box?.rect.bottom, mode: data.mode,
+                        raw: v.rawBottom, adjustment: v.edgeAdjustment, ime: v.imeHeight };
                     const previous = D.openingTrace.at(-1);
-                    if (!previous || ['height', 'inner', 'boxBottom', 'mode'].some(key => sample[key] !== previous[key]))
+                    if (!previous || ['height', 'inner', 'boxBottom', 'mode', 'raw', 'adjustment', 'ime'].some(key => sample[key] !== previous[key]))
                         D.openingTrace.push(sample);
                 }
                 D.at = now; D.stage = stage;
@@ -30663,9 +30704,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (previous.value) t.port.style.setProperty('scroll-behavior', previous.value, previous.priority);
             else t.port.style.removeProperty('scroll-behavior');
         }
+        function finishOpening() {
+            if (!inset) return;
+            inset.done = true;
+            if (inset.until != null && inset.firstEdge == null) inset.skipEstimate = true;
+        }
         function cancelReturnForGesture(event) {
             if (event.type !== 'pointerdown') {
-                if (inset) inset.done = true;
+                finishOpening();
                 if (K.closing) { K.closing = null; schedule(); }
             }
             const t = S.returning;
@@ -31080,7 +31126,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function sync() {
             if (S.disposed) return;
+            const wasPlaced = !!S.host;
             layoutComposer();
+            if (wasPlaced || S.host) options.onPlaced?.();
             // Measure after both native and assisted layout, including the
             // default mode where the extension never moves the composer.
             if (!CMU_READING.liftPending?.()) return;
@@ -31120,12 +31168,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (!K.owner) initialView = viewport();
             }
             if (unified()) {
-                // A keyboard resized after opening (e.g. symbols or handwriting)
-                // must not acquire a toolbar estimate halfway through the gesture.
-                if (inset?.cover && initialView.geometry && K.owner === inset.input) {
-                    if (inset.firstEdge == null) inset.firstEdge = initialView.rawBottom;
-                    if (!initialView.edgeAdjustment) inset.skipEstimate = true;
-                }
+                observeCover(initialView);
                 if (!initialView.keyboard && keyboardOpen) {
                     closedAt = performance.now();
                     K.closing = edgeAuto() && inset && inset.input === input ? inset : null;
@@ -31315,6 +31358,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (point.clientY < r.top - 16 || point.clientY > r.bottom + 16) return;
             }
             if (options.suspended?.()) return;
+            // A new tap can beat the animation frame for Android Back. Settle
+            // that pending close before taking a new baseline, only when both
+            // the browser rectangle and the viewport say the IME has gone.
+            if (keyboardOpen && K.seen && K.owner === input && edgeAuto() &&
+                keyboardRect()?.height === 0 && !viewport(false).keyboard) sync();
             if (edgeAuto() && !keyboardOpen) {
                 startDirect(input);
                 if (!nativePolicy()) syncViewportPolicy(true);
@@ -31382,17 +31430,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(document, 'touchmove', cancelReturnForGesture);
         listen(document, 'input', () => {
             releaseMotion('typing');
-            if (inset) inset.done = true;
+            finishOpening();
             // ResizeObserver handles real line growth. IME composition/counter updates alone are not resizes.
             if (S.host && !S.resize) schedule();
         }, true);
-        listen(document, 'compositionstart', () => releaseMotion('typing'), true);
+        listen(document, 'compositionstart', () => { finishOpening(); releaseMotion('typing'); }, true);
         listen(document, 'wheel', () => releaseMotion('gesture'));
         listen(document, 'touchmove', () => releaseMotion('gesture'));
         listen(document, 'keydown', () => releaseMotion('key'), true);
         listen(window, 'pagehide', reset);
         listen(document, 'visibilitychange', () => {
-            if (document.hidden) { releaseDirect(); K.closing = null; touched = null; releaseMotion('hidden'); cancelOpening(); restore(true); S.returning = null; }
+            if (document.hidden) {
+                releaseDirect(); K.closing = null; touched = null;
+                keyboardOpen = false; closedAt = -Infinity; inset = null;
+                releaseMotion('hidden'); cancelOpening(); restore(true); S.beforeKeyboard = S.returning = null;
+            }
             else schedule();
         });
         function calibration(requested = options.offset?.()) {
@@ -31451,6 +31503,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         shell: input => findComposerShell(input),
         sendButton: () => getSendButton(),
         onMove: () => { scheduleCmuMenuSwipeZonePosition(); CMU_SHORTCUT_EDITOR.layout(); },
+        onPlaced: () => {
+            // A fixed score bar is outside the translated form. Move it in
+            // this paint, before it can intercept a tap on the editor or Send.
+            if (rsTrackedPopup?.isConnected && rsTrackedPopup.hasAttribute('data-cmu-rs-portal') &&
+                rsInlineHost?.isConnected && shouldRun()) placeCmuRsLine();
+        },
         onViewport: () => cmuSyncSettingsViewport(),
     });
     CMU_RESOURCES.cleanups.push(() => CMU_KEYBOARD_COMPOSER.dispose());
@@ -41098,7 +41156,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41811_BOOT_PENDING__;
+        delete page.__CMU_41812_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
