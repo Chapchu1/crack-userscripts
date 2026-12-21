@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.12
+// @version      4.18.13
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.12' || page.__CMU_41812_BOOT_PENDING__) return;
-    page.__CMU_41812_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.13' || page.__CMU_41813_BOOT_PENDING__) return;
+    page.__CMU_41813_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.12';
+    const VERSION = '4.18.13';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -5435,8 +5435,17 @@ function cmuMain() {
             return true;
         // Icon paths change between releases; the trailing submit button of the composer action row is the send button.
         const row = btn.parentElement;
-        return btn.type === 'submit' && !!row?.classList.contains('justify-between') && row.lastElementChild === btn &&
-            !btn.closest('[id^="cmu-"], [id^="chud-"]') && !!btn.previousElementSibling?.querySelector?.('button');
+        if (btn.type !== 'submit' || !row?.classList.contains('justify-between') ||
+            btn.closest('[id^="cmu-"], [id^="chud-"]')) return false;
+        // The utility can append its toolbar after the last native button.
+        const after = btn.nextElementSibling;
+        if (after && (after.id !== ID.toolbarWrapper || after.nextElementSibling)) return false;
+        const prev = btn.previousElementSibling;
+        if (prev?.querySelector('button')) return true;
+        // A native character count can be inserted immediately before Send.
+        return !!(prev?.matches('span:not([role]):not([tabindex])') && !prev.childElementCount &&
+            /^\s*[\d,]+\s*(?:\/\s*[\d,]+)?\s*자?\s*$/.test(prev.textContent) &&
+            /^(전송|보내기|send)$/i.test(btn.textContent.trim()) && prev.previousElementSibling?.querySelector('button'));
     }
     function isRawSendButton(btn) {
         if (!(btn instanceof HTMLButtonElement) || btn.querySelector(CMU_STOP_ICON_SELECTOR))
@@ -5484,7 +5493,7 @@ function cmuMain() {
         cmuCachedComposerShell = null;
         cmuCachedChatInputAt = 0;
         cmuCachedSendButton = null;
-        cmuCachedSendButtonAt = 0;
+        cmuCachedSendButtonAt = 0; getSendButton.missed = null;
         cmuCachedSendPairBtn = null;
         cmuCachedSendPairInput = null;
     }
@@ -5566,7 +5575,7 @@ function cmuMain() {
     let cmuCachedSendButtonAt = 0;
     let cmuCachedSendPairBtn = null;
     let cmuCachedSendPairInput = null;
-    function getSendButton() {
+    function getSendButton(preview = false) {
         const now = Date.now();
         if (cmuCachedSendButton &&
             cmuCachedSendButton.isConnected &&
@@ -5584,15 +5593,28 @@ function cmuMain() {
             if (isSendButton(btn) && cmuIsVisibleSendButton(btn))
                 candidates.push(btn);
         };
-        document.querySelectorAll('button[aria-label]').forEach(add);
-        document.querySelectorAll(CMU_SEND_ICON_SELECTOR).forEach(path => add(path.closest('button')));
-        // The send button has no type attribute (submit by default), so match structure, not [type].
-        document.querySelectorAll('main .justify-between > button:last-child').forEach(add);
+        const chatInput = findChatInput();
+        // Repeat a miss locally while composing. A real send, structural change,
+        // or the trailing check after input can still discover a portal button.
+        const local = preview && chatInput && getSendButton.missed === chatInput &&
+            now - cmuCachedSendButtonAt < 850 && chatInput.closest('form');
+        const scope = local || document;
+        // Check icon paths once in the container. A named history button does
+        // not need three SVG queries to rule it out on every Korean jamo.
+        scope.querySelectorAll('button[aria-label]').forEach(btn => {
+            if (/전송|보내기|send/i.test((btn.getAttribute('aria-label') || '') + ' ' + (btn.title || '')) ||
+                (btn.type === 'submit' && btn.parentElement?.classList.contains('justify-between'))) add(btn);
+        });
+        scope.querySelectorAll(CMU_SEND_ICON_SELECTOR).forEach(path => add(path.closest('button')));
+        scope.querySelectorAll('main .justify-between > button:last-child').forEach(add);
+        const tools = document.getElementById(ID.toolbarWrapper);
+        if (tools && scope.contains(tools) && tools.parentElement?.classList.contains('justify-between'))
+            add(tools.previousElementSibling);
         if (!candidates.length) {
-            cmuCachedSendButtonAt = now;
+            if (!local) { cmuCachedSendButtonAt = now; getSendButton.missed = chatInput; }
             return null;
         }
-        const chatInput = findChatInput();
+        getSendButton.missed = null;
         const inputRect = chatInput?.getBoundingClientRect?.() || null;
         const shell = chatInput ? findComposerShell(chatInput) : null;
         const form = chatInput?.closest?.('form') || null;
@@ -6559,7 +6581,7 @@ function cmuMain() {
             }
         }
         COMPOSER_EXPAND.contentObserver = cmuComposerSubscribe(input, () => {
-            if (COMPOSER_EXPAND.expanded && !hasComposerExpandableContent(input)) {
+            if (COMPOSER_EXPAND.expanded && !CMU_DRAFT.composing && !hasComposerExpandableContent(input)) {
                 compactComposerAfterSend(target);
                 return;
             }
@@ -6602,18 +6624,19 @@ function cmuMain() {
             return;
         const shown = !!settings.composerExpandButton;
         btn.classList.toggle('cmu-composer-expand-visible', shown);
-        btn.disabled = !visible;
+        if (btn.disabled !== !visible) btn.disabled = !visible;
         const label = !visible ? '입력 내용이 창을 넘치면 펼칠 수 있어요' : expanded ? '입력창 원래 크기로 접기' : '입력창 내용 전체 펼치기';
         if (btn.title !== label) { btn.title = label; btn.setAttribute('aria-label', label); }
         const host = COMPOSER_EXPAND.buttonHost;
         if (host instanceof HTMLElement) {
-            if (visible)
+            if (visible && host.getAttribute('data-cmu-composer-expand-visible') !== '1')
                 host.setAttribute('data-cmu-composer-expand-visible', '1');
-            else
+            else if (!visible && host.hasAttribute('data-cmu-composer-expand-visible'))
                 host.removeAttribute('data-cmu-composer-expand-visible');
         }
-        btn.tabIndex = visible ? 0 : -1;
-        btn.setAttribute('aria-hidden', shown ? 'false' : 'true');
+        const tab = visible ? 0 : -1, hidden = shown ? 'false' : 'true';
+        if (btn.tabIndex !== tab) btn.tabIndex = tab;
+        if (btn.getAttribute('aria-hidden') !== hidden) btn.setAttribute('aria-hidden', hidden);
         const nextState = expanded ? 'collapse' : 'expand';
         if (btn.dataset.cmuComposerExpandState !== nextState) {
             btn.dataset.cmuComposerExpandState = nextState;
@@ -6743,6 +6766,7 @@ function cmuMain() {
                 collapseComposerInput({ immediate: true, scrollToEnd: false });
             }
             else if (!hasComposerExpandableContent(input)) {
+                if (CMU_DRAFT.composing) return;
                 compactComposerAfterSend(COMPOSER_EXPAND.target);
                 return;
             }
@@ -6761,7 +6785,7 @@ function cmuMain() {
         setComposerExpandButtonState(visible, false);
     }
     function scheduleComposerExpandSync() {
-        if (COMPOSER_EXPAND.raf || cmuUserNoteGuardActive())
+        if (COMPOSER_EXPAND.raf)
             return;
         COMPOSER_EXPAND.raf = requestAnimationFrame(syncComposerExpandState);
     }
@@ -6775,11 +6799,13 @@ function cmuMain() {
     function findComposerExpandButtonHost(input) {
         if (!(input instanceof HTMLElement))
             return null;
-        return input.closest('[data-cmu-theme-input-box], [data-sgb-input-box]')
-            || input.closest('div[class*="rounded-lg"][class*="border"]')
-            || input.closest('div[class*="rounded"][class*="border"]')
-            || input.closest('div[class*="rounded"]')
-            || input.parentElement;
+        const parent = input.parentElement;
+        if (!parent || parent.isContentEditable) return null;
+        return parent.closest('[data-cmu-theme-input-box], [data-sgb-input-box]')
+            || parent.closest('div[class*="rounded-lg"][class*="border"]')
+            || parent.closest('div[class*="rounded"][class*="border"]')
+            || parent.closest('div[class*="rounded"]')
+            || parent;
     }
     function clearComposerExpandButtonHost() {
         const host = COMPOSER_EXPAND.buttonHost;
@@ -7215,7 +7241,7 @@ function cmuMain() {
     }
     function scheduleCmuInputCounterSync(layout = true) {
         if (layout !== false) CMU_INPUT_COUNTER.layoutDirty = true;
-        if (CMU_INPUT_COUNTER.disposed || CMU_INPUT_COUNTER.updateFrame || cmuUserNoteGuardActive())
+        if (CMU_INPUT_COUNTER.disposed || CMU_INPUT_COUNTER.updateFrame)
             return;
         CMU_INPUT_COUNTER.updateFrame = requestAnimationFrame(renderCmuInputCounter);
     }
@@ -15006,7 +15032,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const d=chuDrawer;
         if(!settings.drawerSwitch || !shouldRun()){chuDrawerClear();return;}
         const norm=n=>(n?.textContent||'').replace(/\s+/g,'').trim();
-        const visible=n=>n?.isConnected&&!n.closest('[aria-hidden=true],[hidden],[data-state=closed]:not(button,a)')&&n.getClientRects().length>0;
+        const visible=n=>n?.isConnected&&!n.closest('[aria-hidden=true],[hidden],[data-state=closed]:not(button):not(a)')&&n.getClientRects().length>0;
         // Text nodes let us avoid inspecting every chat message or changing React text.
         const roots=new Set(document.querySelectorAll(d.areas));
         if (d.pending || Date.now()<d.lookUntil) {
@@ -15144,7 +15170,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const EXCLUDED = [
           CMU_ROUTER_OWNED_SELECTOR, '[id^="cmu-"]', '[data-cmu-stat-index]', '[data-cmu-room-stat-bar]',
           '[aria-modal="true"]', '[data-radix-menu-content]', '[data-stat-index]', '.markdown-body', '[aria-roledescription="carousel"]',
-          'aside', '[role="dialog"]', '[role="menu"]', '[role="listbox"]',
+          'aside', '[role="dialog"]', '[role="menu"]', '[role="listbox"]', '[data-cmu-sce-root]',
           '[data-radix-popper-content-wrapper]', '[data-message-group-id]', '.wrtn-markdown',
           '[data-sgb-codeblock]', '.wrtn-codeblock',
           '.__chat_input_textarea', '#sgb-bg-settings-modal', '#sgb-bg-settings-row',
@@ -15180,6 +15206,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
           if (isExcluded(el) || /^(MAIN|BODY|HTML)$/.test(el.tagName) || el.querySelector(CONTENT)) return false;
           const r = el.getBoundingClientRect();
           if (r.height < 24 || r.height > 144 || r.top < -180 || r.top > 220 || r.bottom > 300) return false;
+          // A shortcut picker can mount its tab row near the top of the
+          // screen before the editor has had a chance to mark its root.
+          const caption = (el.textContent || '').replace(/[\s\u200b-\u200d\ufeff]/g, '');
+          if (caption.includes('내단축어') && caption.includes('제작자단축어')) return false;
           const controls = Array.from(el.querySelectorAll(CONTROL))
             .filter(node => !isExcluded(node));
           return fitsHeader({
@@ -15813,8 +15843,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return;
         setEmptySendGuardButtonState(btn, false);
     }
-    function updateEmptySendGuardState() {
-        const btn = getSendButton();
+    function updateEmptySendGuardState(preview = false) {
+        const btn = getSendButton(preview);
         let input = null;
         if (btn) {
             if (cmuCachedSendPairBtn === btn && cmuCachedSendPairInput instanceof Element && cmuCachedSendPairInput.isConnected) {
@@ -15832,10 +15862,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             settings.emptySendGuard &&
             isChatRoomPath() &&
             isEmptyComposer(input));
-        document.querySelectorAll('.crack-ui-empty-send-blocked, button[data-crack-ui-empty-send-blocked="1"]').forEach(oldBtn => {
-            if (oldBtn !== btn || !blocked)
-                clearEmptySendGuardButton(oldBtn);
-        });
+        // Retain the full cleanup when settling or switching controls.
+        if (!preview || updateEmptySendGuardState.last !== btn) {
+            document.querySelectorAll('.crack-ui-empty-send-blocked, button[data-crack-ui-empty-send-blocked="1"]').forEach(oldBtn => {
+                if (oldBtn !== btn || !blocked) clearEmptySendGuardButton(oldBtn);
+            });
+            updateEmptySendGuardState.last = btn;
+        }
         if (!btn)
             return;
         setEmptySendGuardButtonState(btn, blocked);
@@ -15844,7 +15877,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (!scheduleEmptySendGuardUiUpdate._raf) {
             scheduleEmptySendGuardUiUpdate._raf = requestAnimationFrame(() => {
                 scheduleEmptySendGuardUiUpdate._raf = 0;
-                updateEmptySendGuardState();
+                updateEmptySendGuardState(true);
             });
         }
         clearTimeout(scheduleEmptySendGuardUiUpdate._settleTimer);
@@ -15996,12 +16029,17 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
             return cmuDraftNormalizeText(input.value || '');
         }
-        const blocks = Array.from(input.children || []).filter(el => /^(P|DIV|LI|BLOCKQUOTE)$/.test(el.tagName));
-        let text;
-        if (blocks.length)
-            text = blocks.map(cmuDraftNodeText).join('\n');
-        else
-            text = cmuDraftNodeText(input);
+        // Android may temporarily put a composing text node next to a paragraph.
+        // Preserve its order, without adding a break between inline fragments.
+        let text = '', seenBlock = false;
+        for (const node of Array.from(input.childNodes)) {
+            const block = /^(P|DIV|LI|BLOCKQUOTE)$/.test(node.tagName || '');
+            const part = cmuDraftNodeText(node);
+            if (!block && !part) continue;
+            if (block && seenBlock) text += '\n';
+            text += part;
+            if (block) seenBlock = true;
+        }
         text = cmuDraftNormalizeText(text);
         if (text.endsWith('\n'))
             text = text.slice(0, -1);
@@ -16082,7 +16120,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const textHash = cmuDraftHash(normalized);
         const pendingSend = !!pending;
         const current = cmuDraftLoad(roomId);
-        if (current && current.textHash === textHash && !!current.pendingSend === pendingSend) {
+        if (current && current.textHash === textHash && !!current.pendingSend === pendingSend &&
+            (!pendingSend || current.pendingAt === pending.at)) {
             CMU_DRAFT.lastSavedHash = textHash;
             return true;
         }
@@ -16130,7 +16169,18 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (!cmuDraftEnabled() || CMU_DRAFT.composing || CMU_DRAFT.restoring)
             return;
         clearTimeout(CMU_DRAFT.saveTimer);
-        CMU_DRAFT.saveTimer = setTimeout(() => cmuDraftSaveNow(reason), CMU_DRAFT_SAVE_DELAY_MS);
+        const input = CMU_DRAFT.input, room = CMU_DRAFT.roomId;
+        CMU_DRAFT.saveTimer = setTimeout(() => {
+            if (input !== CMU_DRAFT.input || !input?.isConnected || room !== CMU_DRAFT.roomId ||
+                CMU_DRAFT.composing || room !== cmuDraftRoomId()) return;
+            if (CMU_DRAFT.pending) {
+                const text = cmuDraftReadText(input);
+                if (cmuDraftIsBlank(text) || (!CMU_DRAFT.pending.sawComposerEmpty &&
+                    cmuDraftHash(text) === CMU_DRAFT.pending.textHash)) return;
+                cmuDraftClearPending('editing-continued');
+            }
+            cmuDraftSaveNow(reason, { input, roomId: room, keepBlank: reason === 'partial-input' });
+        }, CMU_DRAFT_SAVE_DELAY_MS);
     }
     function cmuDraftFlush(reason = 'flush') {
         clearTimeout(CMU_DRAFT.saveTimer);
@@ -16138,9 +16188,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return;
         const text = cmuDraftReadText(CMU_DRAFT.input);
         if (!cmuDraftIsBlank(text)) {
+            if (CMU_DRAFT.pending && (CMU_DRAFT.pending.sawComposerEmpty ||
+                cmuDraftHash(text) !== CMU_DRAFT.pending.textHash))
+                cmuDraftClearPending('flush-after-edit');
             cmuDraftWrite(CMU_DRAFT.roomId, text, reason, CMU_DRAFT.pending);
         }
-        else if (!CMU_DRAFT.pending) {
+        else if (!CMU_DRAFT.pending && !CMU_DRAFT.composing) {
             cmuDraftDelete(CMU_DRAFT.roomId, `blank:${reason}`);
         }
     }
@@ -16170,85 +16223,82 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             input.dispatchEvent(new Event('input', { bubbles: true }));
         }
     }
-    async function cmuDraftApplyText(input, text) {
-        if (!(input instanceof Element) || !input.isConnected || !isChatInputElement(input) || !cmuDraftIsBlank(cmuDraftReadText(input)))
-            return false;
-        if (cmuUserNoteGuardActive())
-            return false;
+    function cmuDraftCanRestore(input, room, token) {
+        return token === CMU_DRAFT.restoreToken && !CMU_DRAFT.composing &&
+            CMU_DRAFT.roomId === room && CMU_DRAFT.input === input && input?.isConnected &&
+            cmuDraftEnabled() && cmuDraftRoomId() === room && isChatInputElement(input) && !cmuUserNoteGuardActive();
+    }
+    function cmuDraftVacant(input) {
+        // Do not select the contents of a live composition, even if formatted
+        // draft serialization sees an empty paragraph or only a placeholder.
+        const raw = /^(INPUT|TEXTAREA)$/.test(input.tagName) ? input.value : input.textContent;
+        return cmuDraftIsBlank(raw) && cmuDraftIsBlank(cmuDraftReadText(input));
+    }
+    async function cmuDraftApplyText(input, text, room, token) {
+        const current = () => cmuDraftCanRestore(input, room, token);
+        if (!current() || !cmuDraftVacant(input)) return false;
         const normalized = cmuDraftNormalizeText(text);
-        const wantedHash = cmuDraftHash(normalized);
         const previousActive = document.activeElement;
-        CMU_DRAFT.restoring = true;
+        if (previousActive !== input && (previousActive?.isContentEditable ||
+            /^(INPUT|TEXTAREA|SELECT)$/.test(previousActive?.tagName))) return false;
+        const field = /^(TEXTAREA|INPUT)$/.test(input.tagName);
+        const matches = () => current() && cmuDraftReadText(input) === normalized;
+        // No asynchronous caret/focus writes. Suppress only our own synchronous
+        // insertion events, including a trusted input fired by execCommand.
         try {
-            if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
+            if (!field) {
+                input.focus({ preventScroll: true });
+                if (!current() || document.activeElement !== input || !cmuDraftVacant(input)) return false;
+            }
+            CMU_DRAFT.restoring = true;
+            if (field) {
                 const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
                 const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                if (setter)
-                    setter.call(input, normalized);
-                else
-                    input.value = normalized;
+                if (setter) setter.call(input, normalized);
+                else input.value = normalized;
                 cmuDraftDispatchInput(input, normalized);
-            }
-            else {
-                let inserted = false;
+            } else {
                 try {
-                    if (cmuUserNoteGuardActive())
-                        return false;
-                    input.focus({ preventScroll: true });
                     const range = document.createRange();
                     range.selectNodeContents(input);
                     const selection = window.getSelection();
                     selection.removeAllRanges();
                     selection.addRange(range);
-                    inserted = !!document.execCommand?.('insertText', false, normalized);
-                }
-                catch (_) { }
-                if (!inserted || cmuDraftIsBlank(cmuDraftReadText(input))) {
+                    if (current() && document.activeElement === input && cmuDraftVacant(input))
+                        document.execCommand?.('insertText', false, normalized);
+                } catch (_) { }
+                // Some engines insert correctly but return false. Never replace
+                // partially committed native text just because the call failed.
+                if (current() && document.activeElement === input && cmuDraftVacant(input)) {
                     cmuDraftRestoreDomFallback(input, normalized);
                     cmuDraftDispatchInput(input, normalized);
                 }
             }
-            await new Promise(resolve => setTimeout(resolve, 80));
-            if (!input.isConnected || cmuDraftHash(cmuDraftReadText(input)) !== wantedHash)
-                return false;
-            await new Promise(resolve => setTimeout(resolve, 180));
-            if (!input.isConnected || cmuDraftHash(cmuDraftReadText(input)) !== wantedHash)
-                return false;
-            if (cmuUserNoteGuardActive())
-                return false;
-            try {
-                if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
-                    const len = input.value.length;
-                    input.setSelectionRange?.(len, len);
-                }
-                else {
-                    const range = document.createRange();
-                    range.selectNodeContents(input);
-                    range.collapse(false);
+            if (matches()) try {
+                if (field) input.setSelectionRange?.(input.value.length, input.value.length);
+                else if (document.activeElement === input) {
                     const selection = window.getSelection();
-                    selection.removeAllRanges();
-                    selection.addRange(range);
+                    if (selection && !input.contains(selection.focusNode))
+                        selection.collapse?.(input, input.childNodes.length);
                 }
-            }
-            catch (_) { }
-            return true;
+            } catch (_) { }
         }
         finally {
-            const userNoteOpen = cmuUserNoteGuardActive();
-            if (!userNoteOpen && previousActive instanceof HTMLElement && previousActive !== input && previousActive.isConnected) {
+            CMU_DRAFT.restoring = false;
+            if (!field && previousActive !== input && document.activeElement === input && current()) {
                 try {
-                    previousActive.focus({ preventScroll: true });
-                }
-                catch (_) { }
+                    if (previousActive instanceof HTMLElement && previousActive.isConnected &&
+                        previousActive !== document.body && previousActive !== document.documentElement)
+                        previousActive.focus({ preventScroll: true });
+                    else input.blur();
+                } catch (_) { }
             }
-            else if (!userNoteOpen && previousActive !== input && input instanceof HTMLElement) {
-                try {
-                    input.blur();
-                }
-                catch (_) { }
-            }
-            setTimeout(() => { CMU_DRAFT.restoring = false; }, 120);
         }
+        for (const delay of [80, 180]) {
+            await new Promise(resolve => setTimeout(resolve, delay));
+            if (!matches()) return false;
+        }
+        return true;
     }
     function cmuDraftMessageTimeMs(msg) {
         const values = [msg?.createdAt, msg?.created_at, msg?.timestamp, msg?.sentAt, msg?.message?.createdAt];
@@ -16310,7 +16360,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (token !== CMU_DRAFT.verifyToken || CMU_DRAFT.pending !== pending)
                 return;
             if (confirmed) {
-                cmuDraftDelete(pending.roomId, 'send-confirmed');
+                const stored = cmuDraftLoad(pending.roomId);
+                if (stored?.pendingSend && stored.textHash === pending.textHash && stored.pendingAt === pending.at)
+                    cmuDraftDelete(pending.roomId, 'send-confirmed');
                 cmuDraftClearPending('send-confirmed');
                 onDone?.(true);
                 return;
@@ -16363,7 +16415,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         for (const wait of [0, 650]) {
             if (wait)
                 await new Promise(resolve => setTimeout(resolve, wait));
-            if (token !== CMU_DRAFT.restoreToken || CMU_DRAFT.roomId !== roomId || CMU_DRAFT.input !== input)
+            if (!cmuDraftCanRestore(input, roomId, token) || !cmuDraftVacant(input))
                 return null;
             try {
                 confirmed = await cmuDraftIsPendingConfirmed(pending);
@@ -16372,8 +16424,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             catch (_) { }
         }
-        if (token !== CMU_DRAFT.restoreToken || CMU_DRAFT.roomId !== roomId || CMU_DRAFT.input !== input)
+        if (!cmuDraftCanRestore(input, roomId, token) || !cmuDraftVacant(input))
             return null;
+        const stored = cmuDraftLoad(roomId);
+        if (!stored?.pendingSend || stored.text !== draft.text || stored.updatedAt !== draft.updatedAt) return null;
         if (confirmed) {
             cmuDraftDelete(roomId, 'stored-send-confirmed');
             return null;
@@ -16396,7 +16450,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 return false;
             if (CMU_DRAFT.restoredInput === input)
                 return true;
-            if (!cmuDraftIsBlank(cmuDraftReadText(input))) {
+            if (CMU_DRAFT.restoreAttemptedInput === input || !cmuDraftCanRestore(input, roomId, token)) return false;
+            if (!cmuDraftVacant(input)) {
                 CMU_DRAFT.restoreAttemptedInput = input;
                 return false;
             }
@@ -16414,7 +16469,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 return false;
             if (cmuUserNoteGuardActive())
                 return false;
-            const ok = await cmuDraftApplyText(input, draft.text);
+            const ok = await cmuDraftApplyText(input, draft.text, roomId, token);
             if (ok && token === CMU_DRAFT.restoreToken) {
                 CMU_DRAFT.restoredInput = input;
                 CMU_DRAFT.restoreAttemptedInput = input;
@@ -16450,6 +16505,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (CMU_DRAFT.roomId !== newRoomId) {
                 cmuDraftFlush('route-change');
                 cmuDraftClearPending('route-change');
+                CMU_DRAFT.composing = false;
                 CMU_DRAFT.roomId = newRoomId;
                 CMU_DRAFT.input = null;
                 CMU_DRAFT.restoredInput = null;
@@ -16463,12 +16519,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!(input instanceof Element))
                 return;
             if (CMU_DRAFT.input !== input) {
+                CMU_DRAFT.composing = false;
                 CMU_DRAFT.input = input;
                 CMU_DRAFT.restoredInput = null;
                 CMU_DRAFT.restoreAttemptedInput = null;
                 cmuDraftScheduleRestore();
             }
-            else if (!CMU_DRAFT.restoredInput && CMU_DRAFT.restoreAttemptedInput !== input) {
+            else if (!CMU_DRAFT.restoreBusy && !CMU_DRAFT.restoredInput && CMU_DRAFT.restoreAttemptedInput !== input) {
                 cmuDraftScheduleRestore();
             }
         }, 40);
@@ -16490,25 +16547,58 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return;
         CMU_DRAFT.installed = true;
         cmuDraftCleanupOld();
-        cmuListen(document, 'compositionstart', e => {
-            if (isChatInputElement(e.target))
-                CMU_DRAFT.composing = true;
+        function userEdit(input) {
+            if (CMU_DRAFT.restoreAttemptedInput !== input || CMU_DRAFT.restoreBusy)
+                CMU_DRAFT.restoreToken += 1;
+            if (CMU_DRAFT.input !== input) CMU_DRAFT.composing = false;
+            CMU_DRAFT.input = input;
+            CMU_DRAFT.restoreAttemptedInput = input;
+        }
+        cmuListen(document, 'beforeinput', e => {
+            if (CMU_DRAFT.restoring || (!CMU_DRAFT.restoreBusy && CMU_DRAFT.restoreAttemptedInput === e.target)) return;
+            if (isChatInputElement(e.target)) userEdit(getEditableTarget(e.target));
         }, true);
-        cmuListen(document, 'compositionend', e => {
-            if (!isChatInputElement(e.target))
-                return;
+        cmuListen(document, 'compositionstart', e => {
+            if (!isChatInputElement(e.target)) return;
+            userEdit(getEditableTarget(e.target));
+            clearTimeout(CMU_DRAFT.saveTimer);
+            CMU_DRAFT.composing = true;
+        }, true);
+        function finishComposition(input) {
             CMU_DRAFT.composing = false;
-            CMU_DRAFT.input = getEditableTarget(e.target);
-            cmuDraftScheduleSave('composition-end');
+            if (input?.isConnected && isChatInputElement(input)) {
+                userEdit(input);
+                if (CMU_DRAFT.pending) {
+                    const text = cmuDraftReadText(input);
+                    if (!cmuDraftIsBlank(text) && (CMU_DRAFT.pending.sawComposerEmpty ||
+                        cmuDraftHash(text) !== CMU_DRAFT.pending.textHash))
+                        cmuDraftClearPending('composed-after-send');
+                }
+                cmuDraftScheduleSave('composition-end');
+            }
+        }
+        cmuListen(document, 'compositionend', e => {
+            const input = getEditableTarget(e.target);
+            if (input === CMU_DRAFT.input || isChatInputElement(input)) finishComposition(input);
+        }, true);
+        cmuListen(document, 'focusout', e => {
+            if (CMU_DRAFT.composing && e.target === CMU_DRAFT.input) finishComposition(e.target);
         }, true);
         cmuListen(document, 'input', e => {
+            if (CMU_DRAFT.restoring && !e.isComposing) return;
             const input = getEditableTarget(e.target);
             if (!(input instanceof Element) || !isChatInputElement(input))
                 return;
-            CMU_DRAFT.input = input;
-            CMU_DRAFT.restoreAttemptedInput = input;
-            if (!settings.draftAutoSave || CMU_DRAFT.restoring || CMU_DRAFT.composing)
+            userEdit(input);
+            if (!settings.draftAutoSave || CMU_DRAFT.composing)
                 return;
+            if (e.isComposing) {
+                // Some mobile editors omit compositionstart. Retain a trailing
+                // save but never delete the last draft on an interim blank.
+                clearTimeout(CMU_DRAFT.saveTimer);
+                if (!cmuDraftVacant(input)) cmuDraftScheduleSave('partial-input');
+                return;
+            }
             const text = cmuDraftReadText(input);
             if (CMU_DRAFT.pending) {
                 if (cmuDraftIsBlank(text)) {
@@ -16586,7 +16676,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (input === cmuCachedChatInput && cmuCachedComposerShell?.isConnected && cmuCachedComposerShell.contains(input))
             return cmuCachedComposerShell;
         const shell = input.closest('form') ||
-            input.closest('div.flex.flex-col.rounded-lg.border, div.rounded-lg.border.bg-background') ||
+            input.parentElement?.closest('div.flex.flex-col.rounded-lg.border, div.rounded-lg.border.bg-background') ||
             input.parentElement;
         if (input === cmuCachedChatInput && shell instanceof Element)
             cmuCachedComposerShell = shell;
@@ -20513,7 +20603,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!shouldRun() || getChatId() !== chatId)
                 return;
             const currentInput = findChatInput();
-            if (!force && currentInput instanceof HTMLElement && !isEmptyComposer())
+            if (CMU_DRAFT.composing || (!force && currentInput instanceof HTMLElement && !isEmptyComposer()))
                 return;
             const candidates = new Set();
             if (previousTarget instanceof HTMLElement && previousTarget.isConnected)
@@ -20565,7 +20655,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (done) return;
             if (!shouldRun() || getChatId() !== chatId || probeId !== composerEnterSendProbeId) { cleanup(); return; }
             const input = findChatInput();
-            if (input instanceof HTMLElement && !getInputText(input)) {
+            if (input instanceof HTMLElement && !CMU_DRAFT.composing && !getInputText(input)) {
                 cleanup(); compactComposerAfterSend(previousTarget); startDashboardGenerationSession();
                 CMU_READING.beginOutput(chatId, true);
             }
@@ -20588,11 +20678,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
     }, true);
     cmuListen(document, 'keydown', (e) => {
-        if (isCmuProtectedEditorTarget(e.target))
-            return;
-        if (!isChatRoomPath())
-            return;
         if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229)
+            return;
+        if (!isChatRoomPath() || isCmuProtectedEditorTarget(e.target))
             return;
         const input = e.target?.closest?.('textarea, [contenteditable="true"]');
         if (!input || !isChatInputElement(input) || isEmptyComposer())
@@ -22550,9 +22638,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return;
         document.documentElement.dataset.cmuAnswerCostBound = '1';
         cmuListen(document, 'keydown', event => {
-            if (isCmuProtectedEditorTarget(event.target))
+            if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229)
                 return;
-            if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing)
+            if (isCmuProtectedEditorTarget(event.target))
                 return;
             const input = event.target?.closest?.('textarea[placeholder*="메시지"], textarea[aria-label*="메시지"], [contenteditable="true"]');
             if (input && isChatInputElement(input))
@@ -23420,8 +23508,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     function cmiNativeUiModeRowFor(el) {
         let node = el instanceof Element ? el : null;
         for (let i = 0; node && i < 6; i += 1, node = node.parentElement) {
+            // Avoid normalizing the entire chat for an unrelated attribute.
+            if (!node.querySelector?.('button[role="checkbox"]')) continue;
             const text = cmiCompactUiText(node.textContent || '');
-            if ((text.includes('소설형UI') || text.includes('채팅형UI')) && node.querySelector?.('button[role="checkbox"]'))
+            if (text.includes('소설형UI') || text.includes('채팅형UI'))
                 return node;
         }
         return null;
@@ -24453,7 +24543,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         (node.matches(CONTROLS) || node.querySelector(CONTROLS))))) queue(group);
                 for (const node of record.addedNodes) scan(node);
             }
-            if (records.some(record => record.removedNodes.length))
+            if (records.some(record => [...record.removedNodes].some(node => node.nodeType === 1 &&
+                (managed.has(node) || node.matches(GROUP) || node.querySelector(GROUP)))))
                 for (const group of managed) if (!group.isConnected) unmount(group);
             if (flow?.phase === 'menu') {
                 if (!flow.menuMutations) flow.menuMutations = { added: false, removed: false };
@@ -27323,6 +27414,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         bindEmptySendGuard();
         cmuDraftSync();
         bindComposerExpandFeature();
+        // Bind the overflow observer explicitly. A self-owned button no longer
+        // triggers native-control discovery when it first appears.
+        scheduleComposerExpandSync();
         scheduleCmuInputCounterSync();
         ensureSettingsPanelSilent();
         ensureTopRevealZone();
@@ -27360,7 +27454,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (!late)
             scheduleBadgeScan();
     }
-    const CMU_SELF_SELECTOR = `[data-cmu-addon-ui], .cpn-ui, .cpn-badge, #cpn-host, #${ID.panel}, #${ID.toolbarWrapper}, #${ID.topZone}, #${ID.leftMenuZone}, #${ID.rightMenuZone}, #${ID.menuSwipeZone}, #${ID.toast}, #${ID.dashboard}, #${ID.dashboardSidebar}, #${ID.logCaptureBar}, #${ID.logCapturePreview}, #${ID.inputCounterWrap}, #chud-info-menu, #chud-side-menu, #igx-live-popup,  .cmi-model-badge, .cmi-model-slot, .cac-answer-cost, #cmu-message-select-copy, .cmu-message-badge, .cmu-user-badge-row, .cmu-sce-ui, #cerc-panel, [data-cerc-trigger], #ciw-toolbar-wrapper, #ciw-selection-bar, #ciw-settings-overlay, #ciw-toast, #crack-selection-text-counter-popup`;
+    const CMU_SELF_SELECTOR = `#${ID.composerExpandButton}, [data-cmu-addon-ui], .cpn-ui, .cpn-badge, #cpn-host, #${ID.panel}, #${ID.toolbarWrapper}, #${ID.topZone}, #${ID.leftMenuZone}, #${ID.rightMenuZone}, #${ID.menuSwipeZone}, #${ID.toast}, #${ID.dashboard}, #${ID.dashboardSidebar}, #${ID.logCaptureBar}, #${ID.logCapturePreview}, #${ID.inputCounterWrap}, #chud-info-menu, #chud-side-menu, #igx-live-popup,  .cmi-model-badge, .cmi-model-slot, .cac-answer-cost, #cmu-message-select-copy, .cmu-message-badge, .cmu-user-badge-row, .cmu-sce-ui, #cerc-panel, [data-cerc-trigger], #ciw-toolbar-wrapper, #ciw-selection-bar, #ciw-settings-overlay, #ciw-toast, #crack-selection-text-counter-popup`;
     function isSelfMutation(m) {
         const el = m.target instanceof Element ? m.target : m.target?.parentElement;
         return !!el?.closest?.(CMU_SELF_SELECTOR);
@@ -27637,6 +27731,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         return true;
     }
     function cmuUnwrapQuoteNode(node) {
+        if (node.isContentEditable || node.parentElement?.isContentEditable) return;
         const text = document.createTextNode(node.textContent || '');
         cmuExpectChildChange(node.parentNode, [text], [node]);
         node.replaceWith(text);
@@ -27765,11 +27860,35 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 CMU_DOM_WATCH.themeObserver.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
         }
     }
+    // Writing the native draft count often replaces a text node, sometimes
+    // its plain span too. A numeric replacement cannot add a model menu or
+    // a header. Keep controls, mixed records and real chat changes observable.
+    function cmuCountReplacement(m) {
+        if (m.type !== 'childList' || m.addedNodes.length !== 1 || m.removedNodes.length !== 1) return false;
+        const next = m.addedNodes[0], prev = m.removedNodes[0];
+        if (next.nodeType !== prev.nodeType || (next.nodeType !== 3 && next.nodeName !== 'SPAN')) return false;
+        const editor = cmuCachedChatInput;
+        if (!editor?.isConnected || !editor.contains(document.activeElement) || !m.target.closest ||
+            !editor.closest('form')?.contains(m.target) || m.target.closest(
+                'button,a,label,[role],[contenteditable],textarea,input,[data-message-group-id],.wrtn-markdown')) return false;
+        if (next.nodeType === 1) {
+            if (prev.nodeName !== 'SPAN' || next.childElementCount || prev.childElementCount ||
+                next.attributes.length !== prev.attributes.length || next.matches('[role],[tabindex],[contenteditable],[aria-live],[data-state]') ||
+                [...next.attributes].some(a => prev.getAttribute(a.name) !== a.value)) return false;
+        }
+        const numeric = n => n.childNodes.length <= 1 && n.textContent.length <= 30 &&
+            /^\s*[\d,]+\s*(?:\/\s*[\d,]+)?\s*자?\s*$/.test(n.textContent);
+        return numeric(next) && numeric(prev);
+    }
     function startBootObserver() {
         bootObserver?.disconnect();
         if (!document.body)
             return;
         bootObserver = new MutationObserver(mutations => {
+            if (!document.hidden && cmuCachedChatInput?.isConnected) {
+                mutations = mutations.filter(m => !cmuCountReplacement(m));
+                if (!mutations.length) return;
+            }
             CMU_ADDONS.modelHider?.handleMutations(mutations);
             if (document.hidden) {
                 CMU_DOM_ROUTER.fullResume = true;
@@ -28162,6 +28281,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         return segs;
     }
     function wrapCmuQuoteTextNode(textNode) {
+        if (textNode.parentElement?.isContentEditable) return;
         const value = textNode.nodeValue || '';
         if (!CMU_QUOTE_CHAR_RE.test(value))
             return;
@@ -28250,6 +28370,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 }
                 const firstConnected = insertedNodes.find(node => node?.isConnected && node.parentNode);
                 const parent = firstConnected?.parentNode || originalNode.parentNode;
+                if (parent?.isContentEditable || insertedNodes.some(node => node.parentElement?.isContentEditable)) continue;
                 if (parent && !originalNode.isConnected) {
                     cmuExpectChildChange(parent, [originalNode], []);
                     parent.insertBefore(originalNode, firstConnected || null);
@@ -28452,7 +28573,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (!node.nodeValue || !CMU_QUOTE_CHAR_RE.test(node.nodeValue))
                         return NodeFilter.FILTER_REJECT;
                     const parent = node.parentElement;
-                    if (!parent || parent.closest('[data-cmu-theme-quote], [data-sgb-quote], [data-cmu-theme-codeblock], [data-sgb-codeblock], [data-cmu-theme-codeblock-body], [data-sgb-codeblock-body], .wrtn-codeblock, [class*="codeblock"], code, pre, .not-wrtn-markdown'))
+                    if (!parent || parent.isContentEditable || parent.closest('[data-cmu-theme-quote], [data-sgb-quote], [data-cmu-theme-codeblock], [data-sgb-codeblock], [data-cmu-theme-codeblock-body], [data-sgb-codeblock-body], .wrtn-codeblock, [class*="codeblock"], code, pre, .not-wrtn-markdown'))
                         return NodeFilter.FILTER_REJECT;
                     return NodeFilter.FILTER_ACCEPT;
                 }
@@ -29753,6 +29874,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             S.timer = 0; if (!allowed()) return;
             if (S.editing && route() !== S.route) leave();
             if (S.root && visible(S.root)) {
+                S.discoverUntil = 0;
                 if (!S.entry?.isConnected || !S.root.contains(S.entry) || (S.editing && !S.bar?.isConnected)) {
                     const found = inspectRoot(S.root) || findRoot();
                     if (found) installAt(found);
@@ -29767,7 +29889,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             if (S.busy) return;
             const found = findRoot();
-            if (found) installAt(found);
+            if (found) { S.discoverUntil = 0; installAt(found); }
             else if (S.root) { leave(); releaseFit(); if (!S.root.isConnected) detachRoot(); }
             if (!found && Date.now() < S.discoverUntil) queueScan(120);
         }
@@ -29781,10 +29903,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (m.type === 'attributes' && L.observed.includes(m.target) && !S.root?.contains(m.target)) queueFit();
                 if (S.root && (!S.entry?.isConnected || (S.editing && !S.bar?.isConnected))) { queueScan(); return; }
                 if (own(m.target)) continue;
+                if (!S.root && elOf(m.target)?.closest(EXCLUDE)) continue;
+                if (!S.root && elOf(m.target)?.closest('textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"]') &&
+                    ![...m.addedNodes].some(node => node.nodeType === 1 && /단\s*축\s*어/.test(node.textContent))) continue;
                 if (m.type === 'attributes' && /^(class|style)$/.test(m.attributeName) &&
                     S.root?.contains(m.target) && m.target !== S.root) continue;
                 if (m.type === 'attributes' && (!S.root || !visible(S.root))) {
-                    const text = compact(m.target.textContent);
+                    const raw = m.target.textContent;
+                    if (!raw?.includes('단')) continue;
+                    const text = compact(raw);
                     if (text.length < 24000 && /내단축어|제작자단축어|단축어추가/.test(text)) { queueScan(); return; }
                 }
                 const changed = [...m.addedNodes, ...m.removedNodes];
@@ -29793,7 +29920,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 for (const node of m.addedNodes) {
                     const el = elOf(node);
                     if (!el || el.closest(EXCLUDE) || own(el)) continue;
-                    const text = compact(el.textContent);
+                    const raw = el.textContent;
+                    if (!raw?.includes('단')) continue;
+                    const text = compact(raw);
                     if (text.length < 24000 && /내단축어|제작자단축어|단축어추가/.test(text)) { queueScan(); return; }
                 }
             }
@@ -29850,7 +29979,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             S.observer.observe(document.body || document.documentElement, { childList:true, subtree:true, attributes:true, attributeFilter:['aria-selected','aria-hidden','aria-expanded','hidden','data-state','class','style'] });
             const discover = () => { S.discoverUntil = Date.now() + 3500; queueScan(0); };
             const isEditor = target => !!target?.closest('textarea,input,[contenteditable]:not([contenteditable="false"])');
-            listen(document, 'input', e => { if (isEditor(elOf(e.target))) discover(); }, true);
+            listen(document, 'input', e => {
+                const target = elOf(e.target);
+                if (!isEditor(target)) return;
+                // Android soft keyboards may omit keyup and paste may omit data.
+                // An open list still receives native search/row updates through
+                // its observer. Do not restart popup discovery for ordinary IME.
+                const editor = target.closest('textarea,input,[contenteditable]:not([contenteditable="false"])');
+                if (typeof e.data === 'string' && /[/／]/.test(e.data)) {
+                    discover();
+                } else if (e.data == null && !e.isComposing && /^[\s\u200b\ufeff]*[/／]/.test(composerText(editor))) {
+                    discover();
+                } else if (!S.root && S.discoverUntil && !/[/／]/.test(composerText(editor))) {
+                    S.discoverUntil = 0;
+                }
+            }, true);
             listen(window, 'resize', queueFit);
             if (window.visualViewport) {
                 listen(window.visualViewport, 'resize', queueFit);
@@ -30412,7 +30555,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const input = options.composer?.(), view = viewport(), raw = window.visualViewport;
             const context = S.host ? { host: S.host, box: S.box } : input && findContext(input);
             const t = S.transcript || (input && findTranscript(input));
-            const nodes = chatMain(input) ? messages(chatMain(input)) : [];
+            const cached = stage !== 'diagnostic-copy' && t === S.transcript && t?.lastObserved?.isConnected &&
+                !t.dirty && t.main === chatMain(input) && t.lastCount != null;
+            const nodes = !cached && chatMain(input) ? messages(chatMain(input)) : [];
             const ancestors = [];
             for (let node = context?.host?.parentElement; node && ancestors.length < 6; node = node.parentElement)
                 ancestors.push(diagnosticNode(node));
@@ -30428,10 +30573,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 mode: S.nativeFit ? 'native-resize' : S.dock ? 'top-layer' : S.applied ? 'translate' : 'native',
                 nativeAdjustment: S.nativeFit && context ? nativeAdjustment(view, context) : null,
                 input: diagnosticNode(input), box: diagnosticNode(context?.box), host: diagnosticNode(context?.host), ancestors,
-                conversation: { found: !!t, count: nodes.length, reverse: t?.reverse, follow: S.transcript?.follow,
+                conversation: { found: !!t, count: cached ? t.lastCount : nodes.length, reverse: t?.reverse, follow: S.transcript?.follow,
                     reason: S.transcript?.followReason || S.beforeKeyboard?.reason,
                     beforeFollow: S.beforeKeyboard?.follow, target: S.transcript?.end,
-                    port: diagnosticNode(t?.port), last: diagnosticNode(latestMessage(nodes)) } };
+                    port: diagnosticNode(t?.port), last: diagnosticNode(cached ? t.lastObserved : latestMessage(nodes)) } };
         }
         function recordDiagnostic(stage, baseline = false) {
             const now = performance.now();
@@ -30557,7 +30702,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function latestMessage(nodes) {
             // The real list can use column-reverse. DOM lastChild is not necessarily latest.
-            return nodes.reduce((last, node) => !last || node.getBoundingClientRect().bottom > last.getBoundingClientRect().bottom ? node : last, null);
+            let last = null, bottom = -Infinity;
+            for (const node of nodes) {
+                const y = node.getBoundingClientRect().bottom;
+                if (y > bottom) { bottom = y; last = node; }
+            }
+            return last;
         }
         function findTranscript(input) {
             const main = chatMain(input);
@@ -30582,11 +30732,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function transcriptTop(t) { return t.document ? viewport().top : t.port.getBoundingClientRect().top; }
         function readAnchor(t) {
-            const top = Math.max(viewport().top, transcriptTop(t));
-            const nodes = messages(t.main).filter(node => t.document || t.port.contains(node));
-            const node = nodes.filter(node => node.getBoundingClientRect().bottom > top + 2)
-                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
-            return node ? { node, top: node.getBoundingClientRect().top - transcriptTop(t),
+            const origin = transcriptTop(t), top = Math.max(viewport().top, origin);
+            let node = null, y = Infinity;
+            for (const candidate of messages(t.main)) {
+                if (!t.document && !t.port.contains(candidate)) continue;
+                const r = candidate.getBoundingClientRect();
+                if (r.bottom > top + 2 && r.top < y) { node = candidate; y = r.top; }
+            }
+            return node ? { node, top: y - origin,
                 group: node.closest('[data-message-group-id]')?.getAttribute('data-message-group-id') } : null;
         }
         function captureTranscript(input) {
@@ -30805,7 +30958,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             const anchor = !t.follow ? t.anchor?.node?.isConnected ? t.anchor : readAnchor(t) : null;
             t.end = end;
-            const last = !t.dirty && t.lastObserved?.isConnected ? t.lastObserved : latestMessage(messages(t.main));
+            let last = t.lastObserved;
+            if (t.dirty || !last?.isConnected) {
+                const nodes = messages(t.main);
+                last = latestMessage(nodes);
+                t.lastCount = nodes.length;
+            }
             t.dirty = false;
             if (t.resize && last !== t.lastObserved) {
                 if (t.lastObserved) t.resize.unobserve(t.lastObserved);
@@ -41156,7 +41314,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41812_BOOT_PENDING__;
+        delete page.__CMU_41813_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

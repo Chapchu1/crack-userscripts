@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.12 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.13 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.135 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,12 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 22일 모바일 유틸 4.18.13 한글 입력 중 버벅임 완화
+
+- 한글을 조합할 때 단축어 창과 화면 모드를 찾기 위해 대화 전체를 반복 검사하던 작업을 줄였습니다. 슬래시 입력, 단축어 버튼과 뒤늦게 열리는 목록은 계속 감지합니다.
+- 한글 조합을 시작하면 지연된 초안 복원을 중단합니다. 조합 도중 글이 잠시 비어도 저장된 글을 지우거나 입력창을 접지 않도록 보호하고, 복원 후 커서를 다시 움직이던 처리를 없앴습니다.
+- 글자 수가 바뀔 때 나타나는 불필요한 화면 갱신을 줄이고 입력창이 커질 때 읽던 위치와 진단 정보를 더 적은 측정으로 확인합니다. 전송과 유저노트 보호, 기존 키보드 설정을 유지합니다.
 
 ## 2026년 12월 21일 모바일 유틸 4.18.12 키보드를 다시 열 때의 아래 여백
 
