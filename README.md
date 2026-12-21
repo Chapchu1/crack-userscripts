@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.4 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.135 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,11 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 21일 모바일 유틸 4.18.4 입력창 오른쪽 터치
+
+- 긴 글을 쓸 때 입력창 오른쪽에 투명한 상자가 겹쳐 터치를 가로채는 문제를 수정했습니다. 누른 줄에서 브라우저가 직접 커서를 놓을 수 있게 했습니다.
+- 같은 상자에 있는 다른 버튼과 메뉴, 기존 화살표 표시 설정을 유지합니다. 화면 크기나 입력창이 바뀌면 겹침을 다시 확인합니다.
 
 ## 2026년 12월 20일 위시 RP 0.5.135 정리 보류 안내
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.3
+// @version      4.18.4
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.3' || page.__CMU_4183_BOOT_PENDING__) return;
-    page.__CMU_4183_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.4' || page.__CMU_4184_BOOT_PENDING__) return;
+    page.__CMU_4184_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.3';
+    const VERSION = '4.18.4';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -5923,6 +5923,139 @@ function cmuMain() {
             'aria-controls','data-state','data-action','class','style'];
         const interactiveLayer='[role]:not([role="presentation"]):not([role="none"]),[tabindex],[contenteditable],'+
             '[onclick],[aria-haspopup],[aria-expanded],[aria-controls],[data-state="open"],[data-action]';
+        // A floating arrow can share a container with a live control, or leave
+        // an empty hit box behind. Keep the first real pointerdown in the editor:
+        // focus() or click() after a tap loses line selection and IME gestures.
+        const draftEdge=(()=>{
+            const pass=new Set(), live=new Set();
+            const protect=skip+',button,a,input,textarea,select,label,summary,dialog,iframe,video,audio,'+
+                '[contenteditable],[popover],[aria-modal=true],[aria-haspopup],[aria-expanded],[aria-controls],'+
+                '[onclick],[data-action],[data-state=open],[data-model],[data-cmu-composer-button],'+
+                '[data-cmu-native-tool],[data-cmu-toolbar-button],[data-cmu-himb-target],'+
+                '[role=button],[role=link],[role=menuitem],[role=slider],[role=option],[role=toolbar]';
+            const editorSelector='textarea,[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]';
+            let frame=0, resize=null, observer=null, editor=null;
+            function release(){
+                for(const node of live)node.removeAttribute('data-cmu-draft-live');
+                for(const node of pass)node.removeAttribute('data-cmu-draft-pass');
+                pass.clear();live.clear();
+            }
+            function reset(){
+                if(frame)cancelAnimationFrame(frame);
+                frame=0;
+                observer?.disconnect();resize?.disconnect();editor=null;
+                release();
+            }
+            function queue(){
+                if(editor&&!frame&&!document.hidden)frame=requestAnimationFrame(inspect);
+            }
+            function bind(){
+                if(!draft?.isConnected||!shell?.contains(draft)||!document.elementsFromPoint||settings.enabled===false)return;
+                const next=draft.matches(editorSelector)?draft:draft.querySelector(editorSelector);
+                if(editor===next)return;
+                reset();
+                editor=next;
+                if(!editor)return;
+                if(typeof ResizeObserver==='function'){
+                    if(!resize)resize=cmuSharedResizeClient(queue);
+                    resize.observe(shell);resize.observe(editor);
+                }
+                if(!observer&&typeof MutationObserver==='function')observer=new MutationObserver(queue);
+                queue();
+            }
+            function prune(){
+                if(editor&&(!editor.isConnected||!draft?.contains(editor))){reset();bind();return;}
+                for(const el of pass)if(!el.isConnected){queue();break;}
+            }
+            function added(node){
+                if(draft?.contains(node)){
+                    if(!editor?.isConnected||!draft.contains(editor))bind();
+                    return;
+                }
+                if(!node.closest?.(skip)&&(node===document||shell?.contains(node)||node.matches?.('div,span,i')))queue();
+            }
+            function passive(node){
+                if(!node.matches('div,span,i')||node.contains(editor)||node.closest(protect))return false;
+                // Never disable a real action or a text-bearing surface. Limit
+                // independent covers to compact, transparent floating elements.
+                const arrow=node.querySelector('[data-cmu-chat-jump]');
+                if(node.onclick||node.matches('[role]:not([role=presentation]):not([role=none]):not([role=group])')||
+                    (node.hasAttribute('tabindex')&&(!arrow||node.tabIndex>=0)))return false;
+                for(const n of node.childNodes)if(n.nodeType===3&&n.textContent.trim())return false;
+                const r=node.getBoundingClientRect();
+                if(!arrow&&(r.width>112||r.height>188))return false;
+                const css=getComputedStyle(node);
+                if(!arrow&&!(+css.opacity===0||css.backgroundImage==='none'&&
+                    (css.backgroundColor==='transparent'||/^rgba\(.*,[\s]*0\)$/.test(css.backgroundColor))))return false;
+                if(arrow)return true;
+                let p=node;
+                for(let i=0;i<5&&p&&p!==shell&&p!==document.body;i++,p=p.parentElement){
+                    if(p.onclick||p.tabIndex>=0)return false;
+                    if(/^(absolute|fixed|sticky)$/.test(getComputedStyle(p).position)){
+                        const emptyPortal=node===p&&r.width<=72&&r.height<=96&&!node.childElementCount&&
+                            !node.matches('[aria-label],[title],[data-testid]')&&css.cursor!=='pointer'&&
+                            ['::before','::after'].every(part=>/^(none|normal)$/.test(getComputedStyle(node,part).content));
+                        return shell.contains(p)||emptyPortal||!!node.closest('[aria-hidden=true],[role=presentation],[role=none]')||
+                            !!p.querySelector('[data-cmu-chat-jump]')||+css.opacity===0;
+                    }
+                }
+                return false;
+            }
+            function inspect(){
+                frame=0;
+                if(!editor?.isConnected||!shell?.contains(editor)||!isChatRoomPath()||settings.enabled===false){
+                    reset();return;
+                }
+                observer?.disconnect();
+                for(let p=editor;p;p=p.parentElement){
+                    observer?.observe(p,{attributes:true,attributeFilter:['readonly','disabled','aria-readonly','aria-disabled','inert','contenteditable']});
+                    if(p===shell)break;
+                }
+                release();
+                if(!editor.matches(editorSelector)||editor.matches(':disabled,[readonly]')||
+                    editor.closest('[inert],[aria-disabled=true],[aria-readonly=true]')||
+                    document.documentElement.hasAttribute('data-cmu-show-native-arrows'))return;
+                const box=editor.getBoundingClientRect();
+                let left=box.left,right=box.right,top=box.top,bottom=box.bottom;
+                // Intersect nested scrollports, including a scrolled ProseMirror.
+                for(let p=editor.parentElement;p;p=p.parentElement){
+                    if(p===shell||/auto|scroll|hidden|clip|overlay/.test(getComputedStyle(p).overflowY)){
+                        const r=p.getBoundingClientRect();
+                        left=Math.max(left,r.left);right=Math.min(right,r.right);
+                        top=Math.max(top,r.top);bottom=Math.min(bottom,r.bottom);
+                    }
+                    if(p===shell)break;
+                }
+                if(right-left<60||bottom-top<6)return;
+                const checked=new Set();
+                const rows=Math.min(32,Math.ceil((bottom-top)/18));
+                for(let i=0;i<rows;i++){
+                    const y=top+(i+.5)*(bottom-top)/rows;
+                    for(const dx of [24,6,42,60]){
+                        const x=right-dx;
+                        if(x<left||editor.contains(document.elementFromPoint(x,y)))continue;
+                        const stack=document.elementsFromPoint(x,y), at=stack.findIndex(n=>editor.contains(n));
+                        for(let j=0;j<at;j++){
+                            const node=stack[j];
+                            if(checked.has(node))continue;
+                            checked.add(node);
+                            if(passive(node))pass.add(node);
+                        }
+                    }
+                }
+                // pointer-events inherits. Preserve the original hit behavior of
+                // other branches, including siblings that were already disabled.
+                for(const p of pass){
+                    observer?.observe(p,{attributes:true,childList:true,subtree:true,characterData:true,
+                        attributeFilter:layerAttrs.concat('aria-hidden','hidden','disabled','href','id','popover','aria-modal',
+                            'data-cmu-model-relocated','data-cmu-native-tool','data-model','aria-label','title')});
+                    for(const child of p.children)if(!pass.has(child)&&getComputedStyle(child).pointerEvents==='auto')live.add(child);
+                }
+                for(const node of pass)node.setAttribute('data-cmu-draft-pass','');
+                for(const node of live)node.setAttribute('data-cmu-draft-live','');
+            }
+            return {bind,queue,reset,prune,added};
+        })();
         let layerObserver=null, layersPending=false;
         function clearJumpLayers(){
             layerObserver?.disconnect();
@@ -5935,6 +6068,7 @@ function cmuMain() {
             Promise.resolve().then(syncJumpLayers);
         }
         function syncJumpLayers(){
+            draftEdge.queue();
             layersPending=false;
             if(!shell?.isConnected||!markedJumps.size||!isChatRoomPath()||settings.enabled===false){
                 clearJumpLayers();
@@ -5977,6 +6111,7 @@ function cmuMain() {
             }
         }
         function pruneJumps(){
+            draftEdge.prune();
             for(const b of markedJumps)if(!b.isConnected)forgetJump(b);
             for(const b of jumps.keys())if(!b.isConnected)forgetJump(b);
         }
@@ -5994,6 +6129,7 @@ function cmuMain() {
             for(const b of jumps.keys())markJump(b);
         }
         function queueJumps(){
+            draftEdge.queue();
             if(jumps.size&&!jumpFrame&&!document.hidden)jumpFrame=requestAnimationFrame(()=>{jumpFrame=0;checkJumps();});
         }
         function trackJump(b){
@@ -6095,8 +6231,10 @@ function cmuMain() {
         function afterArrowMotion(e){
             const b=e.target?.closest?.(jumpSel);
             if(b && !b.closest(skip) && isChatRoomPath())markJump(b);
+            else if(shell?.contains(e.target)&&e.target!==shell&&!draft?.contains(e.target)&&!e.target.closest?.(skip))draftEdge.queue();
             else if(e.target===shell||e.target===draft)queueJumps();
         }
+        cmuListen(document,'visibilitychange',draftEdge.queue);
         cmuListen(document,'transitionend',afterArrowMotion,true);
         cmuListen(document,'animationend',afterArrowMotion,true);
         cmuListen(window,'resize',queueJumps,{passive:true});
@@ -6111,6 +6249,7 @@ function cmuMain() {
         }
         function scanJump(node){
             if(!shell?.isConnected||!node?.isConnected||!isChatRoomPath()||settings.enabled===false||node.closest?.('[data-message-group-id],.wrtn-markdown'))return;
+            draftEdge.added(node);
             const own=node.closest?.(jumpSel);
             if(own)markJump(own);
             else node.querySelectorAll?.(jumpSel).forEach(markJump);
@@ -6138,6 +6277,7 @@ function cmuMain() {
             if(shell!==host||input!==draft){
                 shell?.removeAttribute('data-cmu-heart-host');
                 shell=host;
+                draftEdge.reset();
                 jumpResize?.disconnect(); draft=input;
                 checkJumps();
                 if(shell){
@@ -6145,8 +6285,10 @@ function cmuMain() {
                     scanJump(document);
                 }
             }
-            document.documentElement.toggleAttribute('data-cmu-show-native-arrows',
-                settings.enabled===false || !!(settings.classicComposerControls && settings.chatJumpIcons));
+            draftEdge.bind();
+            const showNative=settings.enabled===false || !!(settings.classicComposerControls && settings.chatJumpIcons);
+            if(document.documentElement.hasAttribute('data-cmu-show-native-arrows')!==showNative)draftEdge.queue();
+            document.documentElement.toggleAttribute('data-cmu-show-native-arrows',showNative);
             scope=input?.closest('form')||host;
             try{sync(toolbar);}catch{clear();}
         }
@@ -6163,6 +6305,7 @@ function cmuMain() {
         function reset(){
             if(scan)cancelAnimationFrame(scan);scan=0;
             if(jumpFrame)cancelAnimationFrame(jumpFrame);
+            draftEdge.reset();
             jumpFrame=0; draft=null; jumpResize?.disconnect();
             for(const b of markedJumps)forgetJump(b);
             for(const b of jumps.keys())forgetJump(b);
@@ -6218,6 +6361,12 @@ function cmuMain() {
           visibility:hidden!important; opacity:0!important; pointer-events:none!important; transition:none!important;
         }
         html:not([data-cmu-show-native-arrows]) body [data-cmu-jump-layer] { pointer-events:none!important; }
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-jump-layer]::before,
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-jump-layer]::after,
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-draft-pass],
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-draft-pass]::before,
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-draft-pass]::after { pointer-events:none!important; }
+        html:not([data-cmu-show-native-arrows]) body [data-cmu-draft-pass] > [data-cmu-draft-live] { pointer-events:auto; }
         html body button[data-cmu-native-tool="off"],html body #cmu-toolbar-wrapper:empty { display:none!important; }
         html body button[data-cmu-native-tool="main"] { pointer-events:auto!important; touch-action:manipulation!important; user-select:none!important; -webkit-touch-callout:none; -webkit-user-select:none!important; }
         button[data-cmu-choosing] { box-shadow:0 0 0 2px #74d5c494!important; }
@@ -40059,7 +40208,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4183_BOOT_PENDING__;
+        delete page.__CMU_4184_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
