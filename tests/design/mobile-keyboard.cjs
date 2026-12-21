@@ -56,6 +56,19 @@ async function retainedRect(b) {
             const bottom = await resize(405.33334);
             console.log('retained rectangle, opening', i + 1, bottom);
             assert.ok(Math.abs(bottom - 474.86) < 1, 'expected the covered toolbar gap to be recovered, got ' + bottom);
+            if (!i) {
+                const sizes = await p.evaluate(async () => {
+                    const port = document.querySelector('[data-cmu-keyboard-transcript]');
+                    const heights = [];
+                    for (let j = 0; j < 8; ++j) {
+                        await new Promise(requestAnimationFrame);
+                        heights.push(port.getBoundingClientRect().height);
+                    }
+                    return heights;
+                });
+                console.log('stationary transcript', sizes);
+                assert.equal(new Set(sizes.slice(2)).size, 1, 'a fractional height must settle without a resize loop');
+            }
             assert.ok(await p.evaluate(() => {
                 const send = document.querySelector('#compose button[aria-label="전송"]'), r = send.getBoundingClientRect();
                 return send.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
@@ -67,7 +80,13 @@ async function retainedRect(b) {
                 assert.ok(await resize(358) <= 358, 'a different visual height must override the stale rectangle');
                 assert.ok(Math.abs(await resize(405.33334) - bottom) < 1, 'reacquire after the toolbar changes');
             }
-            assert.ok(Math.abs(await resize(759.619) - 731.6) < 1, 'restore on Back without a geometry event');
+            const onBack = await p.evaluate(() => {
+                visualViewport.height = 759.619;
+                visualViewport.dispatchEvent(new Event('resize'));
+                return document.querySelector('#compose').getBoundingClientRect().bottom;
+            });
+            assert.ok(Math.abs(onBack - 731.6) < 1, 'restore in the same resize on Back, got ' + onBack);
+            assert.ok(Math.abs(await resize(759.619) - 731.6) < 1, 'stay restored without a geometry event');
             await p.evaluate(() => { document.querySelector('#sc').scrollTop += 80; });
         }
         await editor.tap();

@@ -151,7 +151,8 @@ cases.bg=async b=>{
 
 cases.rp=async b=>{
  const p=await page(b);
- await run(p,'rp',undefined,js=>js.replace('return {repairHistory,areasOf,AREAS,','window.startedTest=r=>unstartedRooms.delete(r);window.manualTimers=timers;return {repairHistory,areasOf,AREAS,')
+ await run(p,'rp',undefined,js=>js
+   .replace('const U3 = (() => {', '$& window.startedTest=r=>unstartedRooms.delete(r);window.manualTimer=r=>timers.get(r.chatId);')
    .replace('WUI=createWishUI(WUI_ADAPTER);',
     'window.holdAI=v=>{aiUpdateRunning=v};window.restoreEpoch=()=>localRestoreEpoch++;WUI=createWishUI(WUI_ADAPTER);'));
  const checks=await p.evaluate(async()=>{
@@ -198,11 +199,12 @@ cases.rp=async b=>{
    edit('memoryEvery',9);
    await flush();
    out.retry=read().memoryEvery===9&&!queue.error;
-   const manual={timer:setTimeout(()=>{},30000),due:Date.now()+30000,force:'memory'};
-   startedTest(room);room.suiteAutomation="core";manualTimers.set(room.chatId,manual);
+   startedTest(room);room.suiteAutomation='core';
+   U3.schedule(room,30000,'memory');
+   const manual=manualTimer(room);
    edit('memoryEvery',9);
    await flush();
-   out.manualTimer=manualTimers.get(room.chatId)===manual;
+   out.manualTimer=manual.force==='memory'&&manualTimer(room)===manual;
    clearTimeout(manual.timer);
    out.cursors=cursor()===before;
    edit('memoryEvery',12);

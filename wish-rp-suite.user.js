@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.135
+// @version      0.5.136
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.136 · 매니저를 열 때 채팅 포커스 해제, 한글 조합 보호와 입력 중 반복 검사 절감 */
 /* 0.5.135 · 대화 조회 시간 초과, 정리 대기와 완료 안내 구분 */
 /* 0.5.134 · 행동과 감정 구분, 원문 대조 중복 절감, 브리지 복귀 확인 */
 /* 0.5.133 · 검증 묶음 통합과 동일 요청 재사용, 승인한 답변을 원문 ID로 안전하게 교정합니다. */
@@ -860,7 +861,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.135'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.136'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -1558,6 +1559,12 @@ function wishSuiteGemini4Rates(model,at=Date.now()) {
   return model==='gemini-4-carbon'||model==='gemini-4-argon'?wishSuiteArgonRates(at):null;
 }
 const WSUITE={integrated:true,core:createWishSuiteCore(),beforeSend:null,open:null,reportError:null};
+// Text edits and composer counters are not new replies. A batch can also
+// contain a real reply, so check each target before skipping the batch.
+function wishDraftMutation({target}){
+  const el=target.nodeType===1?target:target.parentElement;
+  return !!el?.closest('.__chat_input_textarea,textarea,[contenteditable]:not([contenteditable="false"]),[data-cmu-heart-host],[data-wish-rp-heart-host]');
+}
 // Independent of the host's chat and the mobile utility. Auto follows the site.
 WSUITE.appearance=(()=>{
   const key='wish-rp-display-mode-v1',modes=['auto','light','dark'];
@@ -9677,6 +9684,7 @@ if (btnTurnInfo && turnInfoPopover) {
             var currentRoute = getChatId() || location.pathname || 'current';
             var routeChanged = summaryObservedRoute !== currentRoute;
             summaryObservedRoute = currentRoute;
+            if (!routeChanged && mutations.every(wishDraftMutation)) return;
             // Core/Suite already owns automatic work in this room. Do not scan every
             // streamed text/style mutation or leave native retry/slot timers running.
             // Keep the native fallback when unified automation is explicitly disabled.
@@ -50198,7 +50206,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.135-suite';
+  const SCRIPT_VERSION = '0.5.136-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -51006,6 +51014,7 @@ function getCarrierMarkdown(container) {
       if(document.hidden||backgroundWorkPending(apiChatIdOf(state.currentRoom)))return;
       // 2.6.5: 갱신이 이미 예약됐거나 표시할 주입이 없으면 변경 목록을 훑지 않습니다. (결과는 기존과 동일)
       if(state.messageInspectorTimer!==null&&state.messageInspectorTimer!==undefined)return;
+      if(mutations.every(wishDraftMutation))return;
       if(!(state.currentRoom?.pending?.messageId||document.querySelector('.wish-rp-message-injection-look')))return;
       const relevant=mutations.some(m=>{
         if(wishInspectorOwnNode(m.target))return false;
@@ -74821,19 +74830,31 @@ const fullHistoryWanted=new Set();
 
 
 
+  // An IME can leave an empty DOM between syllables. Wait for it to finish
+  // before restoring a failed send or opening its recovery viewer.
+  let composingDraft=null;
+  document.addEventListener('compositionstart',e=>{composingDraft=e.target;},true);
+  document.addEventListener('compositionend',()=>{composingDraft=null;},true);
+  document.addEventListener('focusout',e=>{if(e.target===composingDraft)composingDraft=null;},true);
+
   function restoreComposerDraft(composer,text){
-    if(!composer||!text)return false;
+    if(!composer?.isConnected||!text||composingDraft?.isConnected)return false;
     try{
-      if(typeof composer.value==='string'){
+      if(composer.closest('[inert],[aria-disabled="true"],[aria-readonly="true"]'))return false;
+      if(composer.matches('textarea,input[type="text"],input:not([type])')){
+        if(composer.matches(':disabled')||composer.readOnly||composer.value!=='')return false;
         const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(composer),'value')?.set;
         if(setter)setter.call(composer,text);else composer.value=text;
-      }else composer.textContent=text;
+      }else{
+        if(!composer.isContentEditable||composer.textContent!=='')return false;
+        composer.textContent=text;
+      }
       composer.dispatchEvent(new Event('input',{bubbles:true}));return true;
     }catch{return false;}
   }
 
 function restorePendingDraft(){
-    if(!failedSendDrafts.size)return false;
+    if(!failedSendDrafts.size||composingDraft?.isConnected)return false;
     const rid=String(apiChatIdOf(state.currentRoom)||'');
     if(!rid||rid!==String(getChatIdFromPath()||'')||state.currentChatId!==getRoomScopeKey(rid,location.href))return false;
     const list=failedSendDrafts.get(rid);if(!list?.length)return false;
@@ -74842,7 +74863,7 @@ function restorePendingDraft(){
       const item=[...list].reverse().find(x=>x.auto);
       if(item){
         const c=findCrackComposer();if(!c)return false;
-        if(!(typeof c.value==='string'?c.value:c.textContent||'').trim()&&restoreComposerDraft(c,item.text)){
+        if(restoreComposerDraft(c,item.text)){
           list.splice(list.indexOf(item),1);if(!list.length)failedSendDrafts.delete(rid);
           notify('보내지 못한 입력문을 입력창에 되돌렸습니다.','info',5000);return true;
         }
@@ -76690,7 +76711,7 @@ async reanalyzeLatest(rid){
   if(parsed.event==='send'&&typeof draft==='string'){
     const sameRoom=rid===currentChat(),composer=sameRoom?findCrackComposer():null;
     let auto=false;
-    if(composer){if(!(typeof composer.value==='string'?composer.value:composer.textContent||'').trim())restored=restoreComposerDraft(composer,draft);}
+    if(composer)restored=restoreComposerDraft(composer,draft);
     else{auto=true;if(sameRoom)failedDraftEntry={rid,until:Date.now()+15000};}
     if(!restored&&draft.trim())kept=keepFailedDraft(rid,{text:draft,at:Date.now(),reason:'send-not-sent',auto,gateToken:''});
   }
@@ -80441,7 +80462,7 @@ guide(d) {
     const st = (S.pos ? `left:${S.pos.x}px;top:${S.pos.y}px;--wish-shell-x:${S.pos.x}px;--wish-shell-y:${S.pos.y}px;` : '') + (S.size ? `width:${S.size.w}px;height:${S.size.h}px;--wish-shell-width:${S.size.w}px;--wish-shell-height:${S.size.h}px;` : '');
     const tools = [['api', 'key', '보조 AI 연결', ''], ['search', 'search', '검색', 'search'], ['closePanel', 'close', '닫기', '']].filter(t => !t[3] || has(t[3]));
     const jl = jobLabel(), sv = V.save;
-    return `<div class="m3-overlay ${S.leaving ? 'leaving' : ''}" data-key="ov"><div class="m3-shell ${S.pos ? 'placed' : ''}" style="${st}" role="dialog" aria-label="Wish RP 통합 관리">
+    return `<div class="m3-overlay ${S.leaving ? 'leaving' : ''}" data-key="ov"><div class="m3-shell ${S.pos ? 'placed' : ''}" style="${st}" role="dialog" tabindex="-1" aria-label="Wish RP 통합 관리">
     <header data-key="shell-header" class="m3-head ${S.dragging ? 'dragging' : ''}" data-drag><div class="m3-id"><div class="m3-brand">WISH RP</div><div class="m3-room-titlebar"><strong>${esc(V.room.name)}</strong><button type="button" class="m3-ico" data-act="roomName" title="채팅방 이름 변경" aria-label="채팅방 이름 변경">${ic('edit')}</button></div>${V.room.story?`<div class="m3-room-story">${esc(V.room.story)}${V.room.local?' · Wish 표시 이름':''}</div>`:''}<div class="m3-sub-line">${live()}${V.version ? `<span>·</span><span>Wish RP ${esc(V.version.replace('-suite',''))}</span>` : ''}${sv.saving || sv.at ? `<span>·</span><span class="m3-save ${sv.saving ? 'saving' : ''}">${sv.saving ? '저장 중…' : '저장됨 ' + esc(sv.at)}</span>` : ''}</div></div><div class="m3-headtools">${tools.map(([a, i, l]) => `<button type="button" class="m3-ico" data-act="${a}" aria-label="${l}" title="${l}">${ic(i)}</button>`).join('')}</div></header>
     ${jl ? `<div class="m3-jobbar" data-key="job">${ic('spark')}<span>${esc(jl)}</span>${dots}</div>` : ''}
     <div data-key="shell-layout" class="m3-layout"><nav class="m3-nav" aria-label="주 메뉴"><span class="m3-navind" style="transform:translateY(${idx * 60}px)"></span>${nav()}</nav><main class="m3-main">${vPage()}</main></div>
@@ -80569,6 +80590,11 @@ function ensureRoot() {
       const main=root.querySelector('.m3-main');
       if(main){main.scrollTop=S.suiteReturnScroll;S.suiteReturnScroll=null;}
     }
+    if (S.focusManager) {
+      S.focusManager = false;
+      if (S.open && !S.leaving && document.activeElement === document.body)
+        root.querySelector(':scope > .m3-overlay > .m3-shell')?.focus({preventScroll:true});
+    }
     if (S.wantFocus) { S.wantFocus = false; const el = root.querySelector('.wish-dlg-layer>.m3-dialog:last-child [data-autofocus]'); if (el) el.focus({ preventScroll: true }); }
   }
   function paint(refreshModel = true) { if(refreshModel)modelDirty=true; if (!raf) raf = requestAnimationFrame(render); }
@@ -80692,7 +80718,22 @@ function toast(text, type = 'ok', ms = 0, options = {}) {
     }
     open();
   }
-  function open(tab) { const entered=!S.open||S.leaving||S.openPath!==location.pathname;S.openPath=location.pathname; S.closeEpoch=(S.closeEpoch||0)+1; if (tab) { selectRoute(tab); S.scrollTop = true; } S.quick = false; S.quickLeaving = false; if (!S.pos && AD.loadLayout) { try { const l = AD.loadLayout(); if (l && l.pos && l.size && l.pos.x + 80 < innerWidth && l.pos.y + 60 < innerHeight) { S.pos = l.pos; S.size = l.size; } } catch (_) {} } S.open = true; S.leaving = false; if(entered)AD.onOpen && AD.onOpen(); paint(); }
+  // A toolbar tap or long press can leave the Android editor focused even
+  // after Back. Release only that editor, never a field in a Wish dialog.
+  function releaseChatFocus() {
+    const active=document.activeElement;
+    if(!active || root?.contains(active) || !active.closest('main,[role="main"]') ||
+       active.closest('[data-message-group-id],[role="dialog"],dialog,#wish-rp-quick'))return;
+    if(!active.matches('.__chat_input_textarea,[data-cmu-keyboard-composer] [contenteditable="true"]') &&
+       !(active.matches('textarea,[contenteditable="true"]') && findCrackComposer()===active))return;
+    active.blur();
+    const selection=window.getSelection();
+    if(selection?.anchorNode && active.contains(selection.anchorNode))selection.removeAllRanges();
+  }
+  function open(tab) {
+    const entered=!S.open||S.leaving||S.openPath!==location.pathname;
+    if(entered){releaseChatFocus();S.focusManager=true;}
+    S.openPath=location.pathname; S.closeEpoch=(S.closeEpoch||0)+1; if (tab) { selectRoute(tab); S.scrollTop = true; } S.quick = false; S.quickLeaving = false; if (!S.pos && AD.loadLayout) { try { const l = AD.loadLayout(); if (l && l.pos && l.size && l.pos.x + 80 < innerWidth && l.pos.y + 60 < innerHeight) { S.pos = l.pos; S.size = l.size; } } catch (_) {} } S.open = true; S.leaving = false; if(entered)AD.onOpen && AD.onOpen(); paint(); }
   function close() { if (!S.open || S.leaving) return; WSUITE.host?.hideErrorHelp?.();stopStatusClock(); const epoch=S.closeEpoch=(S.closeEpoch||0)+1; S.leaving = true; paint(); setTimeout(() => { if(S.closeEpoch!==epoch)return; S.open = false; S.leaving = false; AD.onClose && AD.onClose(); paint(); }, REDUCED ? 0 : 240); }
   const ui = { paint, toast, job, openSheet, closeSheet, dlg: findDlg, dialogs: () => S.dialogs, confirm: ask, open, close, isOpen: () => S.open, tab: () => S.tab, unlock };
 
@@ -81043,6 +81084,10 @@ function startDrag(e) {
   function boot() {
     if (booted) return; booted = true; ensureRoot(); readMonitorVM();
     WSUITE.host?.managerUiInit?.();WSUITE.host?.managerUiMount?.(root);
+    document.addEventListener('focusin',()=>{
+      // Ignore delayed attempts by the host to refocus the chat under a panel.
+      if(S.open && !S.leaving)releaseChatFocus();
+    },true);
     document.addEventListener('wish-rp-manager:open',()=>{
       if(AD.isChatPath?AD.isChatPath(location.pathname):CHAT_PATH.test(location.pathname))open();
     });
@@ -87802,7 +87847,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
         return;
       }
       const own=node=>{const el=node?.nodeType===Node.ELEMENT_NODE?node:node?.parentElement;return !!el?.closest?.('[id^="rpcm-"],[id^="wish-rpcore-"],#wish-rp-root,#wish-rp-quick,.wish-rpcore-refiner-ui,.rpcm-ltm-backdrop,script,style');};
-      if(mutations.every(m=>own(m.target)||(m.type==='childList'&&[...m.addedNodes,...m.removedNodes].every(own))))return;
+      if(mutations.every(m=>wishDraftMutation(m)||own(m.target)||(m.type==='childList'&&[...m.addedNodes,...m.removedNodes].every(own))))return;
       scheduleAutoCheck();
     });
     mutationObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
@@ -88344,7 +88389,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.135',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.136',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});

@@ -1,6 +1,6 @@
 // Offline interaction regressions. Use the same Playwright setup as matrix.cjs.
 const assert = require('node:assert/strict');
-const {browser,page,run} = require('./fixture.cjs');
+const {browser,page,run,R} = require('./fixture.cjs');
 const sizes=[[320,600],[378,730],[853,655],[965,470],[350,690]];
 async function fit(p,selector) {
   for (const [width,height] of sizes) {
@@ -15,10 +15,7 @@ async function fit(p,selector) {
 }
 async function review(p) {
   await run(p,'rp',undefined,source=>source
-    .replace('WSUITE.coreRefiner={version:', 'window.testRP={settings,fillPrompt,normalizeReviewResult,protectReviewPresentation,saveSelectedReviewExceptions,readReviewExceptions,showCorrectionConfirm,captureScope,getChatId,correctionIssueGroups,openSettings}; WSUITE.coreRefiner={version:')
-    // Stub only the server-side message lookup for this artificial response.
-    .replace('async function assertReviewSource(target,chatId) {','async function assertReviewSource(target,chatId) {return true;')
-    .replace('function startReviewSourceWatch(target, chatId, overlay, markStale) {','function startReviewSourceWatch(target, chatId, overlay, markStale) {return ()=>{};'));
+    .replace('WSUITE.coreRefiner=', 'window.testRP={settings,fillPrompt,normalizeReviewResult,protectReviewPresentation,saveSelectedReviewExceptions,readReviewExceptions,showCorrectionConfirm,normalizeMessage,getChatId,correctionIssueGroups,openSettings}; $&'));
   // The shared fixture may dispatch open before the manager has mounted.
   await p.waitForFunction(()=>document.documentElement.hasAttribute('data-wish-rp-manager-ready')&&window.rp.state.currentRoom);
   await p.evaluate(()=>document.dispatchEvent(new CustomEvent('wish-rp-manager:open')));
@@ -46,7 +43,12 @@ async function review(p) {
   await p.locator('.lore-inj-modal').first().waitFor();
   await fit(p,'.lore-inj-modal');
   if(process.env.AD_SHOT)await p.screenshot({path:process.env.AD_SHOT+'-lore.png'});
-  const results=await p.evaluate(()=>{
+  // Serve the same response to both source and active conversation checks.
+  const message={id:'abcdabcdabcdabcdabcdabcd',chatId:R,role:'assistant',content:'민준은 3시에 우산을 샀다.'};
+  const messages='/'+R+'/messages';
+  await p.route(url=>url.pathname.endsWith(messages),route=>route.fulfill({json:{result:'SUCCESS',data:{messages:[message],hasNext:false}}}));
+  await p.route(url=>url.pathname.endsWith(messages+'/'+message.id),route=>route.fulfill({json:{result:'SUCCESS',data:message}}));
+  const results=await p.evaluate(message=>{
     const t=testRP;
     const list=[
       ['"안녕"','"안녕"','"'],['“안녕”','“안녕”','"안녕"'],['| 민준(전화)\n"안녕"','안녕',''],
@@ -61,14 +63,13 @@ async function review(p) {
       ['남편은 웃었다.','남편','전남편']
     ];
     const checks=list.map(([text,from,to])=>t.protectReviewPresentation(text,t.normalizeReviewResult({replacements:[{from,to}]}),'김민준 Amy Jo 전남편').verdict==='PASS');
-    const text='민준은 3시에 우산을 샀다.';
+    const target=t.normalizeMessage(message),text=target.content;
     const parsed=t.normalizeReviewResult({reason:'혼합',replacements:[{from:'민준',to:'김민준'},{from:'3시',to:'4시'},{from:'우산',to:'책'}]});
     const safe=t.protectReviewPresentation(text,parsed,'김민준');
-    const target={content:text,suiteScope:t.captureScope(),id:'abcdabcdabcdabcdabcdabcd',role:'assistant'};
     window.sample={text,parsed:safe};
     t.showCorrectionConfirm({target,corrected:'민준은 4시에 책을 샀다.',reason:safe.reason,parsed:safe});
     return checks;
-  });
+  },message);
   assert.deepEqual(results,[true,true,true,true,true,false,false,false,false,false,false,false,true,false,false,true,false]);
   const overlay='#wish-rpcore-refiner-confirm';
   await fit(p,'.rr-confirm-box');

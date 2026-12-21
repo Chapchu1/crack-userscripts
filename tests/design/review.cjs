@@ -10,8 +10,11 @@ function block(start,end){
 }
 const coordinator=[
  block('  function correctionArchiveKey(scope=', '  async function copyCorrectionText'),
+ block('  function normalizeText(text) {','  function messageFingerprint(msg) {'),
  block('  function getProcessedSet() {','  function readReviewSource()'),
  block('  function markProcessed(msg) {','  function gmRequest(url, options = {})'),
+ block('  function reviewResponseParts(text) {','  async function fetchRecentMessages(limit = 20) {'),
+ block('  function looksLikeUserCopy(candidate, recentMessages) {','  async function patchMessage(target,newText,approved=false){'),
  block('  async function applyCorrection(target, correctedText','  function refinerGenerationVisible()'),
  block('  let waitingReview=null;', '  async function runRefiner({'),
  block('  async function setAutoReviewEnabled(enabled){','  function makeToggle(label, desc'),
@@ -29,13 +32,19 @@ function scenario(opts={}){
  const none=()=>{},identity=x=>x;
  const ctx={
    enabled:true,settings:{enabled:true},autoPrimeEpoch:0,document:{hidden:false},workerBusy:false,confirmOverlay:null,
-   window:{__WISH_RP_MANAGER_AI_BRIDGE__:bridge},WSUITE:{host:{refinerBridgeReady:async()=>opts.ready||'ready'}},
+   window:{__WISH_RP_MANAGER_AI_BRIDGE__:bridge},WSUITE:{host:{
+     refinerBridgeReady:async()=>opts.ready||'ready',refinerCleanText:identity,
+     refinerContext:async(chatId,row,assertCurrent)=>{
+       assertCurrent();assert.equal(chatId,ctx.getChatId());assert.equal(row.id,target.id);
+       return {historical:false,context:[{...row,role:'assistant'},{id:'input',role:'human',message:opts.copy?'corrected':'question'}]};
+     }
+   }},
    console,saveSettings:none,primeBaseline:async()=>{ctx.autoPrimeEpoch++;},setStatus:none,showReviewFailure:none,toast:none,
    getChatId:()=>1,chatStateKey:()=>'fixture',getRoomScopeKey:identity,scopeIsCurrent:s=>s===scope&&!ctx.left,
    assertScope:s=>assert.ok(ctx.scopeIsCurrent(s)),assertReviewSource:async()=>{if(opts.stale)throw Error('stale');},
    setTimeout:fn=>{clock.set(++counter,fn);return counter;},clearTimeout:id=>clock.delete(id),
    scheduleAutoCheck:()=>{calls.auto=true;},runRefiner:async o=>{assert.equal(o.targetOverride.id,target.id);calls.resume++;},
-   findOpenCrackEditDialog:()=>null,fetchRecentMessages:async()=>[],looksLikeUserCopy:()=>!!opts.copy,
+   findOpenCrackEditDialog:()=>null,captureScope:()=>scope,
    normalizeCrackLinebreaks:identity,refreshProcessHistoryPanel:none,baselineFingerprint:'',
    GM_getValue:(k,d)=>shelf.get(k)??d,GM_setValue:(k,v)=>{
      if(++calls.archive===opts.archive)throw Error('quota');
@@ -80,9 +89,9 @@ test('no manual resume in another room',async()=>{
  const {ctx,queue,tick,calls}=scenario();queue(true);ctx.left=true;await tick();
  assert.equal(calls.resume,0);
 });
-for(const [name,opts] of Object.entries({archive:{archive:1},stale:{stale:true},copy:{copy:true}})){
+for(const [name,opts,error] of [['archive',{archive:1},/quota/],['stale',{stale:true},/stale/],['copy',{copy:true},/사용자 입력/]]){
  test(name+' precondition failure prevents any server write',async()=>{
-   const {apply,calls}=scenario(opts);await assert.rejects(apply());assert.equal(calls.patch,0);
+   const {apply,calls}=scenario(opts);await assert.rejects(apply(),error);assert.equal(calls.patch,0);
  });
 }
 test('server error survives a diagnostic write failure',async()=>{
@@ -133,17 +142,34 @@ test('failure to display remaining proposals keeps the verified part settled',as
  assert.ok(warnings.some(text=>text.includes('남은 제안')));
 });
 test('host DOM failure after exact server verification does not reject saved text',async()=>{
- const row={role:'assistant',content:'before',id:'a'},room={chatId:'c'};
- let writes=0,verified=0;
- const host=vm.runInNewContext('({'+block('  refinerPatch: async function(target,newText,assertScope){','\n  },\n});')+'\n  }})',{
+ const row={role:'assistant',content:'before',id:'a'},room={chatId:'c'},readback=[];
+ let writes=0,stored=row;
+ const host=vm.runInNewContext([
+   block('  function carrierBodyStatus(row) {','  async function readCarrierSource('),
+   block('function refinerRowInactive(row){','Object.assign(WSUITE.host, {'),
+   '({'+block('  refinerPatch: async function(target,newText,assertScope){','\n  },\n});')+'\n  }})'
+ ].join('\n'),{
    window:{},state:{currentRoom:room},getRoomScopeKey:id=>id,apiChatIdOf:r=>r.chatId,
-   withCarrierOperation:(_r,work)=>work(),generationPending:()=>false,fetchMessage:async()=>row,
+   withCarrierOperation:(_r,work)=>work(),generationPending:()=>false,sendPreparationQueues:new Map(),
    messageRoleOf:m=>m.role,messageIdOf:m=>m.id,messageTextOf:m=>m.content,
-   patchMessage:async()=>{writes++;},verifyRefinerMessage:async()=>{verified++;},
-   sanitizeRenderedContextSoon:()=>{throw Error('screen');}
+   normalizeLineBreaks:t=>t,stripOurContextBlock:text=>({text,found:false}),messageOwnText:t=>t,
+   isCrackAuthError:()=>false,sleep:async()=>{},U3:{rememberCorrection(){}},WishHistory:{changed(){}},
+   apiRequest:async(method,url)=>{
+     assert.equal(method,'GET');
+     const list=url.endsWith('/messages?limit=50');
+     if(!list)assert.ok(url.endsWith('/messages/a'));
+     if(writes)readback.push(list?'list':'detail');
+     return {data:list?{messages:[stored]}:stored};
+   },
+   patchMessage:async(chatId,id,text,expected,{beforeWrite,beforeDispatch})=>{
+     await beforeWrite();assert.equal(chatId,room.chatId);assert.equal(id,row.id);assert.equal(expected,stored.content);
+     beforeDispatch();writes++;stored={...row,content:text};
+   },
+   sanitizeRenderedContextSoon:()=>{readback.push('screen');throw Error('screen');}
  });
- host.refinerCleanText=t=>t;host.refinerMessages=async()=>[row];
- const result=await host.refinerPatch({...row,reviewScope:{chatId:'c'}},'changed',()=>{});
+ host.refinerCleanText=t=>t;host.refinerMessages=async()=>[stored];
+ const result=await host.refinerPatch({...row,raw:row,reviewScope:{chatId:'c'}},'changed',()=>{});
  assert.equal(result.content,'changed');assert.equal(result.refreshFailed,true);
- assert.equal(writes,1);assert.equal(verified,1);
+ assert.equal(writes,1);assert.equal(stored.content,'changed');
+ assert.deepEqual(readback,['detail','list','screen']);
 });

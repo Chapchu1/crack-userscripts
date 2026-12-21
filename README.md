@@ -8,8 +8,8 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.16 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.135 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.17 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.136 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -17,6 +17,14 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 22일 모바일 유틸 4.18.17 · 위시 RP 0.5.136
+
+- Edge에서 대화 영역의 소수점 높이를 확대율로 잘못 인식해 화면을 계속 다시 그리는 문제를 고쳤습니다. 폴드 커버 화면에서 키보드를 내리면 화면 높이가 돌아오는 즉시 입력창도 복귀합니다.
+- 위시 RP 전체 창을 열면 채팅 입력을 종료하고, 창을 닫을 때까지 채팅 입력창이 위시 RP 위로 올라오지 않도록 했습니다. 위시 RP 안의 검색과 편집은 계속 사용할 수 있습니다.
+- 입력창이 자동저장 전에 교체돼도 같은 방에서 방금 확정한 한글을 보존합니다. 전송 결과를 확인하는 동안 이전 초안이 먼저 복원되는 문제도 수정했습니다.
+- 글을 쓰는 동안 위시 RP가 대화 갱신 검사를 매번 실행하지 않도록 했습니다. 전송 실패 문구를 복구할 때 조합 중인 글과 이미 입력한 공백을 보호합니다.
+- 대화 안에 입력창이 겹쳐 있는 모바일 화면에서 스크롤할 때 본문이 입력창 아래로 비치는 문제를 줄였습니다. 마지막 메시지를 위한 공간이 모자라면 필요한 만큼만 더합니다. 입력창이 교체될 때 정보 줄과 모델 버튼이 흔들리던 현상도 수정했습니다.
 
 ## 2026년 12월 22일 모바일 유틸 4.18.16 키보드를 다시 열 때의 여백
 
