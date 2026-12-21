@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.4
+// @version      4.18.5
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.4' || page.__CMU_4184_BOOT_PENDING__) return;
-    page.__CMU_4184_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.5' || page.__CMU_4185_BOOT_PENDING__) return;
+    page.__CMU_4185_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.4';
+    const VERSION = '4.18.5';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -11423,7 +11423,7 @@ function cmuMain() {
         ${qSwitch('quickMessageCopy', '내 메시지 바로 복사', '복사 아이콘을 누르면 보낸 글의 원문 전체를 복사해요.')}
         ${qSwitch('quickMessageDelete', '메시지 바로 삭제', '휴지통을 한 번 누르면 내 글이나 AI 답변을 추가 확인 없이 삭제해요.')}
         ${qSwitch('failedDeleteRepair', '생성 실패 답변 삭제 보정', '직접 삭제할 때 마지막 오류와 서버의 빈 답변이 일치하는지 확인해요.')}
-        ${qSwitch('scrollLock', '자동 스크롤 방지', '답변 출력이 끝날 때 화면이 아래로 튀지 않게 해요. 이전 대화를 읽는 동안에도 위치를 지켜요.')}
+        ${qSwitch('scrollLock', '자동 스크롤 방지', '새 답변이 나오는 중에도, 끝난 뒤에도 읽던 줄을 유지해요. 직접 스크롤하면 그 자리로 바뀌어요.')}
         ${qSwitch('restoreReading', '읽던 위치 복원', '같은 탭에서 30분 안에 새로고침하면 읽던 문단으로 돌아가요.')}
         ${qSwitch('editCaretGuard', '편집 커서 보호', '보낸 메시지를 수정할 때 입력 위치가 키보드에 가려지지 않게 해요.')}
       `)}
@@ -20457,6 +20457,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (!(sourceInput instanceof HTMLElement) || !getInputText(sourceInput)) return;
         stopComposerSendWatch();
         const chatId = getChatId(), previousTarget = COMPOSER_EXPAND.target;
+        // Also cover sends initiated by the site's own shortcuts.
+        if (cmuScrollLockWanted()) CMU_READING.prepareSend(chatId);
         const probeId = ++composerEnterSendProbeId;
         let subscription = null, expiry = 0, done = false;
         const cleanup = () => {
@@ -20495,7 +20497,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return;
         if (!isChatRoomPath())
             return;
-        if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing)
+        if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229)
             return;
         const input = e.target?.closest?.('textarea, [contenteditable="true"]');
         if (!input || !isChatInputElement(input) || isEmptyComposer())
@@ -25841,7 +25843,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function locked(el = port) {
             if (!current() || el !== port || editing()) return false;
-            if (restoring() || finishing(el)) return true;
+            if (restoring() || holding(el)) return true;
             if (!settings.scrollLock || !reading || performance.now() < Math.max(grace, cmuScrollLockState().freeUntil)) return false;
             return gap() > 6;
         }
@@ -25879,7 +25881,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             let active = true;
             patches.push(() => { active = false; });
             const block = value => active && !writing && locked() &&
-                (finishing() ? Math.abs(Number(value) - port.scrollTop) > 1 : Number(value) > port.scrollTop + 1);
+                (holding() ? Math.abs(Number(value) - port.scrollTop) > 1 : Number(value) > port.scrollTop + 1);
             let proto = port, desc;
             while (proto && !(desc = Object.getOwnPropertyDescriptor(proto, 'scrollTop'))) proto = Object.getPrototypeOf(proto);
             if (desc?.get && desc.set) define(port, 'scrollTop', {
@@ -25941,13 +25943,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (list !== port && port !== documentPort()) watch.observe(port, { childList: true });
             patches.push(() => watch.disconnect());
         }
-        // A streaming reply may have no group id until the stop icon changes back to send.
-        // Track the painted reply passively. A completion freezes its last settled sample;
-        // the correction path never becomes the source of the next sample.
+        // A scroll event alone cannot tell us who moved the list. Keep the last
+        // user-selected block across send, streaming, reflow and the final paint.
         let output = null, outputShell = null, shellObserver = null, hadStop = false;
+        let staged = null, movingUntil = 0, movingTouch = false;
         const blockSel = 'p,li,pre,blockquote,img,h1,h2,h3,h4,h5,h6';
         const watching = () => live() && settings.scrollLock === true && !document.hidden;
-        const finishing = (el = port) => !!output?.done && el === port && watching() && !editing() && !restoring();
+        const holding = (el = port) => !!output && el === port && watching() && output.room === getChatId() && !editing() && !restoring();
+        const finishing = (el = port) => !!output?.done && holding(el);
         const range = () => Math.max(0, port.scrollHeight - port.clientHeight);
         const finger = () => typeof CMU_FOLD !== 'undefined' && !!CMU_FOLD?.touching;
         function blockKey(el) {
@@ -25975,23 +25978,31 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             return null;
         }
+        function snapshot() {
+            if (!current() || !port.clientHeight) return null;
+            return { port, fromTop: port.scrollTop + (reverse ? range() : 0), block: visibleBlock() };
+        }
         function outputTarget(snap) {
             const base = snap.block;
             if (base) {
                 let node = base.node;
                 if (!node?.isConnected || !port.contains(node) || node.closest(skip) || !node.getClientRects().length ||
-                    (base.key && blockKey(node) !== base.key)) {
+                    (base.id && node.closest(groupSel)?.getAttribute('data-message-group-id') !== base.id) ||
+                    (base.key && !blockKey(node).startsWith(base.key))) {
                     node = null;
-                    const group = base.id && port.querySelector('[data-message-group-id="' + CSS.escape(base.id) + '"]');
-                    // Do not match recurring dialogue or illustrations in older turns.
+                    // A known group must never fall through to a different turn.
                     const list = marker.parentElement;
-                    const scope = group || (base.first ? list.firstElementChild : list.lastElementChild);
+                    const scope = base.id ? port.querySelector('[data-message-group-id="' + CSS.escape(base.id) + '"]')
+                        : (base.first ? list.firstElementChild : list.lastElementChild);
                     if (base.key && scope && !scope.closest(skip)) {
-                        const matches = Array.from(scope.getElementsByTagName(base.tag))
-                            .filter(el => blockKey(el) === base.key && !el.closest(skip) && el.getClientRects().length);
-                        if (matches.length === 1) node = matches[0];
+                        const candidates = scope.tagName === base.tag ? [scope] : Array.from(scope.getElementsByTagName(base.tag));
+                        const matches = candidates.filter(el => blockKey(el).startsWith(base.key) &&
+                            !el.closest(skip) && el.getClientRects().length);
+                        if (matches.length === 1) {
+                            node = base.node = matches[0];
+                            if (!base.id) base.id = node.closest(groupSel)?.getAttribute('data-message-group-id');
+                        }
                     }
-                    if (node) base.node = node;
                 }
                 if (node) {
                     const v = box(port);
@@ -26005,110 +26016,130 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const o = output;
             if (!o) return;
             output = null;
-            clearTimeout(o.expire); clearTimeout(o.early); clearTimeout(o.sample); cancelAnimationFrame(o.frame);
-            o.resize?.disconnect(); o.mutations?.disconnect();
-            if (o.held) o.held.removeAttribute('data-cmu-output-hold');
-            if (o.done) guard();
+            clearTimeout(o.expire); clearTimeout(o.early); clearTimeout(o.delay); cancelAnimationFrame(o.frame);
+            o.resize?.disconnect(); o.mutations.disconnect();
+            o.held?.removeAttribute('data-cmu-output-hold');
+            guard();
+        }
+        function expireAfter(o, ms) {
+            clearTimeout(o.expire);
+            o.expire = setTimeout(() => {
+                if (output !== o) return;
+                if (o.done && holding() && current()) {
+                    outputTick();
+                    if (output !== o) return;
+                    reading = gap() > 6;
+                }
+                endOutput();
+            }, ms);
         }
         function outputTick() {
             const o = output;
             if (!o) return;
-            if (!watching() || o.room !== getChatId() || editing() || restoring()) { endOutput(); return; }
+            if (!holding()) { endOutput(); return; }
             if (!current()) bindPort();
             if (!current() || !port.clientHeight) return;
-            if (o.list !== marker.parentElement || o.port !== port || o.observingDone !== o.done) {
-                o.resize?.disconnect(); o.mutations?.disconnect();
-                o.list = marker.parentElement; o.port = port; o.newest = null;
+            const list = marker.parentElement;
+            if (o.list !== list || o.port !== port) {
+                o.resize?.disconnect(); o.mutations.disconnect();
+                o.list = list; o.port = port; o.newest = o.anchorGroup = null;
                 o.resize?.observe(port);
-                if (port !== o.list) o.resize?.observe(o.list);
-                o.observingDone = o.done;
-                o.mutations.observe(o.list, {childList:true, subtree:!!o.done});
-                if (port !== o.list && port !== documentPort()) o.mutations.observe(port, {childList:true});
+                if (port !== list) o.resize?.observe(list);
+                o.mutations.observe(list, {childList:true, subtree:true});
+                if (port !== list && port !== documentPort()) o.mutations.observe(port, {childList:true});
+                if (port !== documentPort() && port.parentElement) o.mutations.observe(port.parentElement, {childList:true});
             }
-            // The scrollable element may itself be a fixed-size reversed list.
-            // Then its bounding box stays unchanged as the newest reply grows.
-            if (port === o.list && o.resize) {
-                const newest = getComputedStyle(o.list).flexDirection === 'column-reverse'
-                    ? o.list.firstElementChild : o.list.lastElementChild;
-                if (o.newest && o.newest !== newest) o.resize.unobserve(o.newest);
+            // A reversed list can grow with no change to the scrollport's size.
+            if (port === list && o.resize) {
+                const newest = getComputedStyle(list).flexDirection === 'column-reverse'
+                    ? list.firstElementChild : list.lastElementChild;
+                if (o.newest && o.newest !== newest && o.newest !== o.anchorGroup) o.resize.unobserve(o.newest);
                 if (newest && newest !== o.newest) o.resize.observe(newest);
                 o.newest = newest;
             }
-            if (!o.done) {
-                const now = performance.now();
-                if (o.next && now - o.next.at >= 100) o.stable = o.next;
-                o.next = { port, at: now, fromTop: port.scrollTop + (reverse ? range() : 0), block: visibleBlock() };
-                if (!o.stable) o.stable = o.next;
-                return;
-            }
-            if (manual() || finger() || performance.now() >= o.deadline) { endOutput(); return; }
+            if (!o.stable) o.stable = snapshot();
             if (o.held !== port) {
                 o.held?.removeAttribute('data-cmu-output-hold');
                 port.setAttribute('data-cmu-output-hold', '');
                 o.held = port;
             }
             guard();
+            if (!o.stable || movingTouch || performance.now() < movingUntil || finger()) return;
             const y = outputTarget(o.stable);
+            // An illustration or font above the visible paragraph can resize
+            // the same message without changing the list or its last child.
+            if (o.resize) {
+                const node = o.stable.block?.node;
+                const group = node?.isConnected && port.contains(node) ? node.closest(groupSel) || node : null;
+                if (group !== o.anchorGroup) {
+                    if (o.anchorGroup && o.anchorGroup !== o.newest) o.resize.unobserve(o.anchorGroup);
+                    if (group) o.resize.observe(group);
+                    o.anchorGroup = group;
+                }
+            }
             if (!Number.isFinite(y)) return;
             const max = range(), target = reverse ? Math.max(-max, Math.min(0, y)) : Math.max(0, Math.min(max, y));
-            if (Math.abs(port.scrollTop - target) >= 1.5) write(port, target);
+            if (Math.abs(port.scrollTop - target) >= 1) write(port, target);
         }
         function queueOutput() {
             const o = output;
-            if (!o || o.frame || o.sample) return;
-            if (o.done) {
-                o.frame = requestAnimationFrame(() => {
-                    o.frame = 0;
-                    if (o === output) outputTick();
-                });
-            } else {
-                o.sample = setTimeout(() => {
-                    o.sample = 0;
-                    if (o === output) outputTick();
-                }, 120);
-            }
+            if (!o || o.frame) return;
+            const flush = () => {
+                clearTimeout(o.delay); cancelAnimationFrame(o.frame);
+                o.frame = o.delay = 0;
+                if (o === output) outputTick();
+            };
+            o.frame = requestAnimationFrame(flush);
+            // A one-shot fallback for throttled frames. Never poll an idle tab.
+            o.delay = setTimeout(flush, 120);
         }
-        function beginOutput(room = '', fallback = false) {
-            if (!watching() || (room && room !== getChatId()) || editing() || restoring()) return;
-            if (output && (!output.done || fallback)) return;
+        function beginOutput(room = '', fallback = false, pendingSend = false) {
+            if (!watching() || (room && room !== getChatId()) || editing() || restoring()) return false;
+            if (output && output.room !== getChatId()) endOutput();
+            if (output && (!output.done || fallback)) {
+                if (!pendingSend && output.pendingSend) {
+                    output.pendingSend = false;
+                    expireAfter(output, 300000);
+                }
+                return true;
+            }
+            const previous = output?.done && holding() && current() ? output.stable : null;
             endOutput();
-            const o = output = { room: getChatId(), mutations: new MutationObserver(queueOutput),
+            if (!current()) bindPort();
+            const s = cmuScrollLockState();
+            cancelAnimationFrame(s.settleFrame); cancelAnimationFrame(s.rememberFrame);
+            s.snapshot = null; s.settleFrame = s.rememberFrame = s.fixingUntil = s.freeUntil = grace = 0;
+            const seed = staged;
+            staged = null;
+            const o = output = { room: getChatId(), pendingSend, mutations: new MutationObserver(queueOutput),
                 resize: typeof ResizeObserver === 'function' ? new ResizeObserver(queueOutput) : null };
-            o.expire = setTimeout(endOutput, 300000);
+            o.stable = previous || (seed && seed.room === o.room && seed.snap.port === port && performance.now() - seed.at < 1500
+                ? seed.snap : snapshot());
+            expireAfter(o, pendingSend ? 12500 : 300000);
+            if (typeof CMU_KEYBOARD_COMPOSER !== 'undefined') CMU_KEYBOARD_COMPOSER.cancelFollow?.(0, 'reading');
             outputTick();
+            return true;
+        }
+        function prepareSend(room = '') {
+            return beginOutput(room, false, true);
         }
         function finishOutput(room = '') {
             const o = output;
             if (!o || (room && room !== o.room)) return;
-            if (o.done) {
-                if (o.early && !hadStop) {
-                    // The real button transition starts its own settle window, once.
-                    clearTimeout(o.early); o.early = 0;
-                    o.deadline = performance.now() + 1600;
-                    clearTimeout(o.expire); o.expire = setTimeout(endOutput, 1600);
-                    outputTick();
-                }
-                return;
-            }
-            if (!watching() || editing() || restoring() || manual() || finger() || !o.stable ||
-                o.room !== getChatId()) { endOutput(); return; }
-            const now = performance.now();
-            if (now - o.next.at >= 100) o.stable = o.next;
-            o.next = null; o.done = true; o.deadline = now + 1600;
-            clearTimeout(o.sample); o.sample = 0;
-            clearTimeout(o.expire); o.expire = setTimeout(endOutput, 1600);
+            if (!holding()) { endOutput(); return; }
+            if (o.done && (!o.early || hadStop)) return;
+            clearTimeout(o.early); o.early = 0;
+            o.pendingSend = false; o.done = true;
+            expireAfter(o, 3600);
             if (hadStop) {
-                // A server event can precede the last rendered words by several seconds.
-                // If the stop button remains, resume passive tracking until it really flips.
+                // Server completion can precede the final DOM replacement.
+                // Keep the same anchor while waiting for Stop to become Send.
                 o.early = setTimeout(() => {
                     if (output !== o || !hadStop || !outputShell?.isConnected) return;
-                    endOutput();
-                    beginOutput(o.room);
+                    o.early = 0; o.done = false;
+                    expireAfter(o, 300000);
                 }, 750);
             }
-            const s = cmuScrollLockState();
-            cancelAnimationFrame(s.settleFrame); cancelAnimationFrame(s.rememberFrame);
-            s.snapshot = null; s.settleFrame = s.rememberFrame = s.fixingUntil = 0;
             outputTick();
             queueOutput();
         }
@@ -26128,7 +26159,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         /정지|중지|중단|생성\s*취소|멈추|\bstop\b/i.test(label)) { stop = true; break; }
                     if (hadStop && isRawSendButton(btn)) send = true;
                 }
-                if (stop && !hadStop) { hadStop = true; beginOutput('', true); }
+                if (stop && !hadStop) { hadStop = true; beginOutput(); }
                 else if (hadStop && !stop && send) { hadStop = false; finishOutput(); }
             };
             shellObserver = new MutationObserver(records => {
@@ -26337,16 +26368,39 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function free(ms = 2500) {
             if (!live()) return;
+            clearTimeout(motionTimer); motionTimer = 0; staged = null; movingTouch = false; movingUntil = 0;
             endOutput(); cancelCorrections(); reading = false; until = 0;
             grace = Math.max(grace, performance.now() + ms);
             unguard(); saveSoon();
         }
-        function intent(target) {
-            if (!live() || !target?.closest || isDraft(target) || target.closest(skip)) return;
+        let motionTimer = 0, motionSign = 0, motionTop = 0;
+        function settleMotion() {
+            if (!movingUntil || movingTouch) return;
+            clearTimeout(motionTimer); motionTimer = 0;
+            movingUntil = 0;
+            queueOutput();
+        }
+        function movement() {
+            // A short, renewable window covers native inertia on WebViews without
+            // scrollend. It is independent of the keyboard's longer grace period.
+            movingUntil = performance.now() + 160;
+            clearTimeout(motionTimer);
+            motionTimer = setTimeout(settleMotion, 170);
+        }
+        function intent(target, delta = 0, touch = false) {
+            if (!live() || !target?.closest || isDraft(target) || target.closest(skip + ',textarea,input,' + editable)) return;
             bindPort();
             if (!current() || !(port.contains(target) || target === document.body) ||
                 (port === documentPort() && !target.closest('main,[role="main"]') && target !== document.body && target !== port)) return;
-            if (output?.done) endOutput();
+            if (target !== document.body) {
+                for (let n = target; n && n !== port; n = n.parentElement)
+                    if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(n).overflowY)) return;
+            }
+            staged = null;
+            if (touch) movingTouch = true;
+            motionSign = Math.sign(delta);
+            motionTop = port.scrollTop;
+            movement();
             cancelCorrections(); grace = 0;
             const s = cmuScrollLockState();
             s.freeUntil = 0;
@@ -26355,19 +26409,37 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         function onScroll(event) {
             if (!live() || (event.target === document ? documentPort() : event.target) !== port) return;
-            if (output) queueOutput();
-            if (manual()) {
+            let user = movingTouch || performance.now() < movingUntil;
+            // A site jump back down just after an upward swipe is not inertia.
+            if (user && holding() && motionSign && (port.scrollTop - motionTop) * motionSign < -1) {
+                user = false;
+                if (!movingTouch) settleMotion();
+            }
+            if (user) {
+                motionTop = port.scrollTop;
+                movement();
+                if (output && holding()) {
+                    const selected = snapshot();
+                    if (selected) output.stable = selected;
+                }
+            }
+            // Native scroll events run before paint. Repair a programmatic jump
+            // here, before the next frame can show the end or save that offset.
+            if (output && !user) outputTick();
+            if (user || (!output && manual())) {
                 until = performance.now() + 700;
                 reading = gap() > 6;
                 guard();
-            } else if (reading && gap() <= 6) { reading = false; guard(); }
+            } else if (!output && reading && gap() <= 6) { reading = false; guard(); }
             saveSoon();
         }
+
         function reset() {
             watchOutputShell(null); endOutput();
             stopRestore(); finishEditor(); unguard();
             clearTimeout(saveTimer); saveTimer = 0;
             route = ''; marker = port = null; reverse = reading = false;
+            clearTimeout(motionTimer); motionTimer = movingUntil = 0; movingTouch = false; staged = null;
             touchY = null; grace = until = 0;
         }
         function sync() {
@@ -26395,18 +26467,39 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             disposed = true; reset();
             while (listeners.length) listeners.pop()();
         }
-        listen(window, 'wheel', event => { if (event.deltaY) intent(event.target); });
+        listen(window, 'wheel', event => { if (event.deltaY) intent(event.target, event.deltaY); });
         listen(window, 'touchstart', e => { touchY = e.touches?.[0]?.clientY ?? null; });
         listen(window, 'touchmove', e => {
             const y = e.touches?.[0]?.clientY;
-            if (touchY != null && Math.abs(y - touchY) >= 3) { touchY = y; intent(e.target); }
+            if (touchY != null && Math.abs(y - touchY) >= 3) { const delta = touchY - y; touchY = y; intent(e.target, delta, true); }
+        });
+        listen(document, 'load', e => {
+            if (output && e.target?.tagName === 'IMG' && port?.contains(e.target)) queueOutput();
+        });
+        function releaseTouch(e) {
+            if (e.touches?.length) return;
+            touchY = null;
+            if (movingTouch) { movingTouch = false; movement(); }
+            queueOutput();
+        }
+        listen(window, 'touchend', releaseTouch);
+        listen(window, 'touchcancel', releaseTouch);
+        listen(window, 'scrollend', e => {
+            if ((e.target === document ? documentPort() : e.target) === port) settleMotion();
         });
         listen(window, 'pointerdown', e => {
+            staged = null;
+            const button = e.target?.closest?.('button');
+            if (button && watching() && !button.closest(skip + ',' + groupSel) && isRawSendButton(button) && isButtonInsideChatComposer(button)) {
+                // Take a read-only sample before a tap can dismiss the keyboard.
+                const snap = snapshot();
+                if (snap) staged = { room: getChatId(), at: performance.now(), snap };
+            }
             if (e.pointerType === 'mouse' && (e.target === port || e.target === documentPort())) intent(e.target);
         });
         listen(window, 'keydown', e => {
             if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key) &&
-                !e.target?.closest?.('input,textarea,select,button,' + editable)) intent(e.target);
+                !e.target?.closest?.('input,textarea,select,button,' + editable)) intent(e.target, /Up|Home/.test(e.key) || (e.key === ' ' && e.shiftKey) ? -1 : 1);
         });
         listen(window, 'scroll', onScroll);
         listen(document, 'focusin', focus);
@@ -26414,7 +26507,6 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(document, 'input', e => {
             if (editor?.contains(e.target)) { paused = false; schedule(); }
             else if (isDraft(e.target)) {
-                if (output?.done) endOutput();
                 if (restoring()) free(0);
             }
         });
@@ -26431,7 +26523,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         for (const [node, event] of [[window, 'popstate'], [window, 'hashchange'], [window.navigation, 'currententrychange']])
             listen(node, event, () => { if (route && path() !== route) reset(); });
         return { sync, reset, free, dispose, editing, restoring, locked, manual, write,
-            watchOutputShell, beginOutput, finishOutput, finishing };
+            watchOutputShell, prepareSend, beginOutput, finishOutput, holding, finishing };
     })();
     // 4.11.1: PC 베이스의 stick-to-bottom 상태 제어. 위치 되돌리기/프레임 루프/네트워크 요청 없음.
     var CMU_SCROLL_LOCK;
@@ -26442,7 +26534,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     function cmuScrollBusy(sc, measuring = false) {
         const active = document.activeElement;
         const draft = active?.closest?.('[data-cmu-heart-host]') && active.matches?.('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
-        return !!draft || CMU_READING.finishing?.(sc) || CMU_READING.editing() || CMU_READING.restoring() ||
+        return !!draft || CMU_READING.holding?.(sc) || CMU_READING.editing() || CMU_READING.restoring() ||
             (!measuring && CMU_READING.manual()) || CMU_KEYBOARD_COMPOSER.owns(sc);
     }
     function cmuScrollLockFree(ms = 2500, direction = 'bottom') {
@@ -26514,7 +26606,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         cmuScrollLockQueueRemember();
     }
     function cmuScrollLockOnGenerateDone(eventChatId = '') {
-        if (!cmuScrollLockWanted() || CMU_READING.finishing?.()) return;
+        if (!cmuScrollLockWanted() || CMU_READING.holding?.()) return;
         const s = cmuScrollLockState(), sc = s.sc, snap = s.snapshot;
         if (!sc?.isConnected || cmuScrollBusy(sc) || !snap || s.room !== snap.room || s.room !== getChatId()) return;
         if (eventChatId && eventChatId !== s.room) return;
@@ -26578,7 +26670,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const patch = { target, descriptor, value: descriptor.value, get: null };
         patch.get = function () {
             if (!patch.value) return patch.value;
-            if (CMU_READING.finishing?.(s.sc)) return false;
+            if (CMU_READING.holding?.(s.sc)) return false;
             if (!cmuScrollLockWanted() || !s.sc?.isConnected || s.room !== getChatId() || performance.now() < s.freeUntil) return patch.value;
             if (CMU_KEYBOARD_COMPOSER.owns(s.sc)) return false;
             if (!CMU_READING.locked(s.sc) && (CMU_READING.editing() || cmuScrollLockNearBottom(s.sc))) return patch.value;
@@ -26619,6 +26711,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         cmuScrollLockRestore(); // 제공자가 교체/제거됐으면 예전 객체를 잡고 있지 않는다.
     }
+    function cmuScrollLockSend() {
+        if (!CMU_READING.prepareSend?.(getChatId())) cmuScrollLockFree();
+    }
     function cmuScrollLockClick(event) {
         if (!event.isTrusted || !shouldRun() || settings.enabled === false || !isChatRoomPath()) return;
         const s = cmuScrollLockState(), t = event.target;
@@ -26629,12 +26724,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const label = String(button.getAttribute('aria-label') || button.title || '').trim();
         const down = !!button.querySelector('svg path[d^="M20.09 8.3 12 16.4"]') || /맨 아래|최신 메시지|scroll to bottom/i.test(label);
         const up = button.getAttribute('data-cmu-chat-jump') === 'top' || /맨 위|scroll to top/i.test(label);
-        if (nativeChatButton || send || ((up || down) && button.closest('main'))) cmuScrollLockFree(up ? 450 : 2500, up ? 'top' : 'bottom');
+        if (send && isButtonInsideChatComposer(button)) { cmuScrollLockSend(); return; }
+        if (((up || down) && (nativeChatButton || button.closest('main'))) || (nativeChatButton && !CMU_READING.holding?.()))
+            cmuScrollLockFree(up ? 450 : 2500, up ? 'top' : 'bottom');
     }
     function cmuScrollLockKey(event) {
         if (!event.isTrusted || !shouldRun() || settings.enabled === false || !isChatRoomPath() || event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
         const editor = event.target?.closest?.('textarea,[contenteditable="true"]');
-        if (editor && isChatInputElement(editor)) cmuScrollLockFree();
+        if (editor && isChatInputElement(editor)) cmuScrollLockSend();
     }
 
     var CMU_FOLD;
@@ -29897,12 +29994,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             S.returning = null; S.beforeKeyboard = null;
             const t = S.transcript;
             if (!t) return;
-            t.follow = direction !== 'top'; t.anchor = null; t.followReason = 'explicit-' + direction;
+            t.follow = direction === 'bottom'; t.anchor = null; t.followReason = 'explicit-' + direction;
             t.userUntil = 0; t.jumpUntil = performance.now() + ms; t.lastMove = null;
         }
         function yielding(t) {
             return !t.port.isConnected || performance.now() < t.userUntil || performance.now() < t.jumpUntil ||
-                CMU_READING.finishing?.(t.port) || CMU_READING.manual() || CMU_READING.editing() || CMU_READING.restoring();
+                CMU_READING.holding?.(t.port) || CMU_READING.manual() || CMU_READING.editing() || CMU_READING.restoring();
         }
         function scrollTranscript(t, value) {
             if (yielding(t) || Math.abs(t.port.scrollTop - value) < 2) return;
@@ -30052,7 +30149,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // Include native toolbars just above the painted input box.
             const end = t.nativeFit || automatic() ? box.top - t.endGap : Math.min(box.top, host.top) - 8;
             const rect = t.port.getBoundingClientRect(), scale = transcriptScale(t);
-            if (t.follow && CMU_READING.locked(t.port) && !CMU_READING.restoring() && !CMU_READING.finishing?.(t.port)) {
+            if (CMU_READING.holding?.(t.port)) {
+                t.follow = false; t.followReason = 'output-reading'; t.anchor = null;
+            } else if (t.follow && CMU_READING.locked(t.port) && !CMU_READING.restoring()) {
                 t.follow = false; t.followReason = 'user-reading'; t.anchor = readAnchor(t);
             }
             const anchor = !t.follow ? t.anchor?.node?.isConnected ? t.anchor : readAnchor(t) : null;
@@ -30100,7 +30199,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (Math.abs(delta) > 1) scrollTranscript(t, t.port.scrollTop + delta / scale);
                 }
             } else preserveAnchor(t, anchor);
-            t.anchor = t.follow ? null : anchor;
+            t.anchor = t.follow || CMU_READING.holding?.(t.port) ? null : anchor;
             t.written = t.port.scrollTop;
         }
         function findContext(input) {
@@ -40208,7 +40307,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_4184_BOOT_PENDING__;
+        delete page.__CMU_4185_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
