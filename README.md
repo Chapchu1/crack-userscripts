@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.13 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.14 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.135 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,12 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 22일 모바일 유틸 4.18.14 키보드 여백과 점수 줄 겹침 완화
+
+- 폴드 커버 화면의 Edge 자동 모드에서 키보드가 열리며 높이가 여러 번 달라질 때, 짧은 시간 안에 들어오는 마지막 보정 신호를 확인합니다. 한글 조합이 시작돼도 이 확인은 유지합니다.
+- 키보드 높이가 0이 되고 전체 화면이 돌아왔는데 이전 화면 높이가 잠시 남는 경우에 입력창을 먼저 복귀시킵니다. 확대, 실제 화면 크기 변경, 수동 보정과 다른 키보드 높이를 구분합니다.
+- 입력창 위의 모델 점수 줄에 테마에 맞는 불투명 배경을 적용했습니다. 입력창과 따로 움직이는 기본 이동 화살표의 위치 판정도 보완했습니다.
 
 ## 2026년 12월 22일 모바일 유틸 4.18.13 한글 입력 중 버벅임 완화
 
