@@ -15,14 +15,16 @@ async function enterLines(p, bottom) {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const box = document.querySelector('#compose').getBoundingClientRect();
         const port = document.querySelector('[data-cmu-keyboard-transcript]').getBoundingClientRect();
-        return { bottom: box.bottom - v.offsetTop, height: box.height, gap: box.top - port.bottom,
+        return { bottom: box.bottom - v.offsetTop, height: document.activeElement.getBoundingClientRect().height, gap: box.top - port.bottom,
             atEdit: document.activeElement.bottomAtEdit };
     }, { pan, height });
     const editor = p.locator('.__chat_input_textarea');
     await editor.evaluate(input => {
         input.innerHTML = '<div>첫 줄</div>';
         getSelection().collapse(input.lastChild, 1);
-        input.style.cssText = 'line-height:25.6px;height:auto;padding-bottom:12px;min-height:40px;max-height:126.4px;overflow-y:auto';
+        // Preserve the userscript's inline spacing above the live editor.
+        Object.assign(input.style, { lineHeight: '25.6px', height: 'auto', paddingBottom: '12px',
+            minHeight: '40px', maxHeight: '126.4px', overflowY: 'auto' });
         const box = input.closest('#compose');
         box.style.height = 'auto';
         input.addEventListener('input', () => {
@@ -30,18 +32,35 @@ async function enterLines(p, bottom) {
             input.bottomAtEdit = box.getBoundingClientRect().bottom - visualViewport.offsetTop;
         });
     });
+    await p.waitForSelector('#cmu-shortcut-editor-style', { state: 'attached', timeout: 6000 });
     const start = await measure(0);
+    await p.evaluate(() => {
+        const port = document.querySelector('[data-cmu-keyboard-transcript]');
+        const { get } = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+        port.historyReads = 0;
+        Object.defineProperty(port, 'textContent', { configurable: true, get() {
+            this.historyReads++;
+            return get.call(this);
+        } });
+    });
     for (const [key, pan] of [['Enter', firstPan], ['Enter', firstPan], ['Enter', 12], ['Enter', 24],
-        ['Enter', 24], ['Backspace', 12], ['Backspace', 0]]) {
+        ['Enter', 24], ['Backspace', 12], ['Backspace', 0], ['Backspace', 0], ['Backspace', 0], ['Backspace', 0]]) {
         await p.keyboard.press(key);
         const state = await measure(pan);
         console.log('line edit', key, pan, state);
-        assert.ok(state.height > start.height + 20, 'the editor should grow with its content');
+        if (key === 'Enter') assert.ok(state.height > start.height + 20, 'the editor should grow with its content');
         assert.ok(Math.abs(state.bottom - bottom) < 1, 'visible bottom changed after ' + key + ': ' + state.bottom);
         assert.ok(Math.abs(state.atEdit - bottom) < 1, 'line growth displaced the controls before resize: ' + state.atEdit);
         assert.ok(state.gap >= 0, 'history should stay above the growing composer');
         assert.ok(await editor.evaluate(input => input === document.activeElement && input.innerText.includes('첫 줄')));
     }
+    assert.ok(Math.abs((await measure(0)).height - start.height) < 1, 'all extra lines removed');
+    const reads = await p.evaluate(() => {
+        const port = document.querySelector('[data-cmu-keyboard-transcript]');
+        delete port.textContent;
+        return port.historyReads;
+    });
+    assert.equal(reads, 0, 'a line change should not scan the full conversation');
     assert.ok((await measure(24, 358)).bottom <= 358, 'real keyboard growth still wins during a pan');
     assert.ok(Math.abs((await measure(24)).bottom - bottom) < 1, 'reacquire at the same pan');
     await p.evaluate(() => {
@@ -52,10 +71,95 @@ async function enterLines(p, bottom) {
     await p.evaluate(() => { delete document.elementFromPoint; });
     assert.ok((await measure(300)).bottom <= 405.34, 'do not extend beyond the layout viewport');
     await editor.evaluate(input => {
-        input.style.cssText = 'height:63px';
+        input.style.height = '63px';
         input.closest('#compose').style.height = '192.7px';
     });
     await measure(0);
+}
+
+// Android can reopen a focused editor through a caret handle, an ancestor
+// or the IME itself. No pointerdown on the editor and no new focusin.
+async function reopenFocused(p, editor, resize) {
+    const closed = 759.619, open = 405.33334;
+    const aligned = (actual, label) => {
+        console.log('focused reopen', label, actual);
+        assert.ok(Math.abs(actual - 474.86) < 1, label + ': ' + actual);
+    };
+    const restored = async () => {
+        assert.ok(Math.abs(await resize(closed) - 731.6) < 1);
+        assert.ok(await editor.evaluate(el => el === document.activeElement));
+        assert.equal(await p.locator('[data-cmu-keyboard-transcript]').count(), 0);
+    };
+    await editor.tap();
+    aligned(await resize(open), 'initial tap');
+    await restored();
+    const reading = await p.evaluate(() => {
+        const port = document.querySelector('#sc');
+        port.dispatchEvent(new Event('touchmove', { bubbles: true }));
+        port.scrollTop = port.scrollTop < 300 ? 420 : 180;
+        return port.scrollTop;
+    });
+    await p.waitForTimeout(720); // The closing toolbar guard has expired.
+    aligned(await resize(open), 'after scrolling');
+    assert.ok(Math.abs(await p.locator('#sc').evaluate(el => el.scrollTop) - reading) < 2, 'preserve the newly read line');
+    await resize(670); // First frame of Back, before the full height returns.
+    await restored();
+    await p.waitForTimeout(360);
+    aligned(await resize(open), 'after partial close');
+    // Ignore an isolated stale resize immediately after Back.
+    const bounce = await p.evaluate(async ({ open, closed }) => {
+        // Keep both events inside the 320 ms guard, even on a slow CI runner.
+        const now = performance.now();
+        performance.now = () => now;
+        try {
+            for (const height of [closed, open]) {
+                visualViewport.height = height;
+                visualViewport.dispatchEvent(new Event('resize'));
+                await new Promise(requestAnimationFrame);
+            }
+            return document.querySelector('#compose').getBoundingClientRect().bottom;
+        } finally { delete performance.now; }
+    }, { open, closed });
+    assert.ok(Math.abs(bounce - 731.6) < 1, 'no jump on a closing bounce, got ' + bounce);
+    await restored();
+    await p.waitForTimeout(360);
+    // A real keyboard change must override a saved rect.
+    const short = await resize(358);
+    assert.ok(short <= 358);
+    const duringDelete = await editor.evaluate(el => {
+        const box = el.closest('#compose'), previous = box.style.height;
+        box.style.height = '169.5px';
+        const bottom = box.getBoundingClientRect().bottom;
+        box.style.height = previous;
+        return bottom;
+    });
+    assert.ok(Math.abs(duringDelete - short) < 1, 'retain the current edge while deleting a line');
+    aligned(await resize(open), 'after keyboard height change');
+    await restored();
+    await p.waitForTimeout(360);
+    const panned = await p.evaluate(async ({ open, pan }) => {
+        visualViewport.height = open;
+        visualViewport.dispatchEvent(new Event('resize'));
+        visualViewport.offsetTop = pan;
+        visualViewport.dispatchEvent(new Event('scroll'));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return document.querySelector('#compose').getBoundingClientRect().bottom - pan;
+    }, { open, pan: firstPan });
+    aligned(panned, 'caret pan before first paint');
+    await p.evaluate(() => { visualViewport.offsetTop = 0; });
+    await restored();
+    await p.evaluate(() => { navigator.virtualKeyboard.boundingRect = new DOMRect(); });
+    await resize(closed);
+    await p.waitForTimeout(360);
+    await p.evaluate(() => { navigator.virtualKeyboard.boundingRect = new DOMRect(0, 406, 411, 353); });
+    assert.ok(await resize(open) <= 406, 'a live-only rectangle is not a retained keyboard');
+    await restored();
+    // A page-selected policy takes precedence even after a matching close.
+    await p.evaluate(() => { document.querySelector('meta[name=viewport]').content += ', interactive-widget=resizes-visual'; });
+    await p.waitForTimeout(360);
+    assert.ok(await resize(open) <= 406, 'respect page policy');
+    await restored();
+    await p.evaluate(() => { document.querySelector('meta[name=viewport]').content = 'width=device-width,initial-scale=1'; });
 }
 
 // Edge can retain the *same* rectangle before tapping, while open and after
@@ -150,6 +254,7 @@ async function retainedRect(b) {
             assert.ok(Math.abs(await resize(759.619) - 731.6) < 1, 'stay restored without a geometry event');
             await p.evaluate(() => { document.querySelector('#sc').scrollTop += 80; });
         }
+        await reopenFocused(p, editor, resize);
         await editor.tap();
         await p.evaluate(() => { navigator.virtualKeyboard.boundingRect = new DOMRect(0, 406, 300, 353); });
         assert.ok(await resize(405.33334) <= 406, 'narrow keyboard must not get the full-width estimate');

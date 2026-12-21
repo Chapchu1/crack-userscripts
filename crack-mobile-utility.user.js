@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.18
+// @version      4.18.19
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.18' || page.__CMU_41818_BOOT_PENDING__) return;
-    page.__CMU_41818_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.19' || page.__CMU_41819_BOOT_PENDING__) return;
+    page.__CMU_41819_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.18';
+    const VERSION = '4.18.19';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -6945,8 +6945,6 @@ function cmuMain() {
         CMU_INPUT_COUNTER.delayedTimer = 0;
         CMU_INPUT_COUNTER.alertTimer = 0;
         CMU_INPUT_COUNTER.renderedElement?.classList.remove('cmu-input-counter-over-pulse');
-        if (editor instanceof HTMLElement)
-            CMU_INPUT_COUNTER.resizeObserver?.unobserve(editor);
         if (editor instanceof HTMLElement && handlers) {
             editor.removeEventListener('input', handlers.schedule, true);
             editor.removeEventListener('keyup', handlers.schedule, true);
@@ -7092,10 +7090,10 @@ function cmuMain() {
         }
         catch (_) { }
         if (typeof ResizeObserver === 'function') {
+            // Counter placement is relative to the action row. Growing or
+            // shrinking a line moves the row and counter together.
             CMU_INPUT_COUNTER.resizeObserver = cmuSharedResizeClient(scheduleCmuInputCounterSync);
             CMU_INPUT_COUNTER.resizeObserver.observe(host);
-            if (CMU_INPUT_COUNTER.editor instanceof HTMLElement)
-                CMU_INPUT_COUNTER.resizeObserver.observe(CMU_INPUT_COUNTER.editor);
         }
     }
     function cmuInputCounterRemovePlacement() {
@@ -7219,7 +7217,6 @@ function cmuMain() {
         if (!(editor instanceof HTMLElement) || editor === CMU_INPUT_COUNTER.editor) return;
         cmuInputCounterUnbindEditor();
         CMU_INPUT_COUNTER.editor = editor;
-        CMU_INPUT_COUNTER.resizeObserver?.observe(editor);
         CMU_INPUT_COUNTER.editorObserver = cmuComposerSubscribe(editor, () => scheduleCmuInputCounterSync(false));
     }
     function renderCmuInputCounter() {
@@ -30027,6 +30024,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (m.type === 'attributes' && /^(class|style)$/.test(m.attributeName) &&
                     S.root?.contains(m.target) && m.target !== S.root) continue;
                 if (m.type === 'attributes' && (!S.root || !visible(S.root))) {
+                    // A line break changes transcript height and padding. These
+                    // writes cannot by themselves introduce a shortcut menu.
+                    if (m.attributeName === 'style' && m.target !== S.root &&
+                        m.target.matches('[data-cmu-keyboard-transcript],[data-cmu-reading-lift],[data-cmu-end-room]')) continue;
                     const raw = m.target.textContent;
                     if (!raw?.includes('단')) continue;
                     const text = compact(raw);
@@ -30154,8 +30155,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const edgeAuto = () => unified() && !!options.nativeResize?.();
         const nativePolicy = () => !!P.node?.isConnected && P.node.getAttribute('content') === P.applied;
         const chatMain = input => input?.closest('main') || input?.closest('[role="main"]');
-        // A closed keyboard can leave the editor focused. Do not arm another
-        // correction for a late, smaller resize unless a new tap starts a cycle.
+        // Android Back can leave focus on the editor. Only a new gesture may
+        // cancel the closing guard, even if we measure a new closed baseline.
         let keyboardOpen = false, closedAt = -Infinity, inset = null, touched = null;
         function coverScreen(width) {
             const screen = window.screen, dpr = window.devicePixelRatio;
@@ -30166,12 +30167,27 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             closedAt = -Infinity;
             K.closing = null;
             if (!unified() || keyboardOpen ||
-                (inset?.input === input && performance.now() - inset.at < (K.owner === input ? 450 : 180) &&
+                (inset?.input === input && !inset.rearmed && performance.now() - inset.at < (K.owner === input ? 450 : 180) &&
                     Math.abs(inset.width - window.innerWidth) <= 3)) return;
             const view = viewport(false);
             if (view.keyboard) return;
+            inset = measureClosedEditor(input, view);
+        }
+        // Some Edge builds retain the last full IME rectangle in read-only
+        // mode. It is only a comparison sample, never proof of an open IME.
+        function retainedCoverTop(view) {
+            const unit = view.width / 1080;
+            if (!edgeAuto() || K.owner || !coverScreen(view.width) || Math.abs(view.top) > 2 ||
+                Math.abs(view.left) > 2 || Math.abs(view.height / unit - 1996) > 24 ||
+                !view.imeHeight || Math.abs(view.imeHeight / unit - 926) > 4 ||
+                nativePolicy() || siteWidget() || keyboardOverlayMode()) return null;
+            const rect = keyboardRect();
+            return rect && Math.abs(rect.bottom - view.height) <= 2 && Math.abs(rect.left) <= 2 &&
+                Math.abs(rect.right - view.width) <= 2 ? rect.top : null;
+        }
+        function measureClosedEditor(input, view, retainedTop = retainedCoverTop(view)) {
             const context = findContext(input);
-            if (!context) { inset = null; return; }
+            if (!context) return null;
             const { host, box } = context;
             // Preserve a small intentional margin. A toolbar disappearing above
             // the keyboard may also expose an unrelated gap outside the main area.
@@ -30181,29 +30197,48 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const gap = edge - hostBottom;
             const inside = hostBottom - boxBottom;
             const outside = gap > 0 && gap <= 24 ? gap : 0;
-            inset = { input, gap: outside, boxGap: outside + (inside > 0 && inside <= 32 ? inside : 0),
+            const cycle = { input, gap: outside, boxGap: outside + (inside > 0 && inside <= 32 ? inside : 0),
                 width: view.width, height: view.height, top: view.top, at: performance.now(),
                 closedBottom: boxBottom - view.top, cover: false };
             // Match the painted editor before any keyboard translation. Scrolling
             // can hide one row of Edge's toolbar before the next tap.
             if (edgeAuto() && Math.abs(view.scale - 1) <= .06 && Math.abs(view.top) <= 2 && coverScreen(view.width)) {
-                const unit = view.width / 1080, h = view.height / unit, y = inset.closedBottom / unit;
-                inset.cover = (Math.abs(h - 1996) <= 84 && Math.abs(y - 1920) <= 26) ||
+                const unit = view.width / 1080, h = view.height / unit, y = cycle.closedBottom / unit;
+                cycle.cover = (Math.abs(h - 1996) <= 84 && Math.abs(y - 1920) <= 26) ||
                     (h >= 1996 && h <= 2152 && Math.abs(h - y - 76) <= 16);
-                if (!inset.cover && Math.abs(h - 2132) <= 18 && Math.abs(y - 1920) <= 16) {
-                    inset.cover = true;
-                    inset.staticToolbar = true;
+                if (!cycle.cover && Math.abs(h - 2132) <= 18 && Math.abs(y - 1920) <= 16) {
+                    cycle.cover = true;
+                    cycle.staticToolbar = true;
                 }
-                // Edge can retain the previous IME rectangle in read-only mode
-                // even while the full page and closed editor are visible. Save
-                // it for comparison only. It cannot open the keyboard by itself.
-                if (inset.cover && !K.owner && !keyboardOverlayMode() && !nativePolicy() && !siteWidget() &&
-                    Math.abs(h - 1996) <= 24 && Math.abs(view.left) <= 2) {
-                    const rect = keyboardRect();
-                    if (rect && Math.abs(rect.height / unit - 926) <= 4 &&
-                        Math.abs(rect.bottom - view.height) <= 2 && Math.abs(rect.left) <= 2 &&
-                        Math.abs(rect.right - view.width) <= 2) inset.retainedTop = rect.top;
+                if (cycle.cover && retainedTop != null) {
+                    cycle.retainedTop = retainedTop;
+                    cycle.closedBox = box;
                 }
+            }
+            return cycle;
+        }
+        function rearmClosedCover(input, view) {
+            // A caret handle or the IME can reopen the same focused editor
+            // without another pointerdown or focusin. Measure only after restore,
+            // never copy a previous opening's pan confirmation or keyboard edge.
+            if (!edgeAuto() || K.owner || (!view.imeHeight && inset?.retainedTop == null)) return;
+            // An intermediate animation height is not a closed measurement.
+            if (Math.abs(view.height - window.innerHeight) > 2 ||
+                Math.abs(view.height - document.documentElement.clientHeight) > 2) return;
+            const top = retainedCoverTop(view);
+            if (inset?.retainedTop != null) {
+                inset.visualConfirmed = false;
+                if (top === inset.retainedTop && inset.input === input && inset.closedBox.contains(input) &&
+                    Math.abs(inset.height - view.height) <= 2 && Math.abs(inset.width - view.width) <= 2 &&
+                    Math.abs(inset.closedBox.getBoundingClientRect().bottom - view.top - inset.closedBottom) <= 2) return;
+                if (inset.rearmed) inset = null;
+                else delete inset.retainedTop;
+            }
+            if (top == null) return;
+            const cycle = measureClosedEditor(input, view, top);
+            if (cycle?.retainedTop != null) {
+                cycle.rearmed = true;
+                inset = cycle;
             }
         }
         try { K.api = navigator.virtualKeyboard || null; } catch (_) { /* Unsupported context. */ }
@@ -30389,6 +30424,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if ((directClose || visualClose) && inset?.cover && !K.releasing && !document.hidden) {
                 K.releasing = true;
                 try { sync(); } finally { K.releasing = false; }
+            } else if (inset?.retainedTop != null && !inset.visualConfirmed && !K.owner &&
+                Math.abs(window.visualViewport?.offsetTop) <= 2 && performance.now() - closedAt >= 320) {
+                // Edge may scroll to the caret before the first animation frame.
+                // Remember an actual, hit-tested unpanned match, not just a resize.
+                if (viewport(false).source === 'edge-cover-visual') inset.visualConfirmed = true;
             }
             // A window and visualViewport event in the same tick share one frame.
             if (!unified()) updateMotion(viewport(false));
@@ -30608,7 +30648,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return { ...v, bottom: edge, measuredBottom: edge, height: edge - v.top, closing: true };
         }
         function coverEdge(raw, width, top, scale, visualHeight, rect, layout, geometry) {
-            // This is an opt-in, per-tap estimate for a particular Edge cover
+            // This is an opt-in, per-opening estimate for a particular Edge cover
             // screen. Never move past a reported edge on a partial/floating IME.
             const c = inset;
             if (!c?.cover || !edgeAuto() || !automatic() ||
@@ -31009,7 +31049,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const visibleEnd = rect && rect.bottom > Math.max(view.top, transcriptTop(t)) &&
                 rect.bottom <= end + 32 && rect.bottom >= end - 112;
             const reason = atEnd(t) ? 'scroll-end' : visibleEnd ? 'message-end-visible' : 'reading-history';
-            return { ...t, follow: reason !== 'reading-history', reason, anchor: readAnchor(t),
+            return { ...t, follow: reason !== 'reading-history', reason, anchor: readAnchor(t), scrollTop: t.port.scrollTop,
                 endGap: Math.max(8, Math.min(160, (box?.top ?? end) - (rect?.bottom ?? end))) };
         }
         function ownStyle(owner, prop, value) {
@@ -31139,7 +31179,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function startTranscript(input) {
             const context = findTranscript(input);
             if (!context) return;
-            const seed = S.beforeKeyboard?.port === context.port ? S.beforeKeyboard : captureTranscript(input);
+            // No tap means the old reading anchor may predate a manual scroll.
+            const prior = S.beforeKeyboard;
+            const moved = inset?.rearmed && prior && Math.abs(prior.scrollTop - context.port.scrollTop) > 1;
+            const seed = prior?.port === context.port && !moved ? prior : captureTranscript(input);
             S.returning = null;
             const t = S.transcript = { ...context, host: context.port, styles: new Map(), listeners: [], nativeFit: S.nativeFit,
                 follow: seed?.follow ?? atEnd(context), anchor: seed?.anchor, written: context.port.scrollTop,
@@ -31446,7 +31489,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // A top-anchored editor grows down across the reported keyboard
             // edge before ResizeObserver fires. Let CSS grow the box upward
             // immediately, leaving the native caret and Send button in view.
-            if (v.source === 'edge-cover-visual' && dock.host === S.box && !dock.pinFailed &&
+            if (v.keyboard && inset?.cover && inset.input === S.input && edgeAuto() &&
+                !siteWidget() && dock.host === S.box && !dock.pinFailed &&
                 S.box.getBoundingClientRect().height <= v.height - 16) {
                 setDockPosition(v, target);
                 const rect = S.box.getBoundingClientRect();
@@ -31597,7 +31641,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             S.frame = 0;
             let initialView = viewport();
             remember(initialView);
-            updateMotion(viewport(false));
+            updateMotion(unified() ? initialView : viewport(false));
             syncViewportPolicy();
             options.onViewport?.();
             if (!options.enabled?.() || options.suspended?.() || document.hidden || Math.abs(initialView.scale - 1) > .06) {
@@ -31612,7 +31656,6 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (!K.owner) initialView = viewport();
             }
             if (unified()) {
-                observeCover(initialView);
                 if (!initialView.keyboard && keyboardOpen) {
                     closedAt = performance.now();
                     K.closing = edgeAuto() && inset && inset.input === input ? inset : null;
@@ -31620,6 +31663,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     releaseMotion('closed');
                 }
                 if (initialView.keyboard && performance.now() - closedAt < 320) return;
+                observeCover(initialView);
                 keyboardOpen = initialView.keyboard;
             } else {
                 keyboardOpen = false; closedAt = -Infinity; inset = null;
@@ -31628,6 +31672,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 (input === document.activeElement || input.contains(document.activeElement));
             if (!focused) {
                 cancelOpening(); restore(); reconcileReturn();
+                if (inset?.retainedTop != null && (!keyboardOpen || input !== inset.input)) inset = null;
                 K.closing = null;
                 S.blockedHost = null; S.beforeKeyboard = null; return;
             }
@@ -31641,6 +31686,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 cancelOpening();
                 const returning = !!S.transcript;
                 restore();
+                rearmClosedCover(input, v);
                 reconcileReturn();
                 // Keep the position captured before keyboard animation. A layout
                 // resize can arrive before its viewport event without any user scroll.
@@ -41611,7 +41657,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41818_BOOT_PENDING__;
+        delete page.__CMU_41819_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
