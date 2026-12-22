@@ -11,6 +11,7 @@ node tests/design/behavior.cjs
 node tests/design/wish-notices.cjs
 node tests/design/mobile-review.cjs
 node tests/design/mobile-room-button.cjs
+node tests/design/mobile-room-overlay.cjs
 node tests/design/mobile-keyboard.cjs
 node tests/design/mobile-scroll.cjs
 node tests/design/mobile-draft.cjs
@@ -49,6 +50,7 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `radio-layout.cjs`는 가로 공간에 따른 모델 간격, 가운데 정렬, 가로 스크롤과 새로고침 버튼을 확인한다.
 - `mobile-keyboard.cjs`는 Edge에서 입력창에 커서가 남은 채 새 터치 없이 키보드를 다시 열 때 여백과 읽던 위치를 확인합니다. 엔터와 백스페이스로 줄 수가 바뀔 때 입력창 하단 위치와 대화 전체를 읽는 횟수를 검사합니다. 자판 높이 변경, 화면 잘림, 측정 요청 누락과 닫힘 복원도 검사합니다.
 - `mobile-room-button.cjs`는 상단바 로고와 검색 위치, 접힌 방 설정 버튼 호출, 위치 네 가지와 기존 설정 이전, 상단바 교체 및 다른 버튼과의 겹침 여부를 확인합니다.
+- `mobile-room-overlay.cjs`는 스토리·캐릭터 채팅에서 방 설정 패널의 터치 영역, 라존데와 손잡이 복귀, 키보드가 열린 상태에서 초안 보존을 확인합니다.
 - `mobile-scroll.cjs`는 투명한 입력창을 포함한 대화 목록에서 마지막 줄 여백, 입력창 높이 변경과 직접 스크롤한 위치를 확인합니다.
 - `mobile-draft.cjs`는 Chromium의 한글 조합 입력을 사용해 자동저장 직전 편집기 교체, 삭제, 전송 직후 이전 대화 목록이 잠시 남는 경우를 검사합니다.
 - `wish-keyboard.cjs`는 두 스크립트의 단독·동시 실행에서 매니저 열기, 지연된 키보드 신호, 창 내부 입력과 채팅 복귀를 검사합니다.
