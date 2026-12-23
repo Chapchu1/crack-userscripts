@@ -18,7 +18,7 @@ async function test(b,story){
   await p.waitForFunction(()=>!!rp.state.modal);
   const home=p.locator('.m3-local-hub'),pop=p.locator('#wish-local-rp');
   await home.waitFor();assert((await home.boundingBox()).y<215);
-  const open=async n=>{await home.locator('[data-act="localRP"][data-arg="'+n+'"]').tap();await pop.locator('.wrap').waitFor();};
+  const open=async(n,host=home)=>{await host.locator('[data-act="localRP"][data-arg="'+n+'"]').tap();await pop.locator('.wrap').waitFor();};
   const close=async()=>{await pop.getByRole('button',{name:'닫기',exact:true}).tap();await pop.waitFor({state:'detached'});};
   const overflow=async loc=>assert(await loc.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   await overflow(home);
@@ -60,9 +60,55 @@ async function test(b,story){
   await open(4);await pop.getByText('전체 책장',{exact:true}).first().waitFor();await close();
   await open(3);await pop.getByText('전체 수집',{exact:true}).first().waitFor();await close();
   await open(0);await pop.getByLabel('이 방에서만 보충 자료 전달').waitFor();await close();
-  await p.locator('.m3-bottomnav [data-arg="memory"]').tap();
-  await p.locator('[data-key="pg-memory"] .m3-local-hub').waitFor();
-  await overflow(home);await open(0);await close();
+  // Compare with the live AI menu rather than hardcoding a theme or font.
+  const nav=async id=>{
+    await p.locator('.m3-bottomnav [data-arg="'+id+'"]').tap();
+    const view=p.locator('[data-key="pg-'+id+'"]');
+    await view.waitFor();return view;
+  };
+  const style=menu=>menu.evaluate(el=>{
+    const box=getComputedStyle(el),active=getComputedStyle(el.querySelector('.active'));
+    return [box.backgroundColor,box.borderRadius,box.gap,active.fontSize,active.height,active.backgroundColor,active.color];
+  });
+  const ai=await nav('ai'),reference=await style(ai.locator('.m3-unified-tabs').first());
+  const memory=await nav('memory'),menu=memory.locator('.m3-unified-tabs').first();
+  assert.equal(await memory.locator('.m3-local-hub').count(),0);
+  await overflow(menu);await overflow(memory);
+  assert.deepEqual(await menu.locator('button').allTextContents(),['기록','자료집','진행 규칙','최근 전달','방 서재','전체 책장']);
+  const grid=await menu.locator('button').evaluateAll(buttons=>buttons.map(b=>({
+    y:b.offsetTop,icon:b.querySelector('svg')?.innerHTML,fit:b.scrollWidth<=b.clientWidth+1
+  })));
+  assert(grid.every(b=>b.fit&&b.icon));assert.equal(new Set(grid.map(b=>b.icon)).size,6);
+  assert.equal(new Set(grid.map(b=>b.y)).size,w>360?2:3);
+  for(const id of ['reference','records','rules']){
+    await menu.locator('[data-act="memoryGroup"][data-arg="'+id+'"]').tap();
+    await menu.locator('[data-arg="'+id+'"][aria-pressed="true"]').waitFor();
+    assert.equal(await menu.locator('[aria-pressed="true"]').count(),1);
+  }
+  await memory.locator('[data-act="xNew"]').waitFor();
+  assert.deepEqual(await style(menu),reference);
+  if(process.env.AD_SCREENSHOTS)await p.screenshot({path:process.env.AD_SCREENSHOTS+'/memory-'+w+'.png',scale:'css'});
+  for(const [key,label] of [['0','이 방 기억'],['2','선별 확인'],['3','서재'],['4','책장']]){
+    await open(key,memory);
+    assert.equal(await pop.locator('.tabs [aria-pressed="true"]').innerText(),label);
+    await close();
+    assert.equal(await menu.locator('.active').innerText(),'진행 규칙');
+  }
+  await memory.locator('[data-act="relationMap"]').tap();
+  const graph=p.locator('#rpcm-hybrid-relation-map');
+  await graph.locator('[data-map-close]').first().tap();
+  await graph.locator('.shell').waitFor({state:'hidden'});
+  assert.equal(await menu.locator('.active').innerText(),'진행 규칙');
+  if(!story){
+    await p.setViewportSize({width:768,height:759});
+    await p.waitForFunction(()=>document.querySelector('[data-key="memory-menu"]')?.clientWidth>500);
+    const rows=await menu.locator('button').evaluateAll(buttons=>buttons.map(b=>b.offsetTop));
+    assert.deepEqual(rows.map(y=>y===rows[0]),[true,true,true,false,false,false]);
+    assert.equal(new Set(rows).size,2);
+    await p.setViewportSize({width:w,height:759});
+  }
+  await nav('check');await home.locator('[data-local-health]').waitFor();
+  await nav('memory');await menu.waitFor();
   await p.locator('[data-act="memoryHelper"]').first().tap();
   await p.locator('.m3-helper-sheet [data-act="localRP"]').tap();
   await pop.locator('.wrap').waitFor();await close();
