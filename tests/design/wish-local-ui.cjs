@@ -32,6 +32,8 @@ async function offline(p) {
       if(method==='GET' && u.hostname==='api.frankfurter.app' && u.pathname==='/latest')
         return {rates:{KRW:1300}};
       const main='f'.repeat(24), wiki='/crack-api/stories/'+C, memories='/crack-gen/v3/chats/'+R+'/summaries';
+      // A valid room response allows the existing room-title resolver to reuse its cached result.
+      if(u.pathname==='/crack-gen'+chat)data={_id:R,title:'겨울 여행'};
       if(u.pathname===wiki)data={_id:C,wiki:{available:true,mainDocumentId:main,hasContent:true}};
       if(u.pathname===wiki+'/wiki')data={story:{storyId:C},mainDocument:{documentId:main},document:{isMain:true,documentId:main,title:'분수대',content:'봄에 물이 나오는 분수대<spoiler>비밀</spoiler>'}};
       if(u.pathname===memories)data={summaries:[{_id:'a',type:'longTerm',title:'산장',text:'산장 문을 잠갔다.'},{_id:'b',type:'shortTerm',text:'가리기'}],hasNext:false};
@@ -177,6 +179,11 @@ async function check(b,width,cmu) {
     await rows.first().getByText(note,{exact:true}).waitFor();
     await scan();
     await inspect('reader');
+    assert.equal(await rows.getByRole('button',{name:'기억 후보 보기'}).count(),1);
+    await tap('기억 후보 보기',rows.first());
+    assert.deepEqual(await modal.locator('.snippet').allTextContents(),[first]);
+    await tap('돌아가기');
+    assert.deepEqual(await rows.locator('.lr-body').allTextContents(),[first,'길을 따라 걸었다.',partial]);
     await tap('가져오기');
     await tap('발췌문 선택');
     await modal.getByText('내용 확인',{exact:true}).waitFor();
@@ -190,6 +197,10 @@ async function check(b,width,cmu) {
     await tap('검색');
     assert.deepEqual(await rows.locator('.lr-body').allTextContents(),[first]);
     await rows.getByRole('button',{name:'북마크 해제'}).waitFor();
+    await tap('기억 후보 보기',rows.first());
+    await tap('전체 선택');await tap('선택한 카드 저장');
+    const saved=modal.locator('section').filter({has:p.locator('.snippet').filter({hasText:first})}).last();
+    await saved.getByText(/발췌 · 사용 안 함/).waitFor();
     await p.goBack();
     await modal.waitFor({state:'detached'});
     assert.equal(await p.locator('#compose textarea').inputValue(),draft);

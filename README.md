@@ -9,7 +9,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
 | Crack Mobile Utility · 모바일 유틸 | 4.18.21 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.138 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.139 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -17,6 +17,14 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 23일 위시 RP 0.5.139 기억 도우미와 서재
+
+- **홈 → 기억 도우미 · 서재**에서 이 방의 자동 조회와 보관 상태를 확인합니다. 바로 아래에 **최근 전달**, **방 서재**, **전체 책장**, **관계도**가 있습니다. **기억·자료**에서도 열 수 있습니다. 기존 **AI 기억 도우미**는 연결한 AI에 질문하는 별도 기능입니다.
+- **최근 전달**에서 이 탭의 보충 기록과 제외 사유를 확인하고, 문장을 시험해 볼 수 있습니다. 자동 조회는 위시 주입이 켜진 방에서 작동합니다. 직접 선택한 규칙을 먼저 담고, 긴 위키 문단은 단서가 충분할 때 관련 문장을 발췌합니다. 잘림 신호가 있으면 이어 쓰기 요청문을 복사할 수 있습니다. 자동 결제나 재전송은 하지 않습니다.
+- **방 서재**에서 확정 답변의 **기억 후보 보기**를 누르면 원하는 문단만 골라 보관할 수 있습니다. 이 카드는 처음에는 꺼져 있습니다. 자동 보관은 기존 선택을 유지합니다. **전체 책장**에서 같은 계정의 다른 방을 읽어도 그 내용은 현재 방에 들어가지 않습니다. 이전 버전의 책은 해당 방을 다시 방문하면 표시됩니다.
+- **관계도**에서 인물을 선택하고 상대를 펼치면 양쪽 관계를 구분해 확인할 수 있습니다. 직접 편집할 수 있는 위시 관계 기록에만 편집 버튼이 나타납니다.
+- 이 기능에는 별도 외부 AI 키가 필요 없습니다. 크랙 서버에서 자료를 읽거나 원래 대화를 보낼 때는 연결이 필요합니다. [자동 조회 범위와 검증 방법](tests/design/wish-connected.md)
 
 ## 2026년 12월 23일 모바일 유틸 4.18.21 방 설정 패널 겹침 수정
 

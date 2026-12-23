@@ -23,6 +23,11 @@ node tests/design/wish-local-send.cjs
 node tests/design/wish-local-ui.cjs
 node tests/design/wish-auto.cjs
 node tests/design/wish-auto-send.cjs
+node tests/design/wish-hub.cjs
+node tests/design/wish-network.cjs
+node tests/design/wish-shelf.cjs
+node tests/design/wish-cap.cjs
+node tests/design/wish-ranking.cjs
 node tests/design/model-modes.cjs
 node tests/design/model-drawer.cjs
 node tests/design/model-motion.cjs
