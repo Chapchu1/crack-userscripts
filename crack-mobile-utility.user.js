@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.25
+// @version      4.18.26
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.25' || page.__CMU_41825_BOOT_PENDING__) return;
-    page.__CMU_41825_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.26' || page.__CMU_41826_BOOT_PENDING__) return;
+    page.__CMU_41826_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.25';
+    const VERSION = '4.18.26';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -4337,6 +4337,7 @@ function cmuMain() {
       background-image:linear-gradient(to bottom,transparent, var(--cmu-floor-color,#121212) 6px) !important;
     }
     html.cmu-enabled body main [data-cmu-chat-floor="light"] { --cmu-floor-color:#fff; }
+    html.cmu-enabled [data-cmu-native-end] { overscroll-behavior-y:none!important; }
     html.cmu-enabled [data-cmu-end-room]::after {
       content:""; display:block; height:var(--cmu-end-room); pointer-events:none;
     }
@@ -24306,8 +24307,158 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             tailDirty = true;
             schedule();
         }
+        // Reduce the list's *native* range. A scroll handler runs after Android
+        // has already painted the fling. Only own verified empty space below
+        // the last visible content, never a message's text or the composer.
+        const cuts = [];
+        const owned = c => c.node.style.getPropertyValue(c.prop) === c.value &&
+            c.node.style.getPropertyPriority(c.prop) === 'important';
+        function release(c) {
+            if (!owned(c)) return; // React or another extension took over.
+            if (c.old) c.node.style.setProperty(c.prop, c.old, c.priority);
+            else c.node.style.removeProperty(c.prop);
+        }
+        function restoreRange() {
+            while (cuts.length) release(cuts.pop());
+            port?.removeAttribute('data-cmu-native-end');
+        }
+        function emptySpace(node) {
+            if (!node.matches('div,section,span') || node.childElementCount || node.textContent.trim() ||
+                node.tabIndex >= 0 || node.hasAttribute('role') || node.matches(virtualList + ',' + tailOverlay)) return false;
+            const css = getComputedStyle(node);
+            return !/fixed|absolute|sticky/.test(css.position) && css.backgroundImage === 'none' &&
+                css.animationName === 'none' && ['::before','::after'].every(p=>/^(none|normal)$/.test(getComputedStyle(node,p).content));
+        }
+        function rangeSources(end, scale) {
+            const sources = [];
+            const add = (node, prop, amount) => { if (amount >= 1) sources.push({node, prop, amount}); };
+            // The same measured parts cover a spacer inside a message, a
+            // nested sibling and a reversed list, without a second DOM walk.
+            for (const part of tailParts) {
+                if (part.offsetHeight < 40 || !port.contains(part) || part.closest(virtualList) ||
+                    part.getBoundingClientRect().top < end - 24 || !emptySpace(part)) continue;
+                const css = getComputedStyle(part);
+                if (css.minHeight.endsWith('px')) add(part, 'min-height', parseFloat(css.minHeight));
+                if (css.height.endsWith('px')) add(part, 'height', parseFloat(css.height));
+            }
+            for (let n = tail, depth = 0; n && n !== port && depth++ < 12; n = n.parentElement) {
+                const rect = n.getBoundingClientRect(), css = getComputedStyle(n);
+                if (rect.bottom > end + 2 && !/absolute|fixed|sticky/.test(css.position)) {
+                    const room = (rect.bottom - end) / scale;
+                    add(n, 'padding-bottom', Math.min(room, parseFloat(css.paddingBottom)));
+                    if (room > 36 && css.minHeight.endsWith('px') && !n.contains(box) &&
+                        n.matches('div,section,article,li') && !n.matches('[role=button],[contenteditable]'))
+                        add(n, 'min-height', Math.min(room, parseFloat(css.minHeight)));
+                }
+                add(n, 'margin-bottom', parseFloat(css.marginBottom));
+            }
+            return sources;
+        }
+        function spinnerOnly(node) {
+            return node.matches('div,section,span') && node.childElementCount > 0 &&
+                !node.matches(virtualList + ',' + tailOverlay) && !node.contains(box) &&
+                !node.querySelector('button,a,input,textarea,select,img,video,[role="button"],[contenteditable],[data-message-group-id]') &&
+                (node.matches('[role="progressbar"]') || node.querySelector('.animate-pulse,.animate-spin,[role="progressbar"]')) &&
+                !node.textContent.trim();
+        }
+        // Remember the browser's serialized CSS (fractional mobile pixels
+        // may be rounded). Only restore styles that we still own.
+        function setCut(c, value) {
+            c.node.style.setProperty(c.prop, value + 'px', 'important');
+            c.value = c.node.style.getPropertyValue(c.prop);
+        }
+        function reduce(node,prop,base,cut,spinner=false) {
+            const c = {node,prop,cut,spinner,spacer:!spinner && tailParts.has(node),old:node.style.getPropertyValue(prop),priority:node.style.getPropertyPriority(prop)};
+            setCut(c,base-cut);
+            return c;
+        }
+        function rememberCut(c) {
+            const prev = cuts.find(x => x.node === c.node && x.prop === c.prop);
+            if (prev) {
+                prev.cut += c.cut;
+                prev.value = c.value;
+            } else cuts.push(c);
+        }
+        function fitNative(initialRoom) {
+            if (!canMeasure(port) || CMU_READING.editing() || port === document.scrollingElement) {
+                restoreRange(); return;
+            }
+            for (let i = cuts.length - 1; i >= 0; --i) {
+                const c = cuts[i];
+                if (!owned(c) || !port.contains(c.node) ||
+                    (c.spinner ? !spinnerOnly(c.node) : c.spacer && !emptySpace(c.node))) {
+                    release(c); cuts.splice(i, 1);
+                }
+            }
+            const max = Math.max(0, port.scrollHeight - port.clientHeight);
+            const reverse = CMU_READING.reversed(port);
+            const fromTop = reverse ? port.scrollTop + max : port.scrollTop;
+            const room = measuredMax === max ? initialRoom : measureRoom(max) - extra;
+            const nearEnd = (reverse ? 0 : max) - port.scrollTop - overrun < 2;
+            if (lastFit.gap == null) { restoreRange(); return; }
+            if (!port.hasAttribute('data-cmu-native-end')) port.setAttribute('data-cmu-native-end', '');
+            // A keyboard lift can outlive the keyboard viewport for one
+            // frame. That transient space belongs to the lift, not the list.
+            if (CMU_READING.liftMoving(port) || port.hasAttribute('data-cmu-reading-lift') &&
+                !port.hasAttribute('data-cmu-keyboard-transcript')) return;
+            // Keep a successful reduction on the next ResizeObserver pass.
+            // A growing composer may need some of the reserved space again.
+            if (room > 1 && cuts.length && !keyboardLayout()) {
+                let needed = room;
+                while (cuts.length && needed > 1) {
+                    const c = cuts[cuts.length - 1], give = Math.min(needed, c.cut);
+                    if (give >= c.cut) { release(c); cuts.pop(); }
+                    else {
+                        c.cut -= give;
+                        setCut(c,parseFloat(c.value) + give);
+                    }
+                    needed -= give;
+                }
+            } else if (overrun && !extra && max > 0 && cuts.length < 12) {
+                // A centered pending indicator leaves blank space on both
+                // sides. Remove its reservation first, then measure the dot
+                // again before trimming any other padding.
+                for (const node of [tail, ...tailParts]) {
+                    if (node.offsetHeight < 100 || !port.contains(node) || node.closest(virtualList) || !spinnerOnly(node)) continue;
+                    const css = getComputedStyle(node);
+                    if (/absolute|fixed|sticky/.test(css.position)) continue;
+                    const prop = parseFloat(css.minHeight) >= 100 ? 'min-height' : 'height';
+                    const base = parseFloat(css.getPropertyValue(prop));
+                    if (!(base >= 100)) continue;
+                    const before = port.scrollHeight, cut = prop === 'min-height' ? base : base - 32;
+                    const c = reduce(node,prop,base,cut,true);
+                    if (port.scrollHeight >= before || node.scrollHeight > node.clientHeight + 1 ||
+                        measureRoom(port.scrollHeight - port.clientHeight) - extra > 1) {
+                        release(c);
+                        measureRoom(port.scrollHeight - port.clientHeight);
+                    } else rememberCut(c);
+                    break;
+                }
+                const end = tail.getBoundingClientRect().bottom + endDelta;
+                const scale = port.getBoundingClientRect().height / port.offsetHeight || 1;
+                let left = Math.min(overrun, max);
+                for (const {node,prop,amount} of rangeSources(end,scale)) {
+                    if (left < 1 || cuts.length >= 12) break;
+                    const css = getComputedStyle(node), base = parseFloat(css.getPropertyValue(prop));
+                    const cut = Math.min(base, amount, left);
+                    if (!(cut >= 1)) continue;
+                    const before = port.scrollHeight, c = reduce(node,prop,base,cut);
+                    const consumed = before - port.scrollHeight;
+                    if (consumed < 1 || consumed > left + 1) { release(c); continue; }
+                    rememberCut(c); left -= consumed;
+                }
+            }
+            const next = Math.max(0, port.scrollHeight - port.clientHeight);
+            if (next === max) return;
+            measureRoom(next);
+            // Negative scrollTop is relative to the physical bottom. Hold the
+            // reader's distance from the top even if the browser did not anchor.
+            if (reverse && !nearEnd && !CMU_READING.restoring() && !CMU_READING.moving())
+                CMU_READING.write(port, Math.max(-next, Math.min(0, fromTop - next)));
+        }
         function trackTail(node) {
             if (tail === node && stack === node?.parentElement) return;
+            restoreRange();
             tailResize?.disconnect();
             tailParts.clear();
             tail = node; stack = node?.parentElement;
@@ -24345,16 +24496,27 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     !port.contains(node.offsetParent)) return -Infinity;
                 const rect = node.getBoundingClientRect();
                 if (css.display !== 'contents' && !rect.height && !node.childElementCount) return -Infinity;
+                // A pending reply can consist solely of animated dots or a
+                // pseudo-element. Its empty height reservation is not a line.
+                if (rect.height && rect.height <= 84 && !node.childElementCount &&
+                    (css.animationName !== 'none' || node.matches('[aria-busy="true"],[role="status"],.animate-pulse,.animate-spin') ||
+                        !/^(none|normal)$/.test(getComputedStyle(node, '::before').content) ||
+                        !/^(none|normal)$/.test(getComputedStyle(node, '::after').content))) return rect.bottom;
                 // A focusable row can include hundreds of pixels of empty
                 // minimum height. Only leaf controls own their full bounds.
-                if (rect.height && (depth >= 12 || (node !== last && node.matches(visiblePart)) ||
+                if (rect.height && (depth >= 12 || (node !== last && node.matches(visiblePart) &&
+                    !(rect.height > 84 && node.childElementCount && node.matches('[role="progressbar"]'))) ||
                     (!node.childElementCount && (css.backgroundImage !== 'none' || node.tabIndex >= 0))))
                     return rect.bottom;
-                if (Array.prototype.some.call(node.childNodes, n => n.nodeType === 3 && n.data.trim())) {
-                    if (!rect.height) uncertain = true;
-                    return rect.bottom;
-                }
                 let end = -Infinity;
+                for (const n of node.childNodes) if (n.nodeType === 3 && n.data.trim()) {
+                    if (!rect.height) uncertain = true;
+                    if (rect.height < 72) return rect.bottom;
+                    const part = document.createRange();
+                    part.selectNodeContents(n);
+                    const bound = part.getBoundingClientRect();
+                    if (bound.height) end = Math.max(end, bound.bottom);
+                }
                 for (let child = node.lastElementChild; child && !uncertain; child = child.previousElementSibling) {
                     end = Math.max(end, bottom(child, depth + 1));
                     if (end >= rect.bottom - 24 && css.display !== 'contents' && rect.height) break;
@@ -24492,7 +24654,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             fitTail();
         }
         function fitTail() {
-            if (!canMeasure(port)) return;
+            if (!canMeasure(port)) { restoreRange(); return; }
             const max = port.scrollHeight - port.clientHeight;
             const remaining = (CMU_READING.reversed(port) ? 0 : max) - port.scrollTop;
             const need = measureRoom(max);
@@ -24508,6 +24670,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         CMU_READING.write(port, port.scrollHeight);
                 }
             }
+            fitNative(need - extra);
             if (overrun) CMU_READING.trimEnd(port);
         }
         function mark(bar) {
@@ -26793,7 +26956,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         tag: node.tagName, y: node.getBoundingClientRect().top - v.top };
                 }
             }
-            if (edge != null) {
+            if (edge != null || output) {
                 // Disabled pointer events, a translucent toolbar or an illustrated
                 // card can hide all center-line hits. Use the actual painted boxes.
                 const groups = port.querySelectorAll(groupSel);
@@ -27104,11 +27267,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             clearTimeout(o.expire);
             o.expire = setTimeout(() => {
                 if (output !== o) return;
-                if (o.done && holding() && current()) {
+                if (holding() && current() && !movingTouch && !movingUntil) {
                     outputTick();
                     if (output !== o) return;
                     reading = gap() > 6;
-                    bookmark = reading ? snapshot() : null;
+                    const mark = reading ? snapshot() : null;
+                    bookmark = reading ? (mark?.block ? mark : o.stable) : null;
                 }
                 endOutput();
             }, ms);
@@ -27474,7 +27638,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 // A late site jump during generation must keep the old paragraph.
                 if (holding() && !reading && !bookmark) {
                     trimEnd(port);
-                    output.stable = snapshot() || output.stable;
+                    const endMark = snapshot();
+                    if (endMark?.block || !output.stable?.block) output.stable = endMark || output.stable;
                 }
             }
             queueOutput();
@@ -27550,7 +27715,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (watching() && !editing() && !restoring()) {
                     const selected = snapshot();
                     bookmark = selected?.block && gap() > 6 ? selected : null;
-                    if (selected && holding()) output.stable = selected;
+                    if (selected && (selected.block || !output?.stable?.block) && holding()) output.stable = selected;
                 }
             }
             // A late site restore may arrive with no viewport event. Give a
@@ -27686,6 +27851,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (recheck && live()) bindPort(true);
                 return current() ? port : null;
             },
+            moving: () => movingTouch || !!movingUntil,
             reversed: sc => sc === port ? reverse : reverseOffsets(sc),
             stageLift, syncLift, lifting, liftPending, liftMoving, stopLift, liftStatus, onLiftTransition,
             watchOutputShell, prepareSend, beginOutput, finishOutput, holding, finishing };
@@ -42270,7 +42436,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41825_BOOT_PENDING__;
+        delete page.__CMU_41826_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

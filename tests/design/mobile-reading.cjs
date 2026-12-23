@@ -74,7 +74,9 @@ async function chat(b, options = {}) {
             lift: sc.style.getPropertyValue('--cmu-lift-space')
         });
     }, options);
-    await run(p, 'm', undefined, src => src.replace('log(`loaded ${VERSION}`);',
+    await run(p, 'm', undefined, src => src
+        .replace('o.expire = setTimeout(() => {', 'o.expire = setTimeout(window.expireWait = () => {')
+        .replace('log(`loaded ${VERSION}`);',
         'window.reader=CMU_READING; window.freeScroll=cmuScrollLockFree; log(`loaded ${VERSION}`);'));
     if (options.edge) {
         await p.evaluate(() => cmu.setSettingFromQ('radiosonde', true));
@@ -110,6 +112,7 @@ async function tail(b, reverse) {
             }, kind);
             const v = await measure(p);
             gaps.push(Math.round(v.gap));
+            assert.ok(v.remaining < 2, kind+' must end at the native scroll limit, remaining '+v.remaining);
             if (kind === 'minimum') {
                 // A late illustration can resize the answer while the native
                 // minimum height, and hence scrollHeight, stay unchanged.
@@ -254,7 +257,12 @@ async function cycles(b) {
             await p.mouse.move(142, 100);
             await p.mouse.wheel(0, 1450);
             await p.waitForTimeout(270);
-            return p.evaluate(() => lastGap());
+            return p.evaluate(() => {
+                const sc = document.querySelector('#sc');
+                const remaining = sc.scrollHeight - sc.clientHeight - sc.scrollTop;
+                if (remaining > 2) throw Error('unexpected space at native end: ' + remaining);
+                return lastGap();
+            });
         };
         const gaps = [];
         const input = p.locator('#compose .ProseMirror');
@@ -357,6 +365,11 @@ async function edgeTail(b, edge) {
         await p.evaluate(() => { freeScroll(0); jump(); });
         await p.waitForTimeout(240);
         const closed = await gap();
+        const excess = await p.evaluate(()=> {
+            const sc = document.querySelector('#sc');
+            return (getComputedStyle(sc).flexDirection === 'column-reverse' ? 0 : sc.scrollHeight-sc.clientHeight) - sc.scrollTop;
+        });
+        assert.ok(excess < 2, edge+' has '+excess+'px of hidden scroll range');
         await input.tap({ timeout: 3000 });
         await resize(405.33);
         await p.waitForTimeout(860);
@@ -383,6 +396,52 @@ async function edgeTail(b, edge) {
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
+// A short outgoing message can be followed by a centered animated dot in
+// a full-height placeholder, before the network reports a new answer.
+async function edgeWait(b, edge) {
+    const p = await chat(b, { reverse:true, edge });
+    try {
+        await p.evaluate(() => { freeScroll(0); jump(); });
+        await p.waitForTimeout(300);
+        const anchor = await p.evaluate(edge => {
+            const row = document.querySelector('#latest'), top = row.getBoundingClientRect().top;
+            if (!reader.prepareSend()) throw Error('pending send did not start');
+            row.insertAdjacentHTML('beforebegin',
+                '<div data-message-group-id="bead123abcdefabcdefabcde" data-role="user" id="sent"><div class="wrtn-markdown"><p>짧은 메시지</p></div></div>');
+            row.parentElement.insertAdjacentHTML('afterbegin', '<div id="pending" ' +
+                (edge === 'nested' ? 'role="progressbar"' : '') +
+                ' style="min-height:320px;display:flex;align-items:center;justify-content:center">' +
+                '<span id="dot" class="animate-pulse" style="width:16px;height:16px;border-radius:50%;background:#999"></span></div>');
+            return top;
+        },edge);
+        await p.waitForTimeout(420);
+        const drift = () => p.evaluate(top => document.querySelector('#latest').getBoundingClientRect().top-top,anchor);
+        const waiting = await drift();
+        await p.evaluate(() => { expireWait(); jump(); });
+        await p.waitForTimeout(380);
+        const delayed = await drift();
+        await p.evaluate(() => { freeScroll(0); jump(); });
+        await p.waitForTimeout(320);
+        const stats = await p.evaluate(() => {
+            const sc = document.querySelector('#sc'), dot = document.querySelector('#dot').getBoundingClientRect();
+            return {
+                gap: document.querySelector('#igx-live-popup').getBoundingClientRect().top - dot.bottom,
+                above: dot.top - document.querySelector('#sent').getBoundingClientRect().bottom,
+                left: (getComputedStyle(sc).flexDirection === 'column-reverse'?0:sc.scrollHeight-sc.clientHeight) - sc.scrollTop
+            };
+        });
+        console.log({edge, waiting, delayed, ...stats});
+        assert.ok(Math.abs(waiting)<2 && Math.abs(delayed)<2, 'keep reading during long generation wait');
+        assert.ok(stats.gap>=4 && stats.gap<48 && stats.above>=-1 && stats.above<48, 'preserve dot without empty row');
+        assert.ok(Math.abs(stats.left)<2, 'native range must stop below the loading dot');
+        await p.evaluate(() => { document.querySelector('#pending').innerHTML = '<button>새 답변</button>'; });
+        await p.waitForTimeout(360);
+        assert.equal(await p.locator('#pending').evaluate(el => el.style.minHeight), '320px');
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
+
 // Final gaps alone miss repeated corrections during a single Edge fling.
 // Simulate successive native compositor positions plus a resizing loading row.
 async function edgeFling(b, edge) {
@@ -416,7 +475,10 @@ async function edgeFling(b, edge) {
         });
         const after = await measure(p, 350);
         console.log({edge, trace, end:after.y - start.y});
-        assert.ok(trace.every((n, i) => n >= 17 + 8 * i), 'no snap back during drag or inertia');
+        // The compositor must run out of scroll range at the last visible row.
+        // The loader growing by 10px may add 10px of range, never the old blank padding.
+        assert.ok(trace.every(n => n >= -1 && n <= 11), 'no travel into empty space during drag or inertia');
+        assert.ok(trace.every((n,i) => !i || n >= trace[i-1]-1), 'no backwards jump during a fling');
         assert.ok(Math.abs(after.gap - start.gap) <= 2, 'settle to the updated last row');
         assert.ok(Math.abs((await measure(p, 250)).y - after.y) < 1, 'stationary after settling');
         if (edge === 'nested') {
@@ -433,8 +495,8 @@ async function edgeFling(b, edge) {
                 }
                 return offsets;
             });
-            assert.ok(positions.every((y,i) => y > (positions[i-1] ?? after.y) + 20),
-                'scrollend between wheel pulses must not cause a correction ' + positions);
+            assert.ok(positions.every(y => Math.abs(y-after.y) <= 1),
+                'wheel pulses stop at the native end ' + positions);
             assert.ok(Math.abs((await measure(p, 300)).y - after.y) < 2);
         }
         assert.deepEqual(p.errors, []);
@@ -500,6 +562,8 @@ async function back(b) {
 (async () => {
     const b = await browser();
     try {
+        const waits = await Promise.allSettled(['nested','reverse'].map(edge => edgeWait(b, edge)));
+        for (const r of waits) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
         const motion = await Promise.allSettled(['nested', 'reverse'].map(edge => edgeFling(b, edge)));
         for (const r of motion) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
         const results = await Promise.allSettled([tail(b, false), tail(b, true), jumps(b), back(b), cycles(b), toolbarBack(b)]);

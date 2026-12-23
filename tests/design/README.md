@@ -30,6 +30,9 @@ node tests/design/wish-play.cjs
 node tests/design/wish-session.cjs
 node tests/design/wish-auth.cjs
 node tests/design/wish-residence.cjs
+node tests/design/wish-home-index.cjs
+node tests/design/wish-home-ui.cjs
+node tests/design/wish-home-send.cjs
 node tests/design/wish-wiki-mobile.cjs
 node tests/design/wish-theme.cjs
 node tests/design/wish-hub.cjs
@@ -78,6 +81,8 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `mobile-reading.cjs`의 연속 스크롤 검사는 일반·역방향 목록에서 답변 생성 중 하단까지 밀 때 스크롤 위치가 앞뒤로 튀는지 검사합니다.
 - `mobile-session.cjs`는 로그인 준비 중 조회 대기, 계정 변경과 입력창 교체, 전송 확인이 지연되는 초안을 모의 환경에서 확인합니다.
 - `wish-auth.cjs`는 로그인 정보 만료와 교체, 접근 거절 이후 다른 경로나 인코딩으로 다시 요청하는지 확인합니다.
+- `mobile-reading.cjs`는 모바일에서 키보드를 닫은 뒤의 실제 스크롤 한계, 대기 표시 앞뒤 여백, 응답이 늦어졌을 때의 읽기 위치도 검사합니다.
+- `wish-home-index.cjs`는 인물 약칭·시간선·분기·비공개 인지·고정 해제를 검사합니다. `wish-home-ui.cjs`는 320px 두 테마의 카드 편집과 저장을, `wish-home-send.cjs`는 관리창을 열지 않은 스토리와 캐릭터 채팅의 첫 전송을 확인합니다.
 - `wish-residence.cjs`는 상태창 인물별 거주지 검색, 본문과 별도 교정, 방문·이사·동명이인·다른 시간선 등 잘못 고칠 수 있는 경우를 확인합니다.
 - `mobile-draft.cjs`는 Chromium의 한글 조합 입력을 사용해 자동저장 직전 편집기 교체, 삭제, 전송 직후 이전 대화 목록이 잠시 남는 경우를 검사합니다.
 - `wish-keyboard.cjs`는 두 스크립트의 단독·동시 실행에서 매니저 열기, 지연된 키보드 신호, 창 내부 입력과 채팅 복귀를 검사합니다.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.143
+// @version      0.5.144
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.144 · 정보 카드의 거주지 자동 연동과 인물별 주입 */
 /* 0.5.143 · 로그인 대기와 상태창 인물별 거주지 교정 */
 /* 0.5.142 · 기억·자료 화면의 서재 바로가기와 메뉴 통일 */
 /* 0.5.141 · 보류된 검증 묶음 자동 재확인 및 확인된 임시 변경 복원 */
@@ -868,7 +869,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.143'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.144'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -1566,6 +1567,177 @@ function wishSuiteGemini4Rates(model,at=Date.now()) {
   return model==='gemini-4-carbon'||model==='gemini-4-argon'?wishSuiteArgonRates(at):null;
 }
 const WSUITE={integrated:true,core:createWishSuiteCore(),beforeSend:null,open:null,reportError:null};
+
+// One room-scoped view. Only manual corrections are stored. Derived rows
+// disappear with their sources, including after a timeline change or rollback.
+WSUITE.homes=(()=>{
+  const contexts=new WeakMap();
+  const str=x=>String(x??'').trim().replace(/\s+/g,' ');
+  const list=x=>Array.isArray(x)?x:[];
+  const named=x=>/^[가-힣A-Za-z0-9_][가-힣A-Za-z0-9_· -]{0,27}$/.test(x)&&
+    !/^(?:이름|인물|거주자|자기|본인|그|그녀|상대|자신|쟤|여기|거기|미상|없음|불명|현재|내가|이곳|주인공|캐릭터|NPC|CHAR)$/i.test(x);
+  const validPlace=x=>/^[가-힣A-Za-z0-9][가-힣A-Za-z0-9_· -]{1,47}$/.test(x)&&
+    !/^(?:미상|없음|불명|미정|불확실|미확인|불특정|알 수 없음|없다|이곳|여기|그곳|자기 집|우리 집|친구 집|집에|모름|비공개|확인 필요)$|(?:방문|추측|추정|예정|거주 중|거주지|아니|아님|이사했|세컨드 하우스)/.test(x);
+  const player=/^(?:user|pc|사용자|유저|나|내|우리|\{user\}|\{\{user\}\})$/i;
+  const cleanName=n=>str(n).replace(/^(?:USER|PC|유저|사용자|페르소나|캐릭터|인물|NPC|CHAR)\s*[:：·-]?\s+/i,'');
+  const label=name=>name==='{user}'?'사용자':name;
+  const change=/이사(?:했|한|를|하|해|\s|갔|온|왔)|전입|동거|같이\s*살|함께\s*살|합가|공동\s*거주|두\s*집|세컨드\s*하우스|임시\s*거처/;
+  const visit=/방문(?!(?:을|이|은)?\s*(?:닫|열|잠[그갔겨]|두드|밀어|앞|뒤|너머))|놀러|머물|묵고|손님|초대/;
+  const skip=/과거|예전|옛집|전에는|이전|원래|추정|예시|예정|아니|아님|부정|소문|가정|[?“”"']|추측|임시|우연히|착각|잘못된|오류|믿고|생각|모른다/;
+  const homeWords=/거주|주거지|거처|자택|집|살고|살아|산다|사는 곳|삶$|이사/;
+  function index(room={},cog={},options={}){
+    const suite=room.wishSuite||{},timeline=room.activeLogTimeline||'기본 시간선',day=suite.scenes?.[timeline]?.day;
+    const names=new Map(),people=new Set(),rows=new Map(),uncertain=new Map(),pcNames=new Set();
+    const branch=String(room.chatId||'').match(/::(?:branchId|branch|forkId|threadId|conversationId)=(.+)$/)?.[1]||room.branchId;
+    const excluded=new Set(list(room.pending?.quickRemovedItems).flatMap(x=>[x?.slotId,x?.sourceSlotId]).filter(Boolean));
+    const active=r=>r&&(!branch||![r.branchId,r.forkId,r.threadId].some(v=>v&&String(v)!==String(branch)))&&
+      !excluded.has(r.id)&&r.enabled!==false&&r.active!==false&&r.inject!==false&&r.injectionMode!=='exclude'&&!r.archived&&!r.stale&&
+      !r.autoExcluded&&r.manualInjectionOverride!=='off'&&r.deleted!==true&&r.status!=='archived'&&r.status!=='retired'&&r.mode!=='off'&&
+      (!r.timeline||r.timeline===timeline)&&(!r.timelineLabel||r.timelineLabel===timeline)&&
+      !(day!=null&&r.storyDay!=null&&Number(r.storyDay)>Number(day))&&(!options.accept||options.accept(r));
+    const slots=list(room.slots).filter(active),profiles=slots.filter(s=>s.group==='character');
+    const pcSlot=s=>s.isUser||s.isPlayer||/^(?:USER|PC|유저|사용자|페르소나)(?=$|[\s:：·-])/i.test(s.title||'');
+    const slotName=s=>cleanName(s.characterName||s.name||s.title);
+    const usableCog=cog?.enabled!==false&&!room.memoryBranchBlocked&&(!cog?.id||!room.apiChatId||String(cog.id)===String(room.apiChatId));
+    const live=(k,r)=>active(r)&&(!r.automatic||list(cog?.state?.catalog?.[k]).includes(r.id));
+    const actors=usableCog?list(cog?.actors).filter(a=>live('actors',a)):[];
+    const cards=list(suite.cards).filter(active),manual=list(suite.residences).filter(active);
+    for(const name of [room.personPlayerName,suite.settings?.userName,...actors.filter(a=>a.isPlayer).map(a=>a.name),...profiles.filter(pcSlot).map(slotName)]){
+      if(named(str(name))&&!player.test(str(name)))pcNames.add(str(name));
+    }
+    const pc=pcNames.size===1?[...pcNames][0]:'{user}';
+    function bind(alias,who){
+      alias=str(alias);if(!alias)return;
+      if(!names.has(alias))names.set(alias,new Set());
+      names.get(alias).add(who);
+    }
+    function resolve(name){
+      name=cleanName(name);
+      if(player.test(name))return pc;
+      const set=names.get(name);
+      if(set)return set.size===1?[...set][0]:'';
+      return named(name)?name:'';
+    }
+    function register(name,aliases=[],isPC=false){
+      name=cleanName(name);
+      const who=isPC||player.test(name)?pc:name;
+      if(!named(who)&&who!=='{user}')return;
+      people.add(who);bind(name,who);
+      for(const n of list(aliases))if(named(str(n)))bind(n,who);
+      if(/^[가-힣]{3}$/.test(who))bind(who.slice(1),who);
+    }
+    if(pcNames.size===1)register(pc);
+    for(const a of actors)register(a.name,a.aliases,a.isPlayer);
+    for(const s of profiles)register(resolve(slotName(s)),s.aliases,pcSlot(s));
+    for(const c of cards)if(c.kind==='alias')register(resolve(c.subject),c.aliases);
+    function add(name,value,source,rank,field='',restricted=false){
+      const who=resolve(name),place=str(value);
+      if(!who||!validPlace(place))return;
+      register(who);
+      const prev=rows.get(who);
+      if(prev&&prev.rank>rank)return;
+      if(!prev||prev.rank<rank)rows.set(who,{rank,places:new Map()});
+      const places=rows.get(who).places;
+      if(!places.has(place)||!restricted&&places.get(place).restricted)places.set(place,{place,source,field,restricted});
+    }
+    function scan(raw,subject,source,rank,field='',restricted=false){
+      if(!raw||!homeWords.test(raw))return;
+      // Accept field values or complete factual clauses only. In particular a
+      // pin, a visit, a trip home or a repeated assistant status is not a fact.
+      const text=String(raw).replace(/(?:\x60{3}|~{3})[\s\S]*?(?:\x60{3}|~{3}|$)/g,'').replace(/(?:^|\n)\s*\[?(?:INFO|HUD|상태창)\]?\s*\n[\s\S]*$/i,'');
+      for(const rawPart of text.split(/[.。;\n|｜]+/)){
+        const s=str(rawPart.replace(/^[\s•*#-]+/,'').replace(/\*{2}/g,''));
+        if(!s||s.length>140||!homeWords.test(s))continue;
+        if(visit.test(s)||skip.test(s)||change.test(s)){
+          if(subject&&/거주|주거지|거처|자택|이사|동거/.test(s))uncertain.set(subject,Math.max(rank,uncertain.get(subject)||0));
+          continue;
+        }
+        let m;
+        if(subject){
+          m=s.match(/^(?:현재 )?(?:집(?:\s*[:：=]\s*|[은는]\s+)|(?:거주지|주거지|거처|자택|사는 곳)(?:\s*[:：=]\s*|[은는]?\s+))(.+?)(?:이다|이야|입니다)?$/)||
+            s.match(/^([가-힣A-Za-z0-9_-]+(?: [가-힣A-Za-z0-9_-]+){0,3}?)에\s*거주(?:한다|함| 중)?$/)||
+            s.match(/^([가-힣A-Za-z0-9_-]{0,20}(?:오피스텔|아파트|주택|빌라|원룸|기숙사))\s+거주(?: 중)?$/);
+          if(m){add(subject,m[1],source,rank,field,restricted);continue;}
+        }
+        m=s.match(/^([가-힣A-Za-z_{}]{1,24}?)(?:의|은|는)?\s*(?:현재 )?(?:거주지|주거지|거처|자택|사는 곳|집)(?:은|는|\s*[:：=])\s*(.+?)(?:이다|이야|입니다)?$/);
+        if(m){add(m[1],m[2],source,rank,field,restricted);continue;}
+        m=s.match(/^([가-힣A-Za-z_{}]{1,24}?)(?:은|는|이|가)\s+(.+?)(?:에|에서)\s*(?:산다|살고 있(?:다|음)|삶|살아|거주(?:한다|함| 중| 중이다)?)$/);
+        if(m){add(m[1],m[2],source,rank,field,restricted);continue;}
+        m=s.match(/^(.+?)(?:은|는|\s*[:：=])\s*([가-힣A-Za-z_{}]{1,24}?)(?:의)?\s*(?:거주지|주거지|거처|자택|집)(?:이다|이야|입니다)?$/);
+        if(m)add(m[2],m[1],source,rank,field,restricted);
+      }
+    }
+    if(!room.memoryBranchBlocked){
+      for(const s of slots){
+        if(s.group==='character')scan(s.content,pcSlot(s)?pc:resolve(slotName(s)),'캐릭터 설정',3,'character');
+        else if(s.id==='currentState'){
+          const proof=suite.stateProof;
+          if(!proof?.stale||proof.afterHash!==WSUITE.core.hash(s.content||''))scan(s.content,'','현재 상태',1,'currentState');
+        }else if(s.group==='item')scan(s.content,'','자료집',2,'lore');
+      }
+      for(const f of list(room.knowledgeCards).filter(active)){
+        if(f.visibility==='restricted'||list(f.concealments).length)continue;
+        scan(f.status==='mistaken'?f.actualFact:f.status==='knows'?f.fact:'','','인지 기록',2,'cognition');
+      }
+      if(usableCog)for(const f of list(cog?.facts)){
+        if(!live('facts',f)||f.visibility==='restricted'||f.type==='secret'||list(cog?.state?.concealments).some(c=>c.active&&c.factId===f.id))continue;
+        if(options.included&&!options.included.has(f.id))continue;
+        scan(f.content,'','인지 현황',2,'cognition');
+      }
+      for(const c of cards){
+        const privateCard=c.visibility==='restricted'||c.kind==='knowledge'&&c.visibility!=='public'&&!list(c.knowers).length;
+        if(!['place','knowledge','lore'].includes(c.kind)||privateCard&&options.publicOnly||c.mode==='manual'&&c.manualSelected===false)continue;
+        const title=str(c.title).match(/^([가-힣A-Za-z_{}]{1,24}?)(?:의)?\s+(?:거주지|주거지|거처|자택|사는 곳)$/);
+        const subject=resolve(title?.[1]||c.subject);
+        const text=title&&validPlace(str(c.text))&&!homeWords.test(c.text)?'거주지: '+c.text:c.text;
+        scan(text,subject,'정보 카드',c.locked?3:2,c.kind==='knowledge'?'cognition':'lore',privateCard);
+      }
+      for(const p of list(options.packs||room.lorePacks).filter(active)){
+        for(const c of [...list(p.cards),...list(p.entries)]){
+          if(!active(c)||c.visibility==='restricted'||c.mode==='manual'&&c.manualSelected===false||c.exactQuote)continue;
+          scan(c.full||c.content||c.summary?.full||c.inject?.full||c.compact,'','자료집',2,'lore');
+        }
+      }
+    }
+    for(const memo of list(room.userCanonMemos).filter(active))scan(memo.text,'','사용자 정정',4,'extra');
+    for(const r of manual)add(r.name,r.place,'직접 고정',5);
+    for(const text of list(options.direct))scan(text,'','이번 정정',6);
+    // A short speech label must not compete with the full name in a fact.
+    for(const r of [...list(room.speechRelations),...list(room.relationships)].filter(active)){
+      for(const n of [r.speaker,r.target])if(n&&!names.has(str(n)))register(n);
+    }
+    const byName=new Map();
+    for(const [alias,set] of names)if(set.size===1){
+      const [name]=set;
+      if(!byName.has(name))byName.set(name,[]);
+      byName.get(name).push(alias);
+    }
+    const items=[...people].map(name=>{
+      const r=rows.get(name),places=r?[...r.places.values()]:[];
+      const conflict=places.length>1||!!r&&r.rank<=(uncertain.get(name)||0);
+      return {name,aliases:byName.get(name)||[],
+        ...(conflict||!places.length?{place:'',source:conflict?'기록 충돌':'미확인'}:places[0]),conflict,fixed:r?.rank===5};
+    });
+    return {items,resolve,pc,timeline};
+  }
+  function table(data,scene,options={}){
+    const text=String(scene||'').slice(-20000);
+    const home=/거주|주거|귀가|귀갓길|자택|아파트|오피스텔|본가|(?:^|[^가-힣]|우리|자기|네|내|친구|남의)집(?!중|단|합|계|행|게|필)|숙소|현관|이사|동거/.test(text);
+    const ranked=[];
+    for(const r of data.items){
+      if(!r.place||r.restricted||options.allowed&&!options.allowed(r))continue;
+      const hit=r.aliases.some(n=>n.length>1&&text.includes(n))||text.includes(r.name);
+      const at=text.includes(r.place);
+      const weight=(hit?8:0)+(at?4:0)+(home&&data.pc===r.name?2:0)+(r.fixed?1:0);
+      if(hit||at||home)ranked.push({r,weight});
+    }
+    if(!ranked.length)return '';
+    const lines=ranked.sort((a,b)=>b.weight-a.weight).slice(0,10).map(({r})=>label(r.name)+' → '+r.place+(r.fixed?' · 직접 고정':''));
+    return '인물별 거주지 (직접 고정 우선, 현재 위치·방문과 구분, 인지 범위 유지)\n'+lines.join('\n');
+  }
+  return {index,table,label,validPlace,named,change,visit,contexts};
+})();
+
 // Text edits and composer counters are not new replies. A batch can also
 // contain a real reply, so check each target before skipping the batch.
 function wishDraftMutation({target}){
@@ -48850,6 +49022,7 @@ USER 대사·행동·결정·감정·동의를 만들거나 추측하지 않는�
 종류: alias(별칭·칭호), knowledge(누가 아는 사실), speech(방향별 말투·호칭), emotion(감정선), relationship(관계·경계), outfit(현재 옷·외형), health(현재 건강·부상), item(중요 물건), promise(약속·의무·경계), event(이미 일어난 중요 사건), place(장소).
 같은 종류·대상·방향의 기존 현재 상태는 기존 id로 전체 최신 필드를 갱신한다. 변경이 없으면 생략한다. outfit과 health는 대상별 전체 현재 상태를 한 카드에 통합한다. 소유와 소지를 혼동하지 않는다. item.owner는 소유자, holder는 현재 소지자, transfer는 대여/선물/보관 등 확인된 관계다.
 alias.aliases에는 실제 등장한 별칭만. speech는 subject→target 방향별로 기록하며 일시적 농담·인용을 평소 말투로 바꾸지 않는다. emotion.flow는 상승/유지/하락/혼재/불명이며 직접 확인한 cause·관련 기억만. relationship과 emotion은 서로 다른 개념이다.
+현재 거주가 명시되면 거주자를 subject로 두고 text에 ‘이름의 거주지: 장소’로 기록한다. 방문·주차·소유나 상태창의 반복만으로 집을 확정하지 않는다.
 knowledge는 knowers에 직접 목격·청취·보고·기록 확인이 명시된 인물만 넣고 visibility(public/restricted)를 명시한다. 다른 종류라도 비밀이면 restricted와 knowers를 사용한다. 다른 장면의 정보를 자동 공유하지 않는다.
 promise.lifecycle은 open/fulfilled/cancelled. 이행·철회는 원문 확인 때만 바꾸며 due에는 명시된 조건·기한만 적는다. event에는 중요 사건·결정·관계 전환의 원인과 결과를 짧게 보존하고 평범한 턴을 모두 사건으로 만들지 않는다. 같은 사건을 기존 카드와 중복 생성하지 않는다.
 작품 날짜·일차는 제공된 원문에 명시된 경우만 storyDate, storyDay에 쓴다. 현실 날짜로 환산하지 않는다. 과거 회상은 event로 기록하고 현재 복장·상태를 덮어쓰지 않는다.
@@ -49490,7 +49663,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   WSUITE.open=wsOpen;
 
 
-  const WS_GROUPS=[{id:'core-state',title:'현재 상태·기타 정보',kinds:['coreState']},{id:'aliases',title:'별칭·칭호',kinds:['alias']},{id:'knowledge',title:'인지 현황',kinds:['knowledge','concealment']},{id:'speech',title:'말투·호칭',kinds:['speech']},{id:'feelings',title:'감정선·관계·관련 기억',kinds:['emotion','relationship']},{id:'state',title:'현재 옷·외형 / 건강',kinds:['outfit','health']},{id:'items',title:'서사적 중요 물건',kinds:['item']},{id:'promises',title:'약속·의무·경계',kinds:['promise']},{id:'places',title:'자료·장소·핵심 대사',kinds:['place','lore','quote']}];
+  const WS_GROUPS=[{id:'core-state',title:'현재 상태·기타 정보',kinds:['coreState']},{id:'residences',title:'거주지',kinds:['homeView']},{id:'aliases',title:'별칭·칭호',kinds:['alias']},{id:'knowledge',title:'인지 현황',kinds:['knowledge','concealment']},{id:'speech',title:'말투·호칭',kinds:['speech']},{id:'feelings',title:'감정선·관계·관련 기억',kinds:['emotion','relationship']},{id:'state',title:'현재 옷·외형 / 건강',kinds:['outfit','health']},{id:'items',title:'서사적 중요 물건',kinds:['item']},{id:'promises',title:'약속·의무·경계',kinds:['promise']},{id:'places',title:'자료·장소·핵심 대사',kinds:['place','lore','quote']}];
   const WS_LABELS={title:'정보 이름',subject:'대상 인물',target:'상대 인물',quote:'원문 대사',text:'현재 정보',aliases:'별칭·칭호',address:'현재 호칭',level:'현재 말투',knowers:'알고 있는 인물',visibility:'인지 범위',explanation:'설명',flow:'감정 흐름',cause:'변화 원인',pending:'남은 쟁점',transition:'핵심 전환',relatedMemory:'관련 기억',owner:'소유자',holder:'현재 소지자',transfer:'소유·보유 관계',due:'조건·기한',lifecycle:'이행 상태',storyDate:'작품 날짜',storyDay:'작품 일차',triggers:'호출 키워드',participants:'관련 인물',timeline:'시간선'};
   function wsFieldKeys(kind){const common=['title','subject','target','text'];const specific={alias:['aliases','explanation'],knowledge:['knowers','visibility','explanation'],speech:['address','level','explanation'],emotion:['flow','cause','pending','transition','relatedMemory'],relationship:['pending','transition','relatedMemory'],outfit:['explanation'],health:['cause','explanation'],item:['owner','holder','transfer','explanation'],promise:['lifecycle','due','pending','relatedMemory'],event:['cause','transition','relatedMemory','participants'],place:['explanation'],lore:['explanation'],quote:['quote','explanation','participants'],concealment:['knowers','visibility','explanation']};return [...new Set([...common,...(specific[kind]||[]),'visibility','knowers','storyDate','storyDay'])];}
   function wsDisplayValue(c,key){const v=c?.[key];if(v==null)return '';if(key==='visibility')return v==='restricted'?'지정 인물만 인지':'공개 정보';if(key==='lifecycle')return {open:'미해결',fulfilled:'이행됨',cancelled:'철회됨'}[v]||v;return Array.isArray(v)?v.join(', '):String(v);}
@@ -49520,11 +49693,57 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
     const d=wsData(room),items=room.pending?activePendingItems(room.pending):snapshotSelectedItems(room),block=buildContextBlockFromItems(items),plan=ws.plans.get(room.chatId),pending=d.draft?(d.draft.patch.upserts.length+d.draft.patch.retire.length+(d.draft.patch.scene?1:0)+(d.draft.patch.state?1:0)):0;
     return wsHeading('대화의 흐름을 이어서',wsBtn('preview','주입 미리보기'))+`<div class="ws-card ws-budget"><div class="ws-budget-head"><span class="ws-hint">${room.pending?'현재 참고 정보':'주입 예상량'}</span><div class="ws-total">${formatCount(block.length)}<small>/ 40,000자</small></div></div><div class="ws-bar"><span style="width:${Math.min(100,block.length/400)}%;background:#a48cd5"></span></div><div class="ws-section-note">등장 인물 ${esc((plan?.active||[]).join(' · ')||'감지 대기')}<br>${items.length}개 선택 · ${plan?.omitted?.length||0}개 용량 제외 · 원문과 UTF-8 용량도 확인합니다.</div></div><div class="ws-inline-stats"><div class="ws-stat"><b>${d.cards.filter(c=>c.status==='current'&&!c.stale).length}</b><span>현재 정보</span></div><div class="ws-stat"><b>${d.cards.filter(c=>c.kind==='event').length}</b><span>사건 기억</span></div><div class="ws-stat"><b>${pending}</b><span>변경 후보</span></div></div><div class="ws-card"><div class="ws-card-head"><h4>인물·사건 자동 갱신</h4>${wsBadge(d.settings.autoExtract?(d.settings.paused?'일시정지':'사용 중'):'꺼짐',d.settings.autoExtract?'green':'')}</div><p>${d.settings.autoExtract?`완료된 대화 ${d.settings.memoryEvery}턴(기억) · ${d.settings.peopleEvery}턴(인물) 주기로, 켜진 ${wsEnabledTasks(room).length}개 작업을 처리합니다.`:'Firebase를 연결하고 자동 갱신을 켜면 새 대화에서 바뀐 정보만 정리합니다.'}</p><div class="ws-card-foot">${wsBtn('extract','지금 갱신','data-ws-ai','primary')}${pending?wsBtn('review','변경 후보 검토'):''}${wsBtn('automation','자동 갱신 설정')}</div></div><div class="ws-card"><h4>현재 선택의 근거</h4>${(plan?.items||[]).slice(0,7).map(i=>`<div class="ws-row"><b>${esc(i.title)}</b><small>${esc(i.recallReason||'직접 선택')}</small></div>`).join('')||'<p>주입 미리보기 또는 현재 장면 새로고침으로 선택 결과를 확인하세요.</p>'}<div class="ws-card-foot">${wsBtn('refresh','장면 새로고침')}${wsBtn('rank','AI 후보 선별','data-ws-ai')}</div></div>`;
   }
+  function wsHomeCards(room){
+    const index=WSUITE.host.homeIndex(room);
+    const items=index.items.map(row=>({id:'core-home:'+row.name,kind:'homeView',status:'current',home:row,updatedAt:row.place?1:0}));
+    return items;
+  }
+  function wsHomeHtml(row){
+    const name=WSUITE.homes.label(row.name),place=row.place||(row.conflict?'확인 필요':'미확인');
+    return '<div class="ws-entry ws-home" data-key="home-'+esc(row.name)+'" data-ws-search="'+esc([name,place,row.source].join(' '))+'">'+
+      '<div><b>'+esc(name)+'</b><div class="ws-home-place">'+esc(place)+'</div>'+
+      '<small class="ws-hint">'+esc(row.fixed?'직접 고정':row.restricted?'인지 제한 · 자동 주입 제외':row.conflict?'기록이 달라 주입 보류':row.place?'자동 · '+row.source:'근거가 생기면 자동 반영')+'</small></div>'+
+      wsBtn('edit-home',row.place?'수정':'입력','data-name="'+esc(row.name)+'" aria-label="'+esc(name)+' 거주지 수정"')+'</div>';
+  }
+  function wsHomeGroup(rows){
+    const known=rows.filter(c=>c.home.place).length;
+    return '<details class="ws-group" data-ws-group="residences" '+(ws.openGroups.has('residences')?'open':'')+'><summary>인물별 거주지'+wsBadge(known+'명')+'</summary>'+
+      '<div class="ws-group-body"><p class="ws-section-note">설정과 인지 기록에서 확인한 집을 관련 장면과 응답 교정에 사용해요. 방문한 곳은 집으로 저장하지 않아요.</p>'+
+      rows.sort((a,b)=>b.updatedAt-a.updatedAt).map(c=>wsHomeHtml(c.home)).join('')+
+      '<div class="ws-card-foot">'+wsBtn('edit-home','＋ 거주지 추가')+'</div></div></details>';
+  }
+  function wsEditHome(room,name){
+    const h=WSUITE.homes,index=WSUITE.host.homeIndex(room),row=index.items.find(r=>r.name===name);
+    const timeline=index.timeline,d=wsData(room),before=JSON.stringify(d.residences||[]);
+    if(name&&!row)throw Error('인물 정보가 바뀌었어요. 다시 열어 주세요.');
+    async function commit(el,reset=false){
+      if(!wsCurrent(room)||WSUITE.host.room()!==room||timeline!==activeLogTimelineLabel(room)||d!==room.wishSuite||JSON.stringify(d.residences||[])!==before)throw Error('방이나 자료가 바뀌었어요. 다시 열어 주세요.');
+      const who=name||index.resolve(el.querySelector('[name="person"]').value),place=el.querySelector('[name="place"]').value.trim().replace(/\s+/g,' ');
+      if(!who||who!=='{user}'&&!h.named(who))throw Error('다른 인물과 구분되는 이름을 적어 주세요.');
+      if(!reset&&!h.validPlace(place))throw Error('거주지 이름이나 주소만 2~48자로 적어 주세요.');
+      const old=d.residences,next=(Array.isArray(old)?old:[]).filter(r=>r.timeline!==timeline||index.resolve(r.name)!==who);
+      if(!reset)next.push({name:who,place,timeline});
+      d.residences=next;
+      try{await WSUITE.host.save(room);}catch(e){if(d.residences===next)d.residences=old;throw e;}
+      if(!wsCurrent(room))return;
+      ws.openGroups.add('residences');wsRender();
+      if(room.pending){
+        room.pending.recallNeedsRefresh=true;
+        try{await wsSync(room);}catch(e){notify('거주지 저장됨 · 주입 재확인 대기','warn');}
+      }
+    }
+    const buttons=[{text:'취소',close:true}];
+    if(row?.fixed)buttons.push({text:'고정 해제',close:true,click:el=>commit(el,true)});
+    buttons.push({text:'저장',primary:true,close:true,click:el=>commit(el)});
+    wsDialog('거주지 '+(row?'수정':'추가'),(row?'<h4 class="ws-home-title">'+esc(h.label(name))+'</h4>':wsInput('person','인물 이름'))+
+      wsInput('place','거주지',row?.place||'')+'<p class="ws-home-note">이 방의 '+esc(timeline)+'에만 고정해요. 고정을 해제하면 원래 기록을 다시 사용해요.</p>',buttons);
+  }
+
   function wsPeoplePage(room){
     const groups=WS_GROUPS.filter(g=>ws.inlineView==='referenceCards'?['items','places'].includes(g.id):!['items','places'].includes(g.id));
-    const d=wsData(room),scene=wsScene(room),cards=[...d.cards,...(WSUITE.host.infoCards?.(room)||[])].filter(c=>groups.some(g=>g.kinds.includes(c.kind))),pending=d.draft?(d.draft.patch.upserts.length+d.draft.patch.retire.length+(d.draft.patch.scene?1:0)+(d.draft.patch.state?1:0)):0;
+    const d=wsData(room),scene=wsScene(room),cards=[...d.cards,...(WSUITE.host.infoCards?.(room)||[]),...(ws.inlineView==='peopleCards'&&ws.filter==='all'?wsHomeCards(room):[])].filter(c=>groups.some(g=>g.kinds.includes(c.kind))),pending=d.draft?(d.draft.patch.upserts.length+d.draft.patch.retire.length+(d.draft.patch.scene?1:0)+(d.draft.patch.state?1:0)):0;
     const filtered=cards.filter(c=>ws.filter==='retired'?c.status==='retired':ws.filter==='stale'?c.stale:c.status==='current');
-    return `<p class="ws-section-note">통합 기록과 세부 카드를 함께 표시합니다. 원본 편집은 기존 저장 항목에 바로 반영되며, 같은 내용을 중복 주입하지 않습니다.</p><div class="ws-info-top"><div class="ws-scene-form"><label class="ws-label">작품 현재 날짜<input data-ws-story="date" value="${esc(scene.date)}" placeholder="원문 표기 그대로"></label><label class="ws-label">작품 현재 일차<input data-ws-story="day" type="number" min="0" value="${scene.day??''}" placeholder="미확인"></label></div><div class="ws-chips">${groups.map(g=>`<button class="ws-chip" data-ws-action="jump-group" data-id="${g.id}">${esc(g.title.split('·')[0].split(' ')[0])}<strong>${cards.filter(c=>g.kinds.includes(c.kind)&&c.status==='current').length}</strong></button>`).join('')}<button class="ws-chip" data-ws-action="review">검토<strong>${pending}</strong></button></div><div class="ws-hint">${esc(activeLogTimelineLabel(room))} · 최근 분석 ${d.lastRunAt?new Date(d.lastRunAt).toLocaleString('ko-KR'):'아직 없음'}</div></div><div class="ws-toolbar">${wsBtn('add-card',ws.inlineView==='referenceCards'?'＋ 자료 카드':'＋ 인물 정보',`data-kind="${ws.inlineView==='referenceCards'?'item':'alias'}"`)}${WSUITE.host.automation(room)==='core'?`<button type="button" class="m3-btn primary mini" data-act="${ws.inlineView==='referenceCards'?'autoMemory':'autoPeople'}">${ws.inlineView==='referenceCards'?'자료 지금 정리':'인물 지금 정리'}</button>`:wsBtn('extract','AI 갱신','data-ws-ai','primary')}${wsBtn('review','변경 후보 '+pending)}</div><div class="ws-quiet-tabs">${[['all','현재'],['retired','이전 상태'],['stale','원문 변경'],['review','검토']].map(([id,label])=>wsBtn('people-filter',label,`data-id="${id}"`,ws.filter===id?'active':'')).join('')}</div>`+(ws.filter==='review'?wsReviewHtml(room):groups.map(g=>{const rows=filtered.filter(c=>g.kinds.includes(c.kind));return `<details class="ws-group" data-ws-group="${g.id}" ${ws.openGroups.has(g.id)?'open':''}><summary>${esc(g.title)}${wsBadge(rows.length+'개')}</summary><div class="ws-group-body">${rows.length?rows.sort((a,b)=>b.updatedAt-a.updatedAt).map(wsCardHtml).join(''):wsEmpty('저장된 정보가 없습니다','원문에서 확인된 정보만 추가합니다.',wsBtn('add-card','＋ 추가',`data-kind="${g.kinds[0]}"`))}</div></details>`;}).join(''));
+    return `<p class="ws-section-note">통합 기록과 세부 카드를 함께 표시합니다. 원본 편집은 기존 저장 항목에 바로 반영되며, 같은 내용을 중복 주입하지 않습니다.</p><div class="ws-info-top"><div class="ws-scene-form"><label class="ws-label">작품 현재 날짜<input data-ws-story="date" value="${esc(scene.date)}" placeholder="원문 표기 그대로"></label><label class="ws-label">작품 현재 일차<input data-ws-story="day" type="number" min="0" value="${scene.day??''}" placeholder="미확인"></label></div><div class="ws-chips">${groups.map(g=>`<button class="ws-chip" data-ws-action="jump-group" data-id="${g.id}">${esc(g.title.split('·')[0].split(' ')[0])}<strong>${cards.filter(c=>g.kinds.includes(c.kind)&&c.status==='current'&&(!c.home||c.home.place)).length}</strong></button>`).join('')}<button class="ws-chip" data-ws-action="review">검토<strong>${pending}</strong></button></div><div class="ws-hint">${esc(activeLogTimelineLabel(room))} · 최근 분석 ${d.lastRunAt?new Date(d.lastRunAt).toLocaleString('ko-KR'):'아직 없음'}</div></div><div class="ws-toolbar">${wsBtn('add-card',ws.inlineView==='referenceCards'?'＋ 자료 카드':'＋ 인물 정보',`data-kind="${ws.inlineView==='referenceCards'?'item':'alias'}"`)}${WSUITE.host.automation(room)==='core'?`<button type="button" class="m3-btn primary mini" data-act="${ws.inlineView==='referenceCards'?'autoMemory':'autoPeople'}">${ws.inlineView==='referenceCards'?'자료 지금 정리':'인물 지금 정리'}</button>`:wsBtn('extract','AI 갱신','data-ws-ai','primary')}${wsBtn('review','변경 후보 '+pending)}</div><div class="ws-quiet-tabs">${[['all','현재'],['retired','이전 상태'],['stale','원문 변경'],['review','검토']].map(([id,label])=>wsBtn('people-filter',label,`data-id="${id}"`,ws.filter===id?'active':'')).join('')}</div>`+(ws.filter==='review'?wsReviewHtml(room):groups.map(g=>{const rows=filtered.filter(c=>g.kinds.includes(c.kind));if(g.id==='residences')return ws.filter==='all'?wsHomeGroup(rows):'';return `<details class="ws-group" data-ws-group="${g.id}" ${ws.openGroups.has(g.id)?'open':''}><summary>${esc(g.title)}${wsBadge(rows.length+'개')}</summary><div class="ws-group-body">${rows.length?rows.sort((a,b)=>b.updatedAt-a.updatedAt).map(wsCardHtml).join(''):wsEmpty('저장된 정보가 없습니다','원문에서 확인된 정보만 추가합니다.',wsBtn('add-card','＋ 추가',`data-kind="${g.kinds[0]}"`))}</div></details>`;}).join(''));
   }
   function wsCardHtml(c){
     if(c.coreView)return `<div class="ws-entry" data-key="${esc(c.id)}" data-ws-search="${esc(c.title+' '+c.text)}"><details data-ws-detail="${esc(c.id)}" ${wsInlineDetails.has(c.id)?'open':''}><summary><span class="ws-entry-summary"><b>${esc(c.title)}</b><small>저장된 통합 기록 · 원본과 연결</small></span></summary><p class="ws-core-text">${esc(c.text)}</p><div class="ws-card-foot"><button type="button" class="m3-btn mini" data-act="${esc(c.coreAction)}" data-arg="${esc(c.coreArg)}">원본 편집</button></div></details></div>`;
@@ -49545,6 +49764,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   async function wsSaveSceneInputs(room){const fields=ws.overlay?.querySelectorAll('[data-ws-story]');if(!fields?.length)return;const scene=wsScene(room);const before=JSON.stringify(scene);for(const input of fields){if(input.dataset.wsStory==='day')scene.day=input.value===''?null:Math.max(0,Math.floor(Number(input.value)||0));else scene.date=input.value.trim().slice(0,120);}if(JSON.stringify(scene)!==before)await saveRoom(room);}
   async function wsSaveSettingsV2(room){wsReadSettingsInputs(room);await saveRoom(room);wsInlineDrafts.delete(wsInlineKey());await wsSync(room);wsSetStatus('설정을 저장했습니다.');wsRender();}
   async function wsAction(action,data,room){
+    if(action==='edit-home')return wsEditHome(room,data.name||'');
     if(['core-back','core-open','section','subview','memory-sub','api','core-api','automation','review'].includes(action)){
       await wsSaveSceneInputs(room);
       if(action==='core-back'||action==='core-open')return WSUITE.host.navigate('check');
@@ -49684,9 +49904,18 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
       }
       await wsObserve(room,messages,false);
     },
-    items(room,text){
+    items(room,text,context={}){
       if(room!==state.currentRoom)return [];
       const plan=wsCandidates(room,text),items=plan.rows.map(wsCore.toItem);
+      const homeIndex=WSUITE.host.homeIndex(room,context);
+      const policy=room.injectionPolicy||{};
+      const homeTable=WSUITE.homes.table(homeIndex,[context.scene,text].filter(Boolean).join('\n'),{
+        allowed:r=>!r.field||policy[r.field+'Every']!==0
+      });
+      if(homeTable&&policy.characterEvery!==0&&!room.memoryBranchBlocked)items.push({
+        slotId:'__suite_residences',title:'거주지 대조',group:'suite-residences',autoType:'suite-manager-homes',
+        content:homeTable,totalTurns:0,usedTurns:0,recallReason:'현재 대화의 인물과 집'
+      });
       for(const item of storyTimelineInjectionItems(room))items.push({...item,autoType:'suite-timeline',totalTurns:0,usedTurns:0});
       for(const item of knowledgeInjectionItems(room,text))items.push({...item,autoType:'suite-manager-person',totalTurns:0,usedTurns:0});
       for(const item of loreInjectionCandidates(room,text))items.push({...item,autoType:'suite-manager-lore',suitePinned:['always','manual'].includes(item.loreMode),totalTurns:0,usedTurns:0});
@@ -49694,10 +49923,10 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
       ws.plans.set(room.chatId,{active:plan.active,items,omitted:[],candidates:items.length,candidateChars:items.reduce((n,i)=>n+i.content.length,0),at:Date.now()});
       return items;
     },
-    replaceItems(room,text){
+    replaceItems(room,text,context){
       if(!room.pending)return;
       const p=room.pending,old=new Map((p.items||[]).filter(i=>i.autoType==='suite'||String(i.autoType||'').startsWith('suite-')).map(i=>[i.slotId,i]));
-      const fresh=this.items(room,text).map(i=>({...i,turnStartUserId:old.get(i.slotId)?.turnStartUserId||p.latestUserId||p.turnStartUserId}));
+      const fresh=this.items(room,text,context).map(i=>({...i,turnStartUserId:old.get(i.slotId)?.turnStartUserId||p.latestUserId||p.turnStartUserId}));
       if(JSON.stringify([...old.values()].map(i=>[i.slotId,i.content]))!==JSON.stringify(fresh.map(i=>[i.slotId,i.content])))p.recallNeedsRefresh=true;
       p.items=[...(p.items||[]).filter(i=>i.autoType!=='suite'&&!String(i.autoType||'').startsWith('suite-')),...fresh];
     },
@@ -50290,7 +50519,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.143-suite';
+  const SCRIPT_VERSION = '0.5.144-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -55107,6 +55336,7 @@ async function recoverGenerationGate(rid,expectedGate=null) {
     return room.memoryBranchBlocked?{...room,threads:WishThreads.normalizeLoose(room.threads).filter(t=>t.origin==='manual')}:room;
   }
   function safeMemoryItems(room,items) {
+    if(room.memoryBranchBlocked)items=items.filter(i=>i.autoType!=='suite-manager-homes');
     items=WSUITE.suite?.guardItems(room,items)||items;
     if(!room.memoryBranchBlocked)return items;
     const tied=id=>!!(room.aiSourceManifests?.[id]||room.aiUpdateCursors?.[id]);let threads,timeline;
@@ -57832,7 +58062,7 @@ let quietCheck=false,unifiedStage='';
 충돌 시 다음 순서를 따른다.
 1. USER의 직접 정정·고정 설정
 2. 최신 채택 RP에서 실제로 발생한 사건과 객관 서술
-   인물별 거주지와 방문 장소·소유권을 구분한다. 상태창의 반복만으로 거주지를 변경하지 않는다. 이사·동거는 직접 근거가 있을 때 반영한다.
+   인물별 거주지와 방문 장소·소유권을 구분한다. 현재 거주가 직접 확인되면 인지 사실에 ‘이름의 거주지: 장소’ 형식으로 한 사람씩 기록하고 아는 사람은 따로 구분한다. 상태창의 반복이나 귀가·주차만으로 거주지를 확정하지 않는다. 이사·동거는 직접 근거가 있을 때 반영한다.
 3. 동일 입력 안의 명시적 확정 사실
 4. 확정 OOC·세계관·로어
 5. 기존 저장 기억
@@ -68293,6 +68523,7 @@ async function chooseAllFitItemsWithinBytes(room,items,original,query,options,bu
   }
 
   function allFitRequired(item) {
+    if(item?.autoType==='suite-manager-homes')return false;
     if(injectionCadenceKind(item)==='timeline')return false;
     if(item?.quickChoice?.version===2&&item.quickChoice.action==='include')return true;
     if(String(item.autoType||'').startsWith('suite-manager-')&&item.suitePinned)return true;
@@ -68302,7 +68533,7 @@ async function chooseAllFitItemsWithinBytes(room,items,original,query,options,bu
   function allFitSourceStamp(room) {
     const finish=typeof WishPerformance==='undefined'?()=>{}:WishPerformance.start('sourceStamp');
     try {
-    return [WishEconomy.stamp(room),hybridRecallInputStamp(room),memoryBasis(room),JSON.stringify([room.pending?.items,room.pending?.quickRemovedItems,room.pending?.quickIncludes,room.pending?.cognitionOverrides])].join('\u0000');
+    return [WishEconomy.stamp(room),hybridRecallInputStamp(room),memoryBasis(room),JSON.stringify(room.wishSuite?.residences||[]),JSON.stringify([room.pending?.items,room.pending?.quickRemovedItems,room.pending?.quickIncludes,room.pending?.cognitionOverrides])].join('\u0000');
 
     } finally {finish();}
   }
@@ -69019,6 +69250,7 @@ const RECALL_B_MODELS=new Map([['gemini-3.8-flash','gemini-3.8-flash'],['gemini-
     if(item.autoType==='suite-manager-person'||item.group==='knowledge')return 'cognition';
     if(item.autoType==='suite-manager-lore'||item.group==='lore')return 'lore';
     if(item.autoType==='suite-manager-canon')return 'extra';
+    if(item.autoType==='suite-manager-homes')return 'character';
     if(item.autoType==='suite')return ['speech'].includes(item.suiteKind)?'speech':['knowledge','concealment'].includes(item.suiteKind)?'cognition':['relationship','emotion'].includes(item.suiteKind)?'relationship':item.suiteKind==='event'?'log':'lore';
     if(item.autoType==='suite-timeline')return 'log';
     if (item.group === 'relationship') return 'relationship';
@@ -76780,7 +77012,7 @@ async function openLocalPanel(section=0){
     replaceSpeechPendingItem(room);
     rememberSpeechFit(room,cognition?.stage,[cognitionScene,room.autoRecallContextText].filter(Boolean).join('\n\n'));
     const memoOn=rpMemoSettings(),kept=memoOn.staleThreads||memoOn.awayPeople?rpMemoKept(p,memoOn):null;
-    WSUITE.suite?.replaceItems(room,room.autoRecallContextText||'');
+    WSUITE.suite?.replaceItems(room,room.autoRecallContextText||'',{live:true,stable:cognition,scene:relationshipOpts.stage});
     replaceThreadsPendingItem(room);
     ensureDirectReleasePendingItems(room,p);
     const ruleSource=ruleDeliverySource(room,p);
@@ -78659,7 +78891,10 @@ async getStableContext(rid,newestFirst,options={}){
       if(!safe){scheduleCognitionCatchup(String(rid),800);return null;}
       // Both modes retain the knowledge boundaries of actors named in the selected scene, even when the draft is only a short reply.
       const draft=options.useInput===false?'':(contextInput.get(String(rid))||''),pick=options.fullFit&&normalizeCognitionSelectMode(value.selectMode)==='pick';
-      const ctx=options.fullFit?buildContext({...value,contextMode:'all'},value.state,[String(options.sceneText||''),draft].filter(x=>x.trim()).join('\n\n'),Number.MAX_SAFE_INTEGER,cognitionPendingCount(value),options.overrides||{},pick?{sticky:options.sticky||{},draft}:null):cognitionContext(value,options?.useInput===false?'':undefined,options?.overrides||{});return {text:ctx.text,status:'확정 대화 기준 인지',updatedAt:Date.now(),includedIds:ctx.included||[],reasons:ctx.reasons||{},...(ctx.pick?{pick:ctx.pick}:{}),...(ctx.fit?{fit:ctx.fit}:{}),stage:value.actors.filter(a=>(value.state?.present||[]).includes(a.id)).flatMap(a=>[a.name,...(a.aliases||[])])};
+      const ctx=options.fullFit?buildContext({...value,contextMode:'all'},value.state,[String(options.sceneText||''),draft].filter(x=>x.trim()).join('\n\n'),Number.MAX_SAFE_INTEGER,cognitionPendingCount(value),options.overrides||{},pick?{sticky:options.sticky||{},draft}:null):cognitionContext(value,options?.useInput===false?'':undefined,options?.overrides||{});const result={text:ctx.text,status:'확정 대화 기준 인지',updatedAt:Date.now(),includedIds:ctx.included||[],reasons:ctx.reasons||{},...(ctx.pick?{pick:ctx.pick}:{}),...(ctx.fit?{fit:ctx.fit}:{}),stage:value.actors.filter(a=>(value.state?.present||[]).includes(a.id)).flatMap(a=>[a.name,...(a.aliases||[])])};
+      // Share this validated revision privately. Opening the manager is optional.
+      if(options.fullFit)WSUITE.homes.contexts.set(result,roomAt(value));
+      return result;
     },
 async invalidateRuntime(rid){rid=String(rid);contextInput.delete(rid);contextCache.delete(rid);passiveSendKinds.delete(rid);publishContext(rid,'','기록 새 기준 대기');},
 isBusy(){return false;},
@@ -80459,6 +80694,12 @@ html.rpcm-custom-surface:not([data-wish-appearance=light]) body[data-theme="dark
 #wish-suite-editor{--ws-vh:100dvh;background:#080d1a99}
 #wish-suite-editor .ws-dialog{background:var(--m3-sheet);border:1px solid var(--m3-line);border-radius:19px;max-height:calc(var(--ws-vh) - 24px)}
 #wish-suite-editor .ws-dialog>header,#wish-suite-editor .ws-dialog>footer{background:var(--m3-sheet);border-color:var(--m3-line)}
+#wish-rp-root .wish-suite-inline .ws-entry.ws-home{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px;overflow-wrap:anywhere}
+#wish-rp-root .ws-home>div{min-width:0}
+#wish-rp-root .ws-home .ws-btn{flex:none}
+#wish-rp-root .ws-home-place{margin:4px 0;font-size:1.02em}
+#wish-suite-editor .ws-dialog .ws-home-title{color:var(--m3-fg);font-size:15px;margin:0 0 12px}
+#wish-suite-editor .ws-dialog .ws-home-note{color:var(--m3-fg2);font-size:13px;line-height:1.6}
 #wish-suite-editor .ws-dialog h3{color:var(--m3-fg);font-size:16px}
 #wish-suite-editor .ws-card{background:var(--m3-card);border-color:var(--m3-line)}
 #wish-suite-editor .ws-card summary{color:var(--m3-fg2)}
@@ -85180,6 +85421,12 @@ const SuiteIntegration=(()=>{
     },
     async arm(room,text){if(text)room.autoRecallContextText=text;await WSUITE.suite.prepare(room);return room.pending?sync(room,text):armInjection(room);},
     infoCards:WUIUnifiedInfoCards,
+    homeIndex(room,options={}){
+      const cached=state.v2Cognition;
+      const cog=options.live?WSUITE.homes.contexts.get(options.stable):
+        (room===state.currentRoom&&cached&&String(cached.id)===String(apiChatIdOf(room))?cached:null);
+      return WSUITE.homes.index(room,cog,{publicOnly:!!options.live,included:options.live?new Set(options.stable?.includedIds||[]):null,packs:writableLorePacksForRoom(room)});
+    },
     open:()=>WUI.navigate('settings','rebuild'),api:()=>WUI_ADAPTER.act.api(),
     aiReady:()=>isAiProviderReady(loadAiSettings()),
     async ai(room,system,prompt,maxTokens){
@@ -85323,7 +85570,7 @@ Object.assign(WSUITE.host, {
   refinerScope() {
     const id = getChatIdFromPath();
     return JSON.stringify([getRoomScopeKey(id), state.currentRoom?.chatId || '',
-      state.routeEpoch, localRestoreEpoch, this.refinerTimeline()]);
+      state.routeEpoch, localRestoreEpoch, this.refinerTimeline(), WSUITE.core.hash(JSON.stringify(state.currentRoom?.wishSuite?.residences||[]))]);
   },
   refinerSettled:()=>U3.reviewSettled(state.currentRoom),
   refinerGenerating:() => generationPending(getChatIdFromPath())||sendPreparationQueues.has(String(getChatIdFromPath())),
@@ -88163,7 +88410,7 @@ A correction requires a supported contradiction, a materially relevant persisten
       }
 
       const manager=await window.__WISH_RP_MANAGER_AI_BRIDGE__?.recallReference(targetText,recentMessages,roomKey,options);
-      const combinedRoom=manager?.room?{...room,...manager.room}:room;
+      const combinedRoom=manager?.room?WSUITE.host.refinerRoomView({...room,...manager.room}):room;
       activePacks=uniqueReviewPacks([...activePacks,...(Array.isArray(combinedRoom?.lorePacks)?combinedRoom.lorePacks:[]).filter(p=>p?.enabled!==false)]);
       if(combinedRoom&&room?.unified?.reviewRulings?.length)combinedRoom.unified={...combinedRoom.unified,reviewRulings:room.unified.reviewRulings};
       return {
@@ -88688,11 +88935,11 @@ A correction requires a supported contradiction, a materially relevant persisten
     for(const line of text.split(/\r?\n/)){
       const marker=line.match(/^\s*(`{3,}|~{3,})\s*(.*?)\s*$/);
       if(marker){
-        if(!fence){fence=marker[1];plainFence=!marker[2];panel=/^(?:INFO|HUD|STATUS|상태창|정보창)$/i.test(marker[2]);}
+        if(!fence){fence=marker[1];plainFence=!marker[2]||/^(?:text|plain|plaintext|md|markdown)$/i.test(marker[2]);panel=/^(?:INFO|HUD|STATUS|상태창|정보창)$/i.test(marker[2]);}
         else if(!marker[2]&&marker[1][0]===fence[0]&&marker[1].length>=fence.length){fence='';panel=false;}
         continue;
       }
-      if((!fence||plainFence)&&/^\s*(?:#{1,6}\s*)?\*{0,2}[\[<]?(?:INFO|HUD|STATUS|상태창|정보창)[\]>]?\*{0,2}\s*$/i.test(line)){panel=true;continue;}
+      if((!fence||plainFence)&&/^\s*[^\p{L}\p{N}\n]{0,8}(?:#{1,6}\s*)?\*{0,2}[\[<]?(?:INFO|HUD|STATUS|상태창|정보창)[\]>]?\*{0,2}\s*$/iu.test(line)){panel=true;continue;}
       if(!fence&&/^\s*(?:\[\/|<\/|#{1,6}\s|\|\s*\*\*)/.test(line))panel=false;
       if(!panel||line.length>500)continue;
       const match=line.match(/^[^\p{L}\p{N}“”"']{0,16}([가-힣A-Za-z0-9_]{2,18})\**\s*[|｜│]\s*(.*)$/u);
@@ -88711,74 +88958,24 @@ A correction requires a supported contradiction, a materially relevant persisten
 
   // Conservative local cross-check. A location alone, ownership of an item,
   // dialogue or a previous AI panel cannot establish anyone's residence.
-  function reviewResidences(snapshot,docs,entities,rows,recent,target){
-    const changes=/이사(?:했|한|를|하|해|\s|갔|온|왔)|전입|동거|같이\s*살|함께\s*살|합가|공동\s*거주|두\s*집|세컨드\s*하우스|임시\s*거처/;
-    // A guest on a different row is not evidence that the subject is visiting.
-    // Keep moves and shared households global. "방문을 닫다" refers to a door.
-    const visit=/방문(?!(?:을|이|은)?\s*(?:닫|열|잠[그갔겨]|두드|밀어|앞|뒤|너머))|놀러|머물|묵고|손님|초대/;
-    if(settings.reviewTopics?.presence===false||!rows.length||changes.test(recent+'\n'+target.content))return [];
+  function reviewResidences(data,rows,recent,target){
+    const {change,visit,label}=WSUITE.homes;
+    if(settings.reviewTopics?.presence===false||!rows.length||change.test(recent+'\n'+target.content))return [];
     const panelLines=new Set(rows.map(row=>row.line));
     const outside=target.content.split(/\r?\n/).filter(line=>!panelLines.has(line)).join('\n');
     if(visit.test(recent+'\n'+outside))return [];
-    const resolve=name=>{
-      const found=panelActors(entities,name);
-      if(found.length>1)return '';
-      const person=found[0]?.name||name;
-      if(/^(?:USER|PC|사용자|유저|나|내|우리|\{user\})$/i.test(person)||person===snapshot.room?.personPlayerName||
-         snapshot.cognition?.actors?.some(a=>a.isPlayer&&a.name===person))return '{user}';
-      return person;
-    };
-    const homes=new Map(),uncertain=new Set();
-    const add=(who,place)=>{
-      if(!who||!place||/^(?:자기|본인|그|그녀|상대|자신|쟤|여기|거기|미상|없음|불명|현재|내가|이곳)$/.test(who))return;
-      if(!homes.has(who))homes.set(who,new Set());
-      homes.get(who).add(place);
-    };
-    const timeline=snapshot.room?.activeLogTimeline||'기본 시간선';
-    for(const d of docs){
-      if(!['characters','extras','lore','currentState','actors'].includes(d.section))continue;
-      const rec=d.record||{};
-      if((rec.timeline||rec.timelineLabel||timeline)!==timeline||rec.inject===false||rec.injectionMode==='exclude')continue;
-      const subject=d.section==='characters'?resolve(rec.isPlayer||rec.isUser?'USER':String(rec.characterName||rec.name||rec.title||'').trim()):'';
-      // A belief or secret holder is not the resident. Only an explicitly
-      // named person in the factual part can bind an address.
-      const text=d.section==='actors'?String(rec.status==='mistaken'?rec.actualFact||'':
-        rec.status==='knows'?rec.fact||'':!rec.status?rec.content||'':''):d.text.replace(/^\[[^\n]*\]\n/,'');
-      if(!/(?:거주|주거지|거처|자택|집|산다|살고|사는 곳)/.test(text))continue;
-      for(const sentence of text.split(/[.。\n;]+/)){
-        const s=sentence.replace(/^[\s•*-]+/,'').trim();
-        if(!s||s.length>110)continue;
-        if(changes.test(s)||visit.test(s)||/과거|예전|옛집|전에는|원래|추정|예시|예정|아니|소문|가정|[?“”"']/.test(s)){
-          if(subject&&/거주|주거지|거처|자택|이사|동거/.test(s))uncertain.add(subject);
-          continue;
-        }
-        // Strict declarative fields, never a current-location or owner field.
-        let m=s.match(/^(?:거주지|주거지|거처|자택|사는 곳|집)(?:\s*[:：=]\s*|[은는]?\s+)([가-힣A-Za-z0-9_-]{2,30}?)(?:이다|이야|입니다)?$/);
-        if(subject&&m){add(subject,m[1]);continue;}
-        m=s.match(/^([가-힣A-Za-z0-9_-]{2,30}?)에\s*거주(?:한다|함| 중)?$/)||
-          s.match(/^([가-힣A-Za-z0-9_-]{0,20}(?:오피스텔|아파트|주택|빌라|원룸|기숙사))\s+거주(?: 중)?$/);
-        if(subject&&m){add(subject,m[1]);continue;}
-        m=s.match(/^([가-힣A-Za-z_{}]{1,20}?)(?:의|은|는)?\s*(?:거주지|주거지|거처|자택|집)(?:은|는|\s*[:：=])\s*([가-힣A-Za-z0-9_-]{2,30}?)(?:이다|이야|입니다)?$/);
-        if(m){add(resolve(m[1]),m[2]);continue;}
-        m=s.match(/^([가-힣A-Za-z_{}]{2,20}?)(?:은|는|이|가)\s+([가-힣A-Za-z0-9_-]{2,30})에\s*(?:산다|살고 있(?:다|음)|거주(?:한다|함| 중)?)$/);
-        if(m){add(resolve(m[1]),m[2]);continue;}
-        m=s.match(/^([가-힣A-Za-z0-9_-]{2,30}?)(?:은|는|\s*[:：=])\s*([가-힣A-Za-z_{}]{1,20}?)(?:의)?\s*(?:거주지|주거지|거처|자택|집)(?:이다|이야|입니다)?$/);
-        if(m)add(resolve(m[2]),m[1]);
-      }
-    }
+    const homes=data.items.filter(r=>r.place&&!r.restricted);
     const checks=[];
     for(const {name,line,body} of rows){
-      const claim=body.match(/^(?:\([^()]{0,40}\)\s*)?(?:\*\*|`)?([가-힣A-Za-z0-9_-]{2,30})\s+(?:자기|본인|자신의)\s*집(?=\s*(?:[,，·|｜│.]|$|\*\*|`))/);
+      const head=body.replace(/^(?:\([^()]{0,40}\)\s*)?(?:\*\*|\x60)?/,'');
+      const claim=head.match(/^([가-힣A-Za-z0-9_· -]{2,48}?)\s+(?:(?:자기|본인|자신의)\s*집|자택)(?=\s*(?:[,，·|｜│.]|$|\*\*|\x60))/)||
+        head.match(/^(?:자기\s*집|자택)\s*[(（]([가-힣A-Za-z0-9_· -]{2,48})[)）]/);
       if(!claim||visit.test(body)||/[?？]|예전|과거|옛집|아니|아님|추정|착각|회상/.test(body))continue;
-      const person=resolve(name),places=homes.get(person),place=claim[1];
-      if(!person||uncertain.has(person)||places?.size!==1||places.has(place))continue;
-      const [home]=places;
-      const others=[...homes].filter(([who,set])=>who!==person&&!uncertain.has(who)&&set.size===1&&set.has(place));
-      if(others.length!==1||home.includes(place)||place.includes(home))continue;
-      const owner=others[0][0]==='{user}'?'사용자':others[0][0];
-      const from=claim[0].slice(claim[0].lastIndexOf(place));
-      const start=line.indexOf('|')<0?line.indexOf(body):line.indexOf('|')+1;
-      const index=line.indexOf(from,start);
+      const person=data.resolve(name),home=homes.find(r=>r.name===person)?.place,place=claim[1].trim();
+      if(!home||home.includes(place)||place.includes(home))continue;
+      const others=homes.filter(r=>r.name!==person&&r.place===place);
+      if(others.length!==1)continue;
+      const owner=label(others[0].name),from=claim[0],index=line.indexOf(from,line.length-body.length);
       if(index<0||target.content.indexOf(line)!==target.content.lastIndexOf(line))continue;
       const to=line.slice(0,index)+'자기 집('+home+')'+line.slice(index+from.length);
       checks.push({from:line,to,reason:name+'의 거주지는 '+home+', '+place+'의 거주자는 '+owner+'로 기록돼 있어요. 상태창의 ‘자기 집’ 표기를 확인해 주세요.'});
@@ -88828,7 +89025,14 @@ A correction requires a supported contradiction, a materially relevant persisten
         if(memo)explicit.push({section:'extras',text:memo[1]});
       }
     }
-    const homeChecks=panels.length?reviewResidences(snapshot,[...docs,...explicit],entities,panels,recent,target):[];
+    const checkHomes=panels.length||/거주|귀가|자택|집|아파트|오피스텔/.test(target.content);
+    const homeData=checkHomes?WSUITE.homes.index(snapshot.room||{},snapshot.cognition,{
+      packs:snapshot.activePacks,direct:explicit.map(x=>x.text),publicOnly:true,
+      accept:r=>reviewSourceState(r,messages,target)!=='excluded'
+    }):null;
+    const homeChecks=panels.length?reviewResidences(homeData,panels,recent,target):[];
+    const homeTable=homeData?WSUITE.homes.table(homeData,target.content):'';
+    if(homeTable)docs.unshift({id:'R0',section:'characters',text:homeTable,record:{},mandatory:true,temporal:'unknown'});
     const panelNames=new Set(panels.map(row=>row.name));
     const linkedNames=[...panelNames].flatMap(name=>panelActors(entities,name).flatMap(e=>e.names));
     const panelPeople=[...new Set([...panelNames,...linkedNames])];
@@ -91281,7 +91485,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.143',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.144',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});

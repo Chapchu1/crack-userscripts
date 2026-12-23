@@ -76,6 +76,17 @@ test('independent status panel and residence review', async t => {
             ])check(label+' unchanged',apply(content,await pick(content,undefined,{},'fast',history))===content);
             const direct=await pick(text,[],{},'fast','[OOC: 한빛마을은 우리집이야. 서린은 오피스텔에 산다.]');
             check('explicit recent OOC correction',apply(text,direct)===corrected);
+            const subject={subject:'김서린',kind:'knowledge',text:'거주지: 오피스텔',visibility:'public',knowers:['김서린']};
+            const profile={wishSuite:{cards:[subject]},speechRelations:[{speaker:'서린',target:'민호'}]};
+            const decorated=text.replace('~~~INFO','~~~text\n🍀 INFO');
+            check('subject card, decorated header, short name and speech entry',apply(decorated,await pick(decorated,[pc],profile))===
+                decorated.replace('한빛마을 자기 집','자기 집(오피스텔)'));
+            const parenthetical=text.replace('한빛마을 자기 집','자기 집(한빛마을)');
+            check('alternate home label uses the same correction',apply(parenthetical,await pick(parenthetical,[pc],profile))===corrected);
+            const secret={wishSuite:{cards:[{...subject, visibility:'restricted'}]}};
+            check('restricted card is not a public correction',apply(text,await pick(text,[pc],secret))===text);
+            const pin={wishSuite:{residences:[{name:'서린',place:'오피스텔',timeline:'기본 시간선'}]}};
+            check('pinned residence corrects an obsolete profile',apply(text,await pick(text,[pc,{...npc,content:'거주지 한빛마을'}],pin))===corrected);
             const card={person:'민호',status:'knows',fact:'서린은 오피스텔에 산다.'};
             check('person in fact, not person holding knowledge',apply(text,await pick(text,[pc],{knowledgeCards:[card]}))===corrected);
             check('unconfirmed belief',apply(text,await pick(text,[pc],{knowledgeCards:[{...card,status:'suspects'}]}))===text);
