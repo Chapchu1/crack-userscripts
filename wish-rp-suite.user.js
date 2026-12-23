@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.136
+// @version      0.5.138
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,8 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.138 · 설정 이력이 없는 주입 방의 자동 기억 준비와 수동 선택 보존 */
+/* 0.5.137 · 방별 로컬 자료 선별과 위키·장기기억 읽기, 개인 서재 */
 /* 0.5.136 · 매니저를 열 때 채팅 포커스 해제, 한글 조합 보호와 입력 중 반복 검사 절감 */
 /* 0.5.135 · 대화 조회 시간 초과, 정리 대기와 완료 안내 구분 */
 /* 0.5.134 · 행동과 감정 구분, 원문 대조 중복 절감, 브리지 복귀 확인 */
@@ -861,7 +863,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.136'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.138'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50206,7 +50208,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.136-suite';
+  const SCRIPT_VERSION = '0.5.138-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -66845,7 +66847,12 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
     const originalURL=url;
     if(method==='GET'&&!options.wishPlainRead)url=WSUITE.readRoute(url);
     const ringMark=WLOG.ringMark();
-    const token=await waitForCrackToken(),stamp=aiHashTiny(token);
+    const optional=method==='GET'&&options.optionalSource===true;
+    const token=optional?readCrackAccessToken():await waitForCrackToken(),stamp=aiHashTiny(token);
+    if(optional){
+      options.beforeDispatch();
+      if(!token||Date.now()<crackAuthState.retryAt)throw Error('자료 조회 대기');
+    }
     const transportTicket=WSUITE.crackTransport.begin(method,url);
     const utf16=options.encoding==='utf-16le'&&method==='PATCH'&&typeof body?.message==='string';
     const timeoutMs=Math.max(1000,Math.min(120000,Number(options.timeoutMs)||20000)),started=Date.now();
@@ -66856,17 +66863,29 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
     // fall back to GM; HTTP/auth/rate-limit responses and all writes are never replayed.
     const page=typeof unsafeWindow!=='undefined'?unsafeWindow:window;
     if(method==='GET'&&typeof page.fetch==='function'&&/^https:\/\/(?:crack-api|contents-api)\.wrtn\.ai\/(?:crack-gen|character-chat)\/(?:v3\/chats|character-chats)(?:\/|\?|$)/.test(url)){
+      if(optional)options.beforeDispatch();
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(5000,Math.ceil(timeoutMs/2)));
+      const abort=()=>controller.abort();
+      if(optional)options.signal.addEventListener('abort',abort,{once:true});
       try{
         const response=await page.fetch(url,{method:'GET',headers,credentials:'include',cache:'no-store',signal:controller.signal});
         const responseHeaders=Array.from(response.headers.entries(),([key,value])=>key+': '+value).join('\r\n');
         if(!response.ok){pageResponse={status:response.status,responseHeaders,responseText:''};try{pageResponse.responseText=await response.text();}catch{}}
         else pageResponse={status:response.status,responseHeaders,responseText:await response.text()};
       }catch{ /* No HTTP result: the original extension GET gets the remaining budget. */ }
-      finally{clearTimeout(timer);}
+      finally{clearTimeout(timer);if(optional)options.signal.removeEventListener('abort',abort);}
     }
     return new Promise((resolve, reject) => {
       const onload=res=>{
+          if(optional){
+            try{
+              options.beforeDispatch();
+              if(res.status<200||res.status>=300)throw WSUITE.crackTransport.failure({...transportTicket,key:''},res,null);
+              if(!res.responseText||res.responseText.length>1500000)throw Error('자동 조회 크기 한도');
+              resolve(JSON.parse(res.responseText));
+            }catch(error){reject(error);}
+            return;
+          }
           let parsed=null;try{parsed=res.responseText?JSON.parse(res.responseText):null;}catch{}
           if(res.status>=200&&res.status<300){WSUITE.crackTransport.success(transportTicket);crackAuthSuccess(stamp);WLOG.crackOk(method,ringMark);resolve(parsed??{ok:true});}
           else if(method==='GET'&&url!==originalURL&&(res.status===404||res.status===405)&&WSUITE.readRoute(originalURL)===url&&timeoutMs-(Date.now()-started)>1000){
@@ -66881,16 +66900,22 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
       const ontimeout=()=>reject(WLOG.tag(Object.assign(new Error('API 요청 시간 초과'),{code:'CRACK_TIMEOUT',diagnostic:{service:'크랙',method,timeoutMs}}),'CRACK_SLOW'));
       const remaining=timeoutMs-(Date.now()-started);if(remaining<=0){ontimeout();return;}
       options.beforeDispatch?.();
-      GM_xmlhttpRequest({
+      let req;
+      const abort=()=>{reject(Error('조회 중단'));try{req?.abort();}catch{}};
+      const clean=()=>{if(optional)options.signal.removeEventListener('abort',abort);};
+      if(optional)options.signal.addEventListener('abort',abort,{once:true});
+      req=GM_xmlhttpRequest({
         method,url,headers,
         data:body===undefined?undefined:utf16?utf16leBlob(JSON.stringify(body)):JSON.stringify(body),
-        timeout:remaining,onload,ontimeout,
-        onerror:()=>reject(WLOG.tag(Object.assign(new Error('네트워크 오류'),{code:'CRACK_NETWORK',diagnostic:{service:'크랙',method}}),'CRACK_OFFLINE')),
+        timeout:remaining,onload:res=>{clean();onload(res);},ontimeout:()=>{clean();ontimeout();},
+        onerror:()=>{clean();reject(WLOG.tag(Object.assign(new Error('네트워크 오류'),{code:'CRACK_NETWORK',diagnostic:{service:'크랙',method}}),'CRACK_OFFLINE'));},
       });
     });
   }
   async function fetchRecentMessages(chatId,limit=30) {
     const finish=typeof WishPerformance==='undefined'?()=>{}:WishPerformance.start('recentRead');
+    let localRead;
+    try{localRead=WishLocal.ticket(chatId);}catch{}
     try {
     const data=await apiRequest('GET',`https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages?limit=${limit}`);
     const messages=data?.data?.messages??data?.messages;
@@ -66898,6 +66923,7 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
       throw WLOG.tag(Error('최근 대화 목록 응답 형식을 확인할 수 없습니다. 기존 기준점은 유지합니다.'),'CRACK_LIST_FORMAT');
     const ids=messages.map(m=>String(messageIdOf(m)));if(new Set(ids).size!==ids.length)throw WLOG.tag(Error('최근 대화 목록에 중복 ID가 있습니다.'),'CRACK_LIST_CHANGED');
     SuiteIntegration.observe(chatId,messages);
+    try{WishLocal.observe(localRead,messages);}catch{}
     return messages;
 
     } finally {finish();}
@@ -67104,7 +67130,7 @@ async function fetchMessage(chatId, messageId) {
           return true; // caller verifies both detail and list before reporting success
         }
         let sent;
-        if(strictCarrier)sent=await sendCarrierPatch(url,nextText,{timeoutMs:Math.min(8000,left()),read,restore:[expectedCurrentText??messageOwnText(nextText)],netFallback:unanswered&&index===candidates.length-1?candidates[0][1]:'',beforeWrite});
+        if(strictCarrier)sent=await sendCarrierPatch(url,nextText,{timeoutMs:Math.min(8000,left()),read,restore:[expectedCurrentText??messageOwnText(nextText)],netFallback:unanswered&&index===candidates.length-1?candidates[0][1]:'',beforeWrite,beforeDispatch:options.assertCurrent});
         else{await beforeWrite();await apiRequest('PATCH',url,{message:nextText},{timeoutMs:Math.min(8000,left())});sent={encoding:'utf-8',observed:null};}
         if(sent.observed!==null&&normalizeLineBreaks(sent.observed)===normalizeLineBreaks(nextText)){options.assertCurrent?.();options.onEncoding?.(sent.encoding);options.onVerifiedObservation?.({chatId:String(chatId),messageId:String(messageId),text:sent.observed});return true;}
         // 일부 endpoint는 2xx를 반환하고도 실제 메시지를 바꾸지 않는다. GET으로 직접 확인한
@@ -67966,8 +67992,8 @@ function utf16leBlob(text) {
     return new Blob([bytes],{type:'application/json; charset=utf-16le'});
   }
 
-async function sendCarrierPatch(url,text,{timeoutMs=0,read=null,restore=[],netFallback='',beforeWrite=null}={}) {
-    const send=async(to,message,encoding)=>{if(beforeWrite)await beforeWrite();return apiRequest('PATCH',to,{message},{...(timeoutMs?{timeoutMs}:{}),encoding});};
+async function sendCarrierPatch(url,text,{timeoutMs=0,read=null,restore=[],netFallback='',beforeWrite=null,beforeDispatch=null}={}) {
+    const send=async(to,message,encoding)=>{if(beforeWrite)await beforeWrite();return apiRequest('PATCH',to,{message},{...(timeoutMs?{timeoutMs}:{}),encoding,beforeDispatch});};
     let to=url;
     if(carrierBody(text).encoding==='utf-16le'){
       let refused=null,lost=null,observed=null;
@@ -73230,7 +73256,7 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
     let p = room.pending;
     if (!p) throw new Error('현재 예약된 임시 주입이 없습니다.');
     // 실패 당시 아직 carrier/contextBlock이 만들어지지 않았다면 AI 없이 로컬 순서로 한 번만 복구한다.
-    if(!p.messageId||!p.contextBlock){const recovery=await reconcileStableCarrier(room,'manual-recovery',frame);if(recovery?.deferred)return recovery;p=room.pending;}
+    if(p.localWish||!p.messageId||!p.contextBlock){const recovery=await reconcileStableCarrier(room,'manual-recovery',frame);if(recovery?.deferred||recovery?.dormant&&recovery.localClearing&&p.awaitingItems)return recovery;p=room.pending;}
     if(!p?.messageId||!p?.contextBlock)throw new Error('재검증할 저장 주입본이 없습니다. 주입을 해제한 뒤 다시 시작해 주세요.');
     const current=requireCarrierSourceObservation(await readCarrierSource(apiChatIdOf(room),p.messageId),'carrier-manual-reverify');
     const text=messageTextOf(current),stripped=stripOurContextBlock(text);
@@ -73940,8 +73966,12 @@ async function restorePendingCarriers(room, pending, keep='') {
   }
 
   function assertPreparedCarrierFrontier(prepared, frame) {
+    if(prepared?.localCleanIds?.length&&frame?.messages?.some(row=>prepared.localCleanIds.includes(String(messageIdOf(row)))&&stripOurContextBlock(messageTextOf(row)).found))
+      throw Object.assign(Error('정리한 임시 자료가 다시 보여 전송을 보류했습니다. 서버 재검증 후 다시 시도해 주세요.'),{code:'WISH_CARRIER_CHANGED'});
     const expected=prepared?.sourceFrontier;
     if(!expected)return;
+    if(expected.wire&&normalizeLineBreaks(messageTextOf(frame.messages.find(m=>String(messageIdOf(m))===expected.selectedId)))!==normalizeLineBreaks(expected.wire))
+      throw Object.assign(Error('준비한 자료와 서버 본문이 달라 전송을 보류합니다.'),{code:'WISH_CARRIER_CHANGED'});
     const member=carrierCandidateMessages(frame).some(row=>String(messageIdOf(row)||'')===expected.selectedId);
     if(frame.trailingUser||isAssistantGenerationPending(frame.latest)||!member||String(messageIdOf(frame.latest)||'')!==expected.latestId||String(frame.latestUserId||'')!==expected.latestUserId||String(messageIdOf((frame.carrier||firstTurnCarrier(frame)))||'')!==expected.canonicalId||JSON.stringify(sourceManifestOf((frame.messages||[]).slice(0,50)))!==expected.headKey)
       throw Object.assign(new Error('주입 준비 뒤 대화 원문·분기가 바뀌어 전송을 보류했습니다. 현재 답변을 확인한 뒤 다시 보내 주세요.'),{code:'WISH_CARRIER_CHANGED',diagnostic:{stage:'전송 직전 확정 대화·주입 대상 다시 확인'}});
@@ -73983,6 +74013,7 @@ function ruleDeliverySource(room,p=room?.pending){
     quickRemovedPendingItems(p).map(pendingItemIdentity).filter(key=>keys.has(key)).sort(),SecondaryRebuild.stamp(room)]);
 }
 function verifiedCarrierReadFallback(room,p,frame,error,scope){
+  if(p.localWish)return null;
   if(room.pending!==p||state.currentRoom!==room||state.routeEpoch!==scope.route||localRestoreEpoch!==scope.epoch||location.pathname!==scope.path||ExternalReplay.changed(apiChatIdOf(room),scope.replay)||generationPending(apiChatIdOf(room))||frame.trailingUser||isAssistantGenerationPending(frame.latest)||isWishHistoryStale(error)||isHistoryReadChanged(error))return null;
   const headKey=JSON.stringify(sourceManifestOf(frame.messages.slice(0,50)));
   // A matching old server block does not prove that saved rule edits reached it.
@@ -74025,6 +74056,1750 @@ function verifiedCarrierReadFallback(room,p,frame,error,scope){
 
 const fullHistoryWanted=new Set();
 
+// Only plain, approved reference cards can enter the existing Wish envelope.
+const LocalMatch=(()=>{
+  const normalize=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[\u200B-\u200F\u2060\uFEFF]/g,'').replace(/\s+/g,' ').trim();
+  const tokens=s=>normalize(s).match(/[\p{L}\p{N}]+/gu)||[];
+  const particle=/(?:에게서|에서|까지|한테|으로|부터|에게|처럼|보다|라고|하고|에는|이랑|라도|이|가|에|을|를|과|와|은|는|도|만|의|로|랑|야|아|께|님){1,2}$/u;
+  const ignored=new Set('내가 우리 그가 나는 그는 여기 지금 다시 대화 오늘 내일 한다 있는 있다 대한 그리고 하지만 그때 함께 조금 그냥 어떻게 무슨 나의 이거 답변 출력 장면 만약'.split(' '));
+  function terms(s){
+    const keys=new Set();
+    for(const t of tokens(s)){
+      const stem=t.replace(particle,'');
+      for(const w of [t,stem])if(w.length>=2&&!ignored.has(w)&&!/^\d+$/.test(w))keys.add(w);
+    }
+    return keys;
+  }
+  const unsafe=s=>/【(?:위키 RP|장기기억 OOC) 참고 (?:시작|끝)】|<!--|-->|<\/?(?:ooc|system|assistant|instruction)|RP_CONTEXT_MANAGER|RP_SESSION_SETUP|\[\s*(?:관리(?:용| 자료)|RP (?:진행|연속)|시스템|OOC)|^\s*(?:#{1,6}\s|(?:system|user|assistant|developer)\s*[:：])|(?:ignore\s+(?:all\s+)?previous|이전\s*지시.{0,10}무시)/im.test(String(s).normalize('NFKC').replace(/[\u200B-\u200F\u2060\uFEFF]/g,''));
+  const cached=new WeakMap();
+  function index(c){
+    if(cached.has(c))return cached.get(c);
+    const value=(unsafe(c.title)||unsafe(c.text)||/[\r\n]/.test(c.title)||/[\r\n]/.test(c.audience||'')||unsafe(c.audience||''))?{blocked:true}:{
+      key:normalize(c.text),keys:[...new Set([c.title,...c.keywords].map(normalize).filter(k=>k.length>1&&!ignored.has(k)))],
+      words:terms(c.text.slice(0,4000))
+    };
+    if(Object.isFrozen(c)&&Object.isFrozen(c.keywords))cached.set(c,value);
+    return value;
+  }
+  async function warm(cards,guard){
+    if(cards.length<150)return;
+    let t=performance.now();
+    for(const c of cards){
+      if(!c.off&&!c.spoiler&&!c.review)index(c);
+      if(performance.now()-t>12){
+        await new Promise(r=>setTimeout(r,0));guard();t=performance.now();
+      }
+    }
+  }
+  function pick(cards,query,opts={}){
+    const q=normalize(query),here=terms(q),recent=terms(opts.recent||''),base=normalize(opts.base);
+    const budget=Math.max(0,Math.min(5000,Math.floor(Number(opts.budget??700)||0)));
+    const items=[],notes=[],ranked=[],seen=new Set(),names=new Map(),freq=new Map();
+    const note=(c,why,added=false)=>notes.push({title:c.title,why,added});
+    const explicit=opts.explicit||/\[\s*OOC\s*[:：\]]/i.test(q)||/(?:\[|<|@)(?:장기\s*기억|기억\s*(?:선택|지정)|memory)/i.test(q);
+    for(const c of cards){
+      if(c.off||c.spoiler||c.review){note(c,c.review?'재검토 필요':'꺼짐 또는 스포일러');continue;}
+      if(!q||!c.text.trim()||!c.title.trim()){note(c,'빈 입력');continue;}
+      if(c.source==='wiki'&&opts.skipWiki||c.source==='memory'&&opts.skipMemory){note(c,'출처 꺼짐');continue;}
+      const {blocked,key,keys,words}=index(c);
+      if(blocked){note(c,'제어문 확인 필요');continue;}
+      if(explicit&&c.source==='memory'){note(c,'직접 지정한 기억 우선');continue;}
+      if(c.audience&&!c.audience.split(/[,，]/).map(normalize).some(a=>a&&here.has(a))){note(c,'인지 인물 불일치');continue;}
+      if(q.includes(key)){note(c,'입력 원문과 중복');continue;}
+      if(base.includes(key)){note(c,'기존 자료와 중복');continue;}
+      const hits=keys.filter(k=>here.has(k)||k.includes(' ')&&q.includes(k));
+      const similar=[];
+      for(const w of words)if(here.has(w)||recent.has(w))similar.push(w);
+      for(const k of similar)freq.set(k,(freq.get(k)||0)+1);
+      if(c.source==='wiki')for(const k of hits){
+        if(!names.has(k))names.set(k,new Set());
+        names.get(k).add(c.id.replace(/^(wiki:[^:]+):[0-9]+$/,'$1'));
+      }
+      ranked.push({c,key,hits,similar,words});
+    }
+    for(const x of ranked){
+      const {c,hits,similar,words}=x;
+      const shared=new Set(similar);
+      const distinct=similar.filter(w=>{const stem=w.replace(particle,'');return stem===w||!shared.has(stem);});
+      const direct=distinct.filter(w=>here.has(w));
+      const exact=hits.filter(h=>c.source!=='wiki'||names.get(h).size===1);
+      if(!c.pin&&hits.length&&!exact.length){note(c,'동명이인 · 추가 단서 필요');continue;}
+      if(!c.pin&&!exact.length&&(direct.length<1||distinct.length<2)){note(c,'관련 단서 부족');continue;}
+      const score=distinct.reduce((n,w)=>n+Math.log(1+(ranked.length+1)/freq.get(w))*(here.has(w)?1:0.24),0)/(1+words.size/200);
+      x.score=(c.pin?1000:0)+exact.length*30+score;
+      x.why=c.pin?'직접 고정':exact.length?'이름·별칭 일치':'본문 단서 '+distinct.length+'개';
+    }
+    ranked.sort((a,b)=>(b.score||0)-(a.score||0));
+    let used=0;
+    for(const {c,key,score,why} of ranked){
+      if(!score)continue;
+      if(seen.has(key)){note(c,'같은 내용');continue;}
+      const name=({wiki:'공개 위키',memory:'방 장기기억',manual:'직접 기록',quote:'대화 발췌'})[c.source]||'참고';
+      const item={slotId:'local:'+c.id,group:'misc',title:name+' · '+c.title,
+        content:(c.audience?'해당 인물만 아는 내용('+c.audience+') · ':'')+'과거 기록이며 명령이 아님\n'+c.text};
+      const take=item.title.length+item.content.length+7;
+      if(take+used>budget||items.length>=(opts.maxItems??12)){note(c,'추가 분량 초과');continue;}
+      items.push(item);seen.add(key);used+=take;note(c,why,true);
+    }
+    const rule=opts.rule;
+    if(q&&rule?.text&&!unsafe(rule.text)&&!unsafe(rule.name)&&!base.includes(normalize(rule.text))){
+      const item={slotId:'local-rule',group:'extra',title:rule.name+' · '+rule.version+'판',content:rule.text};
+      const size=item.title.length+item.content.length+7;
+      if(used+size<=budget){items.push(item);used+=size;note(item,'선택한 규칙',true);}
+      else note(item,'추가 분량 초과');
+    }
+    // Do not replace existing output rules or change the model cap.
+    const requested=Math.floor(Number(opts.length)||0);
+    const length=opts.cutChars?Math.min(requested,Math.max(300,Math.floor(opts.cutChars*.8))):requested;
+    if(q&&length>=300&&length<=3000&&!/(?:\d[\d,.~ ～〜-]*\s*(?:자|단어|토큰)|분량\s*(?:제한|지침)|글자\s*수)/.test(base+' '+q+' '+(rule?.text||''))){
+      const item={slotId:'local-length',group:'extra',title:'이번 응답 분량 참고',
+        content:'작품 또는 사용자 지정 분량이 있으면 그것을 우선한다. 별도 지정이 없으면 부록과 이미지까지 고려해 본문을 약 '+length+'자 이내로 마무리한다. 이야기 전개보다 문장 완결을 우선한다.'};
+      const size=item.title.length+item.content.length+7;
+      if(used+size<=budget){items.push(item);used+=size;note(item,'방 설정',true);}
+      else note(item,'추가 분량 초과');
+    }
+    return {items,notes,used};
+  }
+  return {pick,unsafe,normalize,warm};
+})(); // End LocalMatch
+
+  // Read-only imports. The caller owns authorization and the live room/branch guard.
+  const LocalSources = (() => {
+    const canonical = value => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
+    const validChat = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(value);
+    const plain = value => typeof value === 'string' ? value.trim() : '';
+    const blocked = obj => obj?.isDeleted || obj?.deletedAt || obj?.deleted || obj?.isHidden || obj?.hidden || obj?.isPrivate ||
+      obj?.isMasked || obj?.isBlocked || obj?.isRestricted || obj?.isPublic === false || obj?.isVisible === false ||
+      obj?.canRead === false || obj?.isAccessible === false || obj?.available === false || obj?.isPublished === false ||
+      [obj?.visibility,obj?.status].some(value => /^(?:private|hidden|deleted|draft|restricted|blocked|masked)$/i.test(value));
+    const spoiler = obj => !!(obj?.isSpoilerPage || obj?.isSpoiler || obj?.spoiler);
+    const scope = (ctx, item) => {
+      if (!item || typeof item !== 'object' || [item.chatId, item.chatRoomId, item.episodeId].some(id => id != null && id !== ctx.chatId) ||
+          (ctx.storyId && item.storyId != null && ctx.storyId !== item.storyId))
+        throw new Error('현재 작품이나 방과 일치하지 않는 자료가 있어 중단했습니다.');
+    };
+    async function get(ctx, path) {
+      ctx.guard();
+      let value = await ctx.read(path);
+      ctx.guard();
+      // Both the native web client and the existing GET helper can wrap the payload.
+      for (let depth = 0; ; depth++) {
+        scope(ctx, value);
+        if(ctx.auto&&(value.forkId||value.branchId||value.threadId||value.conversationId||spoiler(value)))throw new Error('자동 자료 범위 불명');
+        if (value.error || value.success === false || value.result != null && value.result !== 'SUCCESS' || blocked(value))
+          throw new Error('현재 계정으로 자료를 열람할 수 없습니다.');
+        if (!Object.hasOwn(value, 'data') || depth === 2) return value;
+        value = value.data;
+      }
+    }
+
+    // Parse text only. No HTML is inserted into a document, even a detached one.
+    const entities = {amp:'&', lt:'<', gt:'>', nbsp:' ', quot:'"', apos:"'"};
+    function clean(text) {
+      return text.replace(/!?(\[[^\[\]\n]*\])\([^\n)]{0,4096}\)/g, (_, name) => name.slice(1,-1))
+        .replace(/(?:https?:\/\/|\/(?:__wiki(?:_image)?|wiki)\/)\S+/gi, ' ')
+        .replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|nbsp|quot|apos);/gi, (_, key) => {
+          if (key[0] !== '#') return entities[key.toLowerCase()];
+          const n = Number(key.slice(1).replace(/^x/i,'0x'));
+          return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : ' ';
+        })
+        .replace(/\*\*|__|~~|\(shortcut:[^)]*\)/gi,'')
+        .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ')
+        .replace(/[ \t]+/g,' ').trim();
+    }
+    function visible(content, includeSpoilers = false) {
+      const links = new Map(), parts = [[], []], stack = [];
+      let hidden = 0, masked = 0, pipes = false, offset = 0;
+      function link(id) {
+        if (!links.has(id) || !masked && !pipes) links.set(id, !!masked || pipes);
+      }
+      function emit(text) {
+        if (hidden || !text) return;
+        const channel = masked || pipes ? 1 : 0;
+        if (channel && !includeSpoilers) return;
+        parts[channel].push(text);
+        for (const m of text.matchAll(/(?:^|[\s("'<>])(?:https:\/\/crack\.wrtn\.ai)?\/(?:__wiki|wiki)\/([a-f\d]{24})(?=$|[\s)"'<>?#\]\/])/gi))
+          link(m[1]);
+      }
+      const tokens = /<!--[\s\S]*?(?:-->|$)|\|\||<\/?([a-z][\w:-]*)\b(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+      for (const m of content.matchAll(tokens)) {
+        emit(content.slice(offset,m.index));
+        const tag = m[0], name = m[1]?.toLowerCase();
+        offset = m.index + tag.length;
+        if (!name) {
+          if (tag === '||' && !hidden) { emit(' '); pipes = !pipes; emit(' '); }
+          continue;
+        }
+        const block = /^(?:br|p|h[1-6]|div|li|tr|section|article|summary|blockquote)$/.test(name);
+        if (tag[1] === '/') {
+          if (block) emit('\n');
+          if (stack.at(-1)?.name !== name) continue;
+          const closed = stack.pop();
+          hidden -= closed.hide;
+          masked -= closed.mask;
+          if (closed.hide || closed.mask) emit(' ');
+          continue;
+        }
+        if (name === 'br') { emit('\n'); continue; }
+        if (/^(?:img|input|hr|link|meta|source|wbr|area|base|col|embed|param|track)$/.test(name)) continue;
+        const hide = /^(?:script|style|template|iframe|noscript|object|svg|audio|video|canvas|system|ooc|assistant|instruction|developer)$/.test(name) ||
+          /\s(?:hidden|inert|data-hidden)\b|aria-hidden\s*=\s*["']?true|display\s*:\s*none|visibility\s*:\s*hidden/i.test(tag);
+        const mask = name === 'spoiler' || /\b(?:data-)?spoiler\b/i.test(tag);
+        if (mask || hide) emit(' ');
+        else if (block) emit('\n');
+        if (!tag.endsWith('/>')) {
+          stack.push({name,hide,mask});
+          hidden += Number(hide);
+          masked += Number(mask);
+        }
+        if (name === 'a' && !hidden && (!masked && !pipes || includeSpoilers)) {
+          const href = tag.match(/\shref\s*=\s*["']?(?:https:\/\/crack\.wrtn\.ai)?\/(?:__wiki|wiki)\/([\da-f]{24})(?=$|[\s"'?#>/])/i);
+          if (href) link(href[1]);
+        }
+        if (/^h[1-6]$/.test(name)) emit('#'.repeat(Number(name[1]))+' ');
+        if (/^(?:td|th)$/.test(name)) emit(' | ');
+      }
+      emit(content.slice(offset));
+      return {links, body:clean(parts[0].join('')), extra:clean(parts[1].join(''))};
+    }
+    function passages(rows, doc, body, title, sensitive) {
+      const headings = [];
+      let current = '', seq = 0;
+      function finish() {
+        if (!current) return;
+        if (rows.length >= 10000) throw new Error('위키 문단 수가 수집 한도를 넘었습니다.');
+        const keywords = [...new Set([title, ...headings.filter(Boolean)].filter(Boolean))];
+        const id = 'wiki:' + doc.documentId + ':' + (sensitive ? 's' : '') + (++seq);
+        rows.push({id,source:'wiki',title:keywords.join(' · '),keywords,text:current,spoiler:sensitive});
+        current = '';
+      }
+      for (let line of body.split('\n')) {
+        line = line.trim();
+        if (!line || /^\|?[ :|\-]+\|$/.test(line) || /^[-_*=`]{3,}$/.test(line)) { finish(); continue; }
+        const match = /^(#{1,6})\s+(.+)/.exec(line);
+        if (match) {
+          finish();
+          headings.length = match[1].length - 1;
+          headings.push(match[2].trim().slice(0,100));
+          continue;
+        }
+        const table = line.startsWith('|');
+        if (table || current.length + line.length >= 400) finish();
+        while (line.length > 400) {
+          let split = line.lastIndexOf(' ',400);
+          if (split < 220) split = /[\uD800-\uDBFF]/.test(line[399]) ? 399 : 400;
+          current = line.slice(0, split);
+          finish();
+          line = line.slice(split).trimStart();
+        }
+        current += (current ? '\n' : '') + line;
+        if (table) finish();
+      }
+      finish();
+    }
+    async function wiki(ctx) {
+      if (!canonical(ctx.storyId) || !validChat(ctx.chatId))
+        throw new Error('작품 위키는 스토리 채팅방에서만 읽을 수 있습니다.');
+      const path = '/crack-api/stories/' + ctx.storyId;
+      async function edition() {
+        const info = await get(ctx,path), wiki = info.wiki;
+        if (info._id !== ctx.storyId || /세이프티\s*필터\s*적용\s*스토리/.test(info.name) ||
+            wiki?.available !== true || blocked(wiki) || wiki.hasContent === false || !canonical(wiki.mainDocumentId))
+          throw new Error('공개 위키를 확인하지 못했습니다. 작품 상세에서 열람 권한과 본문을 확인해 주세요.');
+        return {main:wiki.mainDocumentId, rev:info.snapshotId ?? info.updatedAt ?? ''};
+      }
+      const version = await edition(), queue = new Map([[version.main,false]]), rows = [];
+      let total = 0, visited=0;
+      for (const [id, viaSpoiler] of queue) {
+        if(ctx.auto&&++visited>6)break;
+        const primary = id === version.main;
+        const page = await get(ctx,primary ? path+'/wiki' : '/crack-api/wiki/documents/'+id);
+        if (!primary && canonical(page.story?.storyId) && page.story.storyId !== ctx.storyId) continue;
+        const doc = page.document;
+        if(ctx.auto&&(doc?.branchId||doc?.forkId||spoiler(page.story)||generationMessageIncomplete(doc)))continue;
+        if (page.story?.storyId !== ctx.storyId || page.mainDocument?.documentId !== version.main ||
+            doc?.documentId !== id || doc.isMain !== primary || typeof doc.content !== 'string')
+          throw new Error('작품과 위키 문서의 연결을 확인하지 못했습니다.');
+        scope(ctx,doc);
+        scope(ctx,page.mainDocument);
+        if (blocked(page.story) || blocked(page.mainDocument) || blocked(doc)) {
+          if (primary) throw new Error('위키 본문이 공개 상태가 아닙니다.');
+          continue;
+        }
+        total += doc.content.length + plain(doc.title).length;
+        if (total > 4_000_000) throw new Error('위키가 너무 커서 수집을 중단했습니다.');
+        const show = ctx.includeSpoilers === true;
+        const text = visible(doc.content,show);
+        const name = visible(plain(doc.title)).body.replace(/\s+/g,' ').slice(0,100) || (primary ? '본문' : '하위 문서');
+        const sensitive = viaSpoiler || spoiler(doc) || spoiler(page) || spoiler(page.mainDocument);
+        if (sensitive && text.extra) text.body += '\n\n' + text.extra;
+        passages(rows,doc,text.body,name,sensitive);
+        if (!sensitive && text.extra) passages(rows,doc,text.extra,name,true);
+        if (!sensitive || show) for (const [target, masked] of text.links) {
+          if (!queue.has(target)) queue.set(target, sensitive || masked);
+        }
+        if (!ctx.auto && queue.size > 300) throw new Error('위키 문서 수가 수집 한도를 넘었습니다.');
+      }
+      if (queue.size > 1) {
+        const latest = await edition();
+        if (latest.main !== version.main || latest.rev !== version.rev)
+          throw new Error('수집 중 작품이 변경되었습니다. 다시 불러와 주세요.');
+      }
+      ctx.guard();
+      return rows;
+    }
+    // Some older lists omit summary IDs. Keep later pages stable when a new memory appears.
+    function legacyKey(text) {
+      let a = 5381, b = 1;
+      for (let i = 0; i < text.length; i++) {
+        a = Math.imul(a, 33) ^ text.charCodeAt(i);
+        b = Math.imul(b, 31) + text.charCodeAt(i);
+      }
+      return 'legacy-' + (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36);
+    }
+    async function memories(ctx) {
+      if (!validChat(ctx.chatId)) throw new Error('방 주소를 확인할 수 없습니다.');
+      const path = '/crack-gen/v3/chats/'+ctx.chatId+'/summaries?limit=20&type=longTerm&orderBy=newest&filter=all';
+      const rows = [], cursors = new Set(), seen = new Set();
+      let cursor = '', count = 0, total = 0, pages=0;
+      do {
+        if(ctx.auto&&++pages>3)break;
+        const page = await get(ctx,path+(cursor ? '&cursor='+encodeURIComponent(cursor) : ''));
+        const items = page.summaries ?? page.items ?? page;
+        if (!Array.isArray(items)) throw new Error('장기기억 목록을 확인하지 못했습니다.');
+        if(ctx.auto&&items.length>20)throw new Error('자동 조회 크기 한도');
+        count += items.length;
+        if (count > 10000) throw new Error('장기기억 목록이 수집 한도를 넘었습니다.');
+        for (const item of items) {
+          scope(ctx,item);
+          if (Array.isArray(item)) throw new Error('장기기억 항목을 확인하지 못했습니다.');
+          if (item.story && typeof item.story === 'object') scope(ctx,item.story);
+          const title = plain(item.title), text = plain(item.summary) || plain(item.content) || plain(item.text) || title;
+          total += title.length + text.length;
+          if (total > 4_000_000) throw new Error('장기기억이 너무 커서 수집을 중단했습니다.');
+          const key = item._id ?? item.id ?? item.summaryId ?? item.summary_id;
+          const identifier = (typeof key === 'string' || typeof key === 'number') && String(key).trim();
+          const id = 'memory:'+(identifier || legacyKey(JSON.stringify([title,text])));
+          if (seen.has(id)) continue;
+          // Newest first. A tombstone must also suppress older copies of that ID.
+          seen.add(id);
+          if(ctx.auto&&(generationMessageIncomplete(item)||item.forkId||item.branchId||item.threadId||item.conversationId||
+            item.isContinuallyGeneratable||item.finishReason==='length'||item.finish_reason==='length'||item.story&&blocked(item.story)))continue;
+          if (!text || blocked(item) || item.type && item.type !== 'longTerm') continue;
+          const sensitive = spoiler(item) || spoiler(page) || /\|\||<spoiler\b|\bdata-spoiler\b/i.test(title+' '+text);
+          rows.push({id,source:'memory',title:title || '장기기억',text,keywords:title ? [title] : [],spoiler:sensitive});
+        }
+        const more = page.hasNext ?? page.hasMore ?? page.pagination?.hasNext ?? page.pageInfo?.hasNextPage;
+        const next = page.nextCursor ?? page.pagination?.nextCursor ?? page.pageInfo?.nextCursor ?? '';
+        if(ctx.auto&&(more===false&&next||more==null&&!next&&items.length===20))throw new Error('다음 페이지 불명');
+        cursor = more === false ? '' : typeof next === 'number' ? String(next) : next;
+        if (more != null && typeof more !== 'boolean' || typeof cursor !== 'string' || cursor.length > 2048 || more === true && !cursor ||
+            cursor && (!items.length || cursors.has(cursor) || cursors.size >= 500))
+          throw new Error('장기기억 다음 페이지가 누락되었거나 반복되었습니다.');
+        if (cursor) cursors.add(cursor);
+      } while (cursor);
+      ctx.guard();
+      return rows;
+    }
+    return {wiki, memories};
+  })();
+
+const LocalReader = (() => {
+  'use strict';
+  // Reconcile only after a full, ordered scan. A past edition keeps its own annotations.
+  function reconcile(book, incoming) {
+    if (!Array.isArray(incoming)) throw Error('대화 목록 확인 필요');
+    const past = [...(book.history || []), ...(book.rows || [])];
+    const byId = new Map(), restored = new Set(), active = new Map();
+    for (const row of past) {
+      const id = String(row.id);
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id).push(row);
+    }
+    for (const item of incoming) {
+      const {id, role, text, partial, provisional} = item;
+      if (!(Number.isSafeInteger(id) || (typeof id === 'string' && id.trim())) ||
+          !['user','assistant'].includes(role) || typeof text !== 'string') throw Error('대화 형식 확인 필요');
+      const key = String(id);
+      const same = old => old.role === role && old.text === text;
+      if (active.has(key)) {
+        const other = active.get(key);
+        if (!same(other) || !!other.partial !== !!partial || !!other.provisional !== !!provisional)
+          throw Error('대화 순서 확인 필요');
+        continue;
+      }
+      const prior = byId.get(key)?.find(same);
+      if (prior) restored.add(prior);
+      active.set(key, {...prior, id, role, text, partial:!!partial, provisional:!!provisional});
+    }
+    return {...book, rows:[...active.values()], history:past.filter(r => !restored.has(r))};
+  }
+
+  const uncertain = r => r.partial || r.provisional;
+  const speaker = r => r.role === 'user' ? '나' : '답변';
+  const state = r => (r.partial ? ' · 미완성' : '') + (r.provisional ? ' · 미확정' : '');
+  const number = n => n.toLocaleString('ko-KR');
+
+  // EPUB uses uncompressed ZIP entries. Keep mimetype first with no extras or data descriptor.
+  function makeArchive(entries) {
+    const encoder = new TextEncoder(), local = [], directory = [];
+    const crcTable = Uint32Array.from({length:256}, (_,x) => {
+      for (let b=0; b<8; b++) x = (x >>> 1) ^ (x & 1 ? 0xedb88320 : 0);
+      return x;
+    });
+    let pos = 0, dirSize = 0;
+    for (const [path,content] of entries) {
+      const name = encoder.encode(path), bytes = encoder.encode(content);
+      let crc = -1;
+      for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+      const header = new Uint8Array(30), h = new DataView(header.buffer);
+      h.setUint32(0,0x04034b50,true);
+      h.setUint16(4,20,true);
+      h.setUint16(12,33,true);
+      h.setUint32(14,~crc,true);
+      h.setUint32(18,bytes.length,true);
+      h.setUint32(22,bytes.length,true);
+      h.setUint16(26,name.length,true);
+      const index = new Uint8Array(46), d = new DataView(index.buffer);
+      d.setUint32(0,0x02014b50,true);
+      d.setUint16(4,20,true);
+      index.set(header.subarray(4),6);
+      d.setUint32(42,pos,true);
+      local.push(header,name,bytes);
+      directory.push(index,name);
+      pos += 30 + name.length + bytes.length;
+      dirSize += 46 + name.length;
+    }
+    if (pos + dirSize > 0xffffffff || entries.length >= 65535) throw Error('범위를 줄여 주세요.');
+    const end = new Uint8Array(22), e = new DataView(end.buffer);
+    e.setUint32(0,0x06054b50,true);
+    e.setUint16(8,entries.length,true);
+    e.setUint16(10,entries.length,true);
+    e.setUint32(12,dirSize,true);
+    e.setUint32(16,pos,true);
+    return new Blob([...local,...directory,end],{type:'application/epub+zip'});
+  }
+
+  function exportFile(rows,type) {
+    if (type === 'json') return new Blob([JSON.stringify({rows},null,2)],{type:'application/json'});
+    const title = (r,i) => (i+1) + '. ' + speaker(r) + state(r);
+    const content = r => [r.text,...(r.quotes || []).map(q=>'발췌 · '+q),...(r.note ? ['메모 · '+r.note] : [])].join('\n\n');
+    if (type === 'txt') return new Blob(['\ufeff',rows.map((r,i)=>title(r,i)+'\n'+content(r)).join('\n\n')],{type:'text/plain;charset=utf-8'});
+    const xml = s => s.replace(/[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,'�')
+      .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+    const page = body => '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ko"><head><title>위시 서재</title></head><body>'+body+'</body></html>';
+    const files = [['mimetype','application/epub+zip'],['META-INF/container.xml',
+      '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>']];
+    let toc = '', items = '', spine = '';
+    for (let i=0; i<rows.length; i+=50) {
+      const id = 'ch'+i, href = id+'.xhtml', label = (i+1)+' ~ '+Math.min(rows.length,i+50);
+      const body = rows.slice(i,i+50).map((r,j)=>'<section><h2>'+title(r,i+j)+'</h2><p style="white-space:pre-wrap">'+xml(content(r))+'</p></section>').join('');
+      files.push([href,page('<h1>'+label+'</h1>'+body)]);
+      toc += '<li><a href="'+href+'">'+label+'</a></li>';
+      items += '<item id="'+id+'" href="'+href+'" media-type="application/xhtml+xml"/>';
+      spine += '<itemref idref="'+id+'"/>';
+    }
+    files.push(['nav.xhtml',page('<nav epub:type="toc"><h1>목차</h1><ol>'+toc+'</ol></nav>')]);
+    files.push(['book.opf','<package version="3.0" unique-identifier="uid" xmlns="http://www.idpf.org/2007/opf">'+
+      '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">wish-'+crypto.getRandomValues(new Uint32Array(4)).join('-')+'</dc:identifier>'+
+      '<dc:title>위시 서재</dc:title><dc:language>ko</dc:language><meta property="dcterms:modified">'+new Date().toISOString().slice(0,19)+'Z</meta></metadata>'+
+      '<manifest><item id="toc" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'+items+'</manifest><spine>'+spine+'</spine></package>']);
+    return makeArchive(files);
+  }
+
+  function element(tag,cls,text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = 'lr-'+cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function group(...nodes) {
+    const line = element('div','line');
+    line.append(...nodes);
+    return line;
+  }
+  function field(tag,name) {
+    const input = element(tag);
+    input.setAttribute('aria-label',name);
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    return input;
+  }
+  function combo(name,options,current) {
+    const select = field('select',name);
+    for (const [key,text] of Object.entries(options)) {
+      const option = element('option','',text);
+      option.value = key;
+      select.append(option);
+    }
+    if (current != null && Object.hasOwn(options,String(current))) select.value = String(current);
+    return select;
+  }
+  function label(text,input) {
+    const wrapper = element('label');
+    wrapper.append(text,input);
+    return wrapper;
+  }
+  function toggle(text,checked) {
+    const checkbox = field('input',text);
+    checkbox.type = 'checkbox';
+    checkbox.checked = !!checked;
+    const wrapper = element('label');
+    wrapper.append(checkbox,text);
+    return wrapper;
+  }
+  function fold(title,...nodes) {
+    const details = element('details');
+    details.append(element('summary','',title),...nodes);
+    return details;
+  }
+
+  // Show text verbatim. Only fenced code and saved excerpts affect layout.
+  function compose(row,collapse) {
+    const body = element('div','body');
+    const quotes = (row.quotes || []).filter(Boolean);
+    function annotate(node,text) {
+      let start = 0;
+      while (start < text.length) {
+        let best = text.length, hit = '';
+        for (const quote of quotes) {
+          const i = text.indexOf(quote,start);
+          if (i >= 0 && i < best) { best = i; hit = quote; }
+        }
+        node.append(text.slice(start,best));
+        if (hit) node.append(element('mark','',hit));
+        start = best + hit.length;
+      }
+    }
+    let offset = 0;
+    const fence = /^\x60{3}[^\n]*\n[\s\S]*?^\x60{3}[ \t]*\r?$|<details\b[^>]*>[\s\S]*?<\/details\s*>/gim;
+    for (const match of row.text.matchAll(fence)) {
+      annotate(body,row.text.slice(offset,match.index));
+      const code = element('pre');
+      annotate(code,match[0]);
+      const block = fold('상태창 · 코드',code);
+      block.open = !collapse;
+      body.append(block);
+      offset = match.index + match[0].length;
+    }
+    annotate(body,row.text.slice(offset));
+    return body;
+  }
+
+
+  function mount(root,book,save,scan,guard) {
+    const style = element('style');
+    style.textContent =
+      '.lr-reader{color:var(--ink);font:14px/1.55 system-ui,sans-serif;min-width:0;overflow-wrap:anywhere;word-break:keep-all}'+
+      '.lr-reader *{box-sizing:border-box;max-width:100%}.lr-reader [hidden]{display:none!important}'+
+      '.lr-reader :is(input,button,textarea,select){font:inherit;color:var(--ink);border:1px solid var(--line);background:var(--bg);padding:7px 9px;border-radius:9px;min-width:0;margin:0;width:auto;min-height:37px}'+
+      '.lr-reader :is(button,summary,select){cursor:pointer}.lr-reader button:is(:hover,:focus-visible){border-color:var(--accent)}'+
+      '.lr-reader button:disabled{cursor:default;opacity:.48}.lr-reader button.lr-primary{color:var(--accent);border-color:currentColor;font-weight:650}'+
+      '.lr-reader :is(button,input,select,textarea,summary):focus-visible{outline:2px solid var(--accent);outline-offset:1px}'+
+      '.lr-reader input[type=checkbox]{accent-color:var(--accent);min-height:auto;width:17px;height:17px}'+
+      '.lr-reader input[type=number]{width:6.3em}.lr-reader input[type=search]{flex:1 1 8em;width:8em}'+
+      '.lr-reader textarea{width:100%;min-height:70px;resize:vertical;display:block;margin:6px 0}'+
+      '.lr-reader label,.lr-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.lr-line{margin:7px 0}'+
+      '.lr-reader details{border-top:1px solid var(--line);padding:3px 0}.lr-reader summary{padding:7px 0;font-weight:630}'+
+      '.lr-muted,.lr-status{font:13px/1.5 system-ui,sans-serif;color:var(--muted)}.lr-status{display:block;margin:5px 0}'+
+      '.lr-headline{font-weight:700;font-size:16px;flex:1 1 auto}.lr-page{margin-top:12px}.lr-reader article{border-radius:14px;background:var(--card);border:1px solid var(--line);padding:13px;margin:10px 0}'+
+      '.lr-reader article.lr-paper{background:#fbf1d9;color:#342718}.lr-reader article.lr-moon{background:#182139;color:#e6ecfe}'+
+      '.lr-reader article.lr-light{background:white;color:#20222e}.lr-reader article.lr-dark{background:#181818;color:#eee}'+
+      '.lr-reader .lr-body{margin:12px auto;max-width:40em;white-space:pre-wrap;word-break:normal;user-select:text;-webkit-user-select:text}'+
+      '.lr-reader .lr-body summary{font:14px/1.6 system-ui,sans-serif}.lr-reader .lr-body pre{white-space:pre-wrap;color:inherit;background:transparent;font:0.9em/1.6 monospace;margin:0}'+
+      '.lr-reader mark{background:#ffe595;color:#27210e}.lr-reader .lr-note{white-space:pre-wrap;border-inline-start:3px solid var(--accent);padding-inline-start:10px;margin:10px 0}'+
+      '.lr-reader .lr-line:last-child{margin-bottom:0}.lr-reader button{white-space:normal;line-height:1.4}';
+    const reader = element('section','reader'), status = element('div','status'), page = element('div','page');
+    status.setAttribute('role','status');
+    reader.setAttribute('aria-label','이 방의 서재');
+    const say = text => { status.textContent = text; };
+    let busy = false, controller = null, start = 0, query = '', mode = 'all', results = [];
+    const drafts = new Map(), chosen = new Set(), size = 6;
+    const editions = () => book.history || [];
+    const usable = () => {
+      guard();
+      if (reader.parentNode !== root || !root.isConnected) throw Error('서재가 닫혔습니다.');
+    };
+    function button(text,run,primary=false) {
+      const node = element('button',primary ? 'primary' : '',text);
+      node.type = 'button';
+      node.addEventListener('click', async () => {
+        if (busy && node !== abort) return;
+        try {
+          usable();
+          await run();
+        } catch (error) {
+          say(error?.code === 'WISH_CARRIER_LOCAL_CHANGED' ? error.message :
+            '작업을 마치지 못했습니다. 현재 방과 저장 공간을 확인해 주세요.');
+        }
+      });
+      return node;
+    }
+    function lock(value) {
+      busy = value;
+      reader.setAttribute('aria-busy',String(value));
+      for (const control of reader.querySelectorAll('button,textarea,select,input')) {
+        if (control !== abort) control.disabled = value || control.hasAttribute('data-end');
+      }
+    }
+    async function write(next,message,after) {
+      lock(true);
+      try {
+        usable();
+        const saved = await save(next);
+        usable();
+        book = Array.isArray(saved?.rows) ? saved : next;
+        after?.();
+        render();
+        say(message);
+      } finally { lock(false); }
+    }
+
+    const title = element('strong','headline'), stats = element('div','muted');
+    const collect = button('전체 수집',async () => {
+      if (drafts.size) {
+        resetSearch();
+        start = Math.max(0,book.rows.findIndex(r=>drafts.has(r.id)));
+        render();
+        say('수집하기 전에 작성 중인 메모를 저장하거나 취소해 주세요.');
+        page.querySelector('textarea')?.focus();
+        return;
+      }
+      lock(true);
+      controller = new AbortController();
+      const {signal} = controller;
+      abort.hidden = false;
+      collect.hidden = true;
+      say('현재 방의 대화를 읽고 있습니다…');
+      let done = false;
+      const onProgress = progress => {
+        if (signal.aborted || done) return;
+        usable();
+        const count = progress?.count ?? progress?.loaded ?? progress;
+        const value = typeof count === 'string' ? count : Number.isFinite(count) ? number(count)+'건' : '';
+        say('수집 중 · '+value+(progress?.total ? ' / '+number(progress.total)+'건' : ''));
+      };
+      try {
+        const incoming = await scan({signal,onProgress});
+        usable();
+        if (signal.aborted) throw Error('취소');
+        abort.hidden = true;
+        const next = {...reconcile(book,incoming),partialHistory:false};
+        say('수집한 대화를 저장하고 있습니다…');
+        await write(next,'수집 완료 · 현재 '+number(next.rows.length)+'건 / 이전 판본 '+number(next.history.length)+'건',()=>{
+          chosen.clear();
+          resetSearch();
+          start = resumeIndex();
+        });
+        collect.textContent = '전체 수집';
+      } catch (error) {
+        collect.textContent = signal.aborted ? '이어서 수집' : '전체 수집';
+        say(signal.aborted ? '수집 취소 · 같은 방에 머무르면 잠시 동안 이어서 수집할 수 있습니다.' :
+          error?.code === 'WISH_CARRIER_LOCAL_CHANGED' ? error.message :
+          '수집 또는 저장 실패 · 기존 기록은 유지됩니다. 방과 연결 상태, 저장 공간을 확인해 주세요.');
+      } finally {
+        done = true;
+        controller = null;
+        abort.hidden = true;
+        collect.hidden = false;
+        lock(false);
+      }
+    },true);
+    const abort = button('수집 취소',()=>controller?.abort());
+    abort.hidden = true;
+    const pref = book.preferences || {};
+    const theme = combo('테마',{auto:'위시',light:'밝게',paper:'종이',moon:'남색',dark:'어둡게'},pref.theme);
+    const font = combo('글꼴',{sans:'고딕',serif:'명조',mono:'고정폭'},pref.font);
+    const scale = combo('글자 크기',Object.fromEntries([14,16,18,20,22,24,28,32].map(n=>[n,n+'px'])),pref.scale||18);
+    const lines = combo('줄 간격',{'1.5':'1.5','1.8':'1.8','2.1':'2.1','2.4':'2.4'},pref.lines||'1.8');
+    const collapse = toggle('상태창 · 코드 접기',pref.collapse !== false);
+    const settings = fold('읽기 설정 · 통계',stats,
+      group(label('테마',theme),label('글꼴',font)),
+      group(label('크기',scale),label('줄 간격',lines)),
+      group(collapse,button('설정 저장',()=>write({...book,preferences:{
+        theme:theme.value,font:font.value,scale:scale.value,lines:lines.value,collapse:collapse.firstChild.checked
+      }},'읽기 설정을 저장했습니다.'))));
+    const search = field('input','본문과 메모 검색');
+    search.type = 'search';
+    search.placeholder = '본문 · 메모 검색';
+    const filter = combo('표시 범위',{all:'전체',confirmed:'확정만',assistant:'답변만',user:'내 말만',star:'북마크',note:'메모',quotes:'발췌',uncertain:'미완성·미확정',history:'이전 판본'});
+    const go = button('검색',()=>{
+      query = search.value.trim().normalize().toLowerCase();
+      mode = filter.value;
+      start = 0;
+      render();
+      say(number(results.length)+'건'+(mode === 'history' ? ' · 수정되었거나 현재 수집에서 빠진 이전 판본입니다.' : ''));
+    });
+    search.addEventListener('keydown',e=>{
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); go.click(); }
+    });
+    filter.addEventListener('change',()=>go.click());
+    function resetSearch() {
+      query = search.value = '';
+      mode = filter.value = 'all';
+      start = 0;
+    }
+    function resumeIndex() {
+      return Math.max(0,book.rows.findIndex(row=>row.id === book.position));
+    }
+    const resume = button('이어 읽기',()=>{
+      resetSearch();
+      start = resumeIndex();
+      render();
+      page.scrollIntoView({block:'start'});
+    });
+
+    const format = combo('파일 형식',{txt:'TXT',json:'JSON',epub:'EPUB'});
+    const scope = combo('저장 범위',{all:'현재 판본 전체',results:'검색 결과',star:'북마크',selected:'직접 선택',range:'번호 구간'});
+    const from = field('input','시작 번호'), to = field('input','끝 번호');
+    for (const n of [from,to]) { n.type='number'; n.min='1'; }
+    from.value = '1';
+    const interval = group(label('시작',from),label('끝',to));
+    interval.hidden = true;
+    scope.addEventListener('change',()=>{ interval.hidden = scope.value !== 'range'; });
+    const redact = field('textarea','익명화할 단어');
+    redact.placeholder = '익명화할 단어를 한 줄에 하나씩 입력';
+    const unfinished = toggle('미완성·미확정도 포함'), notes = toggle('개인 메모·발췌 포함');
+    const count = element('span','muted');
+    const countSelected = () => { count.textContent = '직접 선택 '+chosen.size+'건'; };
+    const download = button('파일 저장',()=>{
+      if (scope.value === 'results' && (query !== search.value.trim().normalize().toLowerCase() || mode !== filter.value))
+        return say('먼저 검색을 눌러 결과를 확인해 주세요.');
+      if (scope.value === 'range' && (![from,to].every(n=>Number.isSafeInteger(+n.value) && +n.value >= 1 && +n.value <= book.rows.length) || +from.value > +to.value))
+        return say('현재 판본의 시작과 끝 번호를 확인해 주세요.');
+      let entries = book.rows;
+      if (scope.value === 'results') entries = results;
+      if (scope.value === 'star') entries = entries.filter(r=>r.star);
+      if (scope.value === 'selected') entries = entries.filter(r=>chosen.has(r.id));
+      if (scope.value === 'range') entries = entries.slice(+from.value-1,+to.value);
+      if (!unfinished.firstChild.checked) entries = entries.filter(r=>!uncertain(r));
+      if (!entries.length) return say('이 조건으로 저장할 대화가 없습니다.');
+      const words = [...new Set(redact.value.split(/\r?\n/).map(w=>w.trim().normalize()).filter(Boolean))].sort((a,b)=>b.length-a.length);
+      const clean = text => words.length ? words.reduce((s,w)=>s.replaceAll(w,'[익명]'),text.normalize()) : text;
+      const rows = entries.map(r=>{
+        const record = {role:r.role,text:clean(r.text),partial:!!r.partial,provisional:!!r.provisional};
+        if (notes.firstChild.checked) {
+          record.note = clean(r.note||'');
+          record.quotes = (r.quotes||[]).map(clean);
+        }
+        return record;
+      });
+      const file = exportFile(rows,format.value);
+      usable();
+      const link = element('a');
+      link.download = 'wish-reader.'+format.value;
+      const url = URL.createObjectURL(file);
+      link.href = url;
+      try { link.click(); }
+      finally { setTimeout(()=>URL.revokeObjectURL(url),60000); }
+      say('다운로드 요청 · '+number(rows.length)+'건. 공유 전에 내용을 확인해 주세요.');
+    },true);
+    const output = fold('내보내기',group(label('범위',scope),label('형식',format)),interval,
+      group(count,button('선택 해제',()=>{chosen.clear();render();})),
+      group(unfinished,notes),redact,element('div','muted','입력한 단어와 정확히 일치하는 부분만 가립니다. 저장 파일은 평문입니다.'),
+      group(download));
+
+
+    function matches(r) {
+      if (mode === 'confirmed' && uncertain(r)) return false;
+      if (mode === 'star' && !r.star || mode === 'note' && !r.note ||
+          mode === 'quotes' && !r.quotes?.length || mode === 'uncertain' && !uncertain(r)) return false;
+      if ((mode === 'assistant' || mode === 'user') && r.role !== mode) return false;
+      return !query || r.text.normalize().toLowerCase().includes(query) ||
+        (r.note || '').normalize().toLowerCase().includes(query);
+    }
+    function patch(row,delta,message) {
+      const rows = book.rows.map(r=>r===row ? {...r,...delta} : r);
+      return write({...book,rows},message,()=>{
+        if (Object.hasOwn(delta,'note')) drafts.delete(row.id);
+      });
+    }
+    function showRow(row,index) {
+      const prefs = book.preferences || {};
+      const card = element('article', ['light','paper','moon','dark'].includes(prefs.theme) ? prefs.theme : 'default');
+      const header = element('strong','', (mode === 'history' ? '이전 판본 ' : '')+number(index+1)+' · '+speaker(row)+state(row)+(row.star ? ' ★' : ''));
+      const top = group(header);
+      const body = compose(row,prefs.collapse !== false);
+      body.style.fontSize = ([14,16,18,20,22,24,28,32].includes(+prefs.scale) ? +prefs.scale : 18)+'px';
+      body.style.lineHeight = ['1.5','1.8','2.1','2.4'].includes(prefs.lines) ? prefs.lines : '1.8';
+      body.style.fontFamily = prefs.font === 'serif' ? 'Batang, "Noto Serif KR", serif' :
+        prefs.font === 'mono' ? 'monospace' : 'system-ui,sans-serif';
+      card.append(top,body);
+      if (row.note) card.append(element('div','note',row.note));
+      if (mode === 'history') {
+        const current = book.rows.find(r=>r.id === row.id && r.role === row.role);
+        if (current) {
+          card.append(fold('현재 판본과 비교'+state(current),element('div','note',current.text)));
+        } else {
+          card.append(element('small','','현재 판본에서 같은 대화 번호를 찾지 못했습니다.'));
+        }
+        return card;
+      }
+      const picked = toggle('선택',chosen.has(row.id));
+      picked.firstChild.addEventListener('change',()=>{
+        if (picked.firstChild.checked) chosen.add(row.id); else chosen.delete(row.id);
+        countSelected();
+      });
+      top.append(picked);
+      const clip = button('발췌',()=>{
+        const selection = body.getRootNode().getSelection?.() || document.getSelection();
+        const quote = selection?.toString();
+        if (!quote?.trim() || !row.text.includes(quote) || !body.contains(selection.anchorNode) || !body.contains(selection.focusNode))
+          return say('이 대화의 본문에서 발췌할 구절을 먼저 선택해 주세요.');
+        if (row.quotes?.includes(quote)) return say('이미 표시한 구절입니다.');
+        return patch(row,{quotes:[...(row.quotes || []),quote]},'같은 구절을 형광펜으로 표시했습니다.');
+      });
+      clip.addEventListener('mousedown',e=>e.preventDefault());
+      const input = field('textarea','메모 내용');
+      input.placeholder = '이 판본에 개인 메모 남기기';
+      input.value = drafts.get(row.id) ?? row.note ?? '';
+      input.addEventListener('input',()=>drafts.set(row.id,input.value));
+      const editor = element('div');
+      editor.hidden = !drafts.has(row.id);
+      editor.append(input,group(
+        button('메모 저장',()=>patch(row,{note:input.value},'메모를 저장했습니다.'),true),
+        button('취소',()=>{drafts.delete(row.id);input.value = row.note || '';editor.hidden = true;})));
+      const note = button('메모',()=>{editor.hidden = false;input.focus();});
+      const star = button(row.star ? '북마크 해제' : '북마크',()=>patch(row,{star:!row.star},row.star ? '북마크를 해제했습니다.' : '북마크에 추가했습니다.'));
+      const position = button(book.position === row.id ? '읽던 곳' : '여기까지 읽음',
+        ()=>write({...book,position:row.id},'이 위치에서 이어 읽습니다.'));
+      card.append(group(star,clip,note,position),editor);
+      if (row.quotes?.length) {
+        const quotes = fold('발췌 '+row.quotes.length+'건');
+        row.quotes.forEach((text,i)=>{
+          quotes.append(element('div','note',text),
+            button('표시 해제',()=>patch(row,{quotes:row.quotes.filter((_,j)=>i!==j)},'표시를 해제했습니다.')));
+        });
+        card.append(quotes);
+      }
+      return card;
+    }
+    async function move(next) {
+      const target = results[next];
+      if (!target) return;
+      if (!query && mode === 'all') {
+        await write({...book,position:target.id},'읽던 곳을 저장했습니다.',()=>{start=next;});
+      } else {
+        start = next;
+        render();
+      }
+      page.scrollIntoView({block:'start'});
+    }
+    function navigation() {
+      const total = results.length;
+      const prev = button('이전',()=>move(Math.max(0,start-size)));
+      const next = button('다음',()=>move(start+size));
+      if (!start) { prev.disabled=true;prev.setAttribute('data-end',''); }
+      if (start+size >= total) { next.disabled=true;next.setAttribute('data-end',''); }
+      return group(prev,element('span','muted',number(start+1)+'–'+number(Math.min(start+size,total))+' / '+number(total)),next);
+    }
+    function render() {
+      const all = book.rows, source = mode === 'history' ? editions() : all;
+      results = source.filter(matches);
+      if (start >= results.length) start = Math.max(0,results.length-size);
+      title.textContent = '내 서재 · '+number(all.length)+'건';
+      const flags = all.filter(uncertain).length;
+      const users = all.filter(r=>r.role === 'user').length;
+      const chars = all.reduce((n,r)=>n+r.text.length,0);
+      stats.textContent = '내 말 '+number(users)+' · 답변 '+number(all.length-users)+' · '+number(chars)+'자 · 북마크 '+
+        number(all.filter(r=>r.star).length)+' · 메모 '+number(all.filter(r=>r.note).length)+' · 이전 판본 '+number(editions().length);
+      warning.textContent = (book.partialHistory?'최근 일부만 보관 중입니다. 전체 수집으로 이전 대화도 가져오세요. ':'')+(flags ? '미완성·미확정 '+number(flags)+'건은 기본 내보내기에서 제외됩니다.' : '');
+      resume.hidden = !all.some(r=>r.id===book.position);
+      if (!to.value) to.value = String(all.length || '');
+      countSelected();
+      page.replaceChildren();
+      if (!results.length) {
+        page.append(element('div','muted',all.length || query || mode !== 'all' ? '조건에 맞는 대화가 없습니다.' :
+          '전체 수집을 누르면 이 방의 대화를 이 기기에 저장합니다. 수집 중에는 방을 열어 두세요.'));
+        return;
+      }
+      const jump = field('input','이동할 순번');
+      jump.type = 'number';
+      jump.min = '1'; jump.max = String(results.length);
+      jump.placeholder = '순번';
+      const seek = button('이동',()=>{
+        if (!Number.isSafeInteger(+jump.value) || +jump.value < 1 || +jump.value > results.length) return say('목록 안의 번호를 입력해 주세요.');
+        return move(+jump.value-1);
+      });
+      page.append(navigation(),group(jump,seek,button('처음',()=>move(0)),button('마지막',()=>move(Math.max(0,results.length-size)))));
+      for (const row of results.slice(start,start+size)) page.append(showRow(row,source.indexOf(row)));
+      if (results.length > size) page.append(navigation());
+    }
+    const warning = element('div','muted');
+    reader.append(group(title,collect,abort),warning,status,settings,output,group(search,filter,go),
+      group(resume,button('검색 초기화',()=>{resetSearch();render();say('');})),page);
+    root.replaceChildren(style,reader);
+    start = resumeIndex();
+    render();
+    return () => controller?.abort();
+  }
+
+  return {mount,reconcile};
+})();
+
+// A recent window can update a known suffix. Only a full scan proves coverage.
+const LocalTail = (() => {
+  'use strict';
+  function valid(row) {
+    return row && (typeof row.id === 'string' && row.id.trim() || Number.isSafeInteger(row.id)) &&
+      (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string' && row.text.trim() &&
+      (row.partial == null || typeof row.partial === 'boolean') &&
+      (row.provisional == null || typeof row.provisional === 'boolean');
+  }
+  function merge(book,incoming) {
+    const old = book?.rows;
+    if (!Array.isArray(old) || !Array.isArray(incoming) || !incoming.length ||
+        book.history != null && !Array.isArray(book.history)) return null;
+    const index = new Map(), seen = new Set();
+    for (let i=0; i<old.length; i++) {
+      if (!valid(old[i]) || index.has(String(old[i].id))) return null;
+      index.set(String(old[i].id),i);
+    }
+    let first = -1, last = -1, lastMatch = -1, anchor = false;
+    for (let i=0; i<incoming.length; i++) {
+      const row = incoming[i];
+      if (!valid(row) || seen.has(String(row.id))) return null;
+      seen.add(String(row.id));
+      const j = index.get(String(row.id));
+      if (j == null) continue;
+      if (j <= last || old[j].role !== row.role) return null;
+      if (first < 0) {
+        // A new left edge in the middle of an existing book has no known splice point.
+        if (i > 0 && (j !== 0 || !book.partialHistory)) return null;
+        first = j;
+      }
+      if (old[j].text === row.text) anchor = true;
+      last = j;
+      lastMatch = i;
+    }
+    if (!old.length) {
+      first = 0;
+    } else {
+      if (!anchor) return null;
+      if (last < old.length-1) {
+        // Vanished IDs inside the overlap are bounded by later known rows.
+        // A missing final answer needs evidence of a replacement or a fresh turn.
+        if (last !== old.length-2 || old[last].role !== 'user' || old[last+1].role !== 'assistant') return null;
+        const next = incoming[lastMatch+1];
+        if (next?.role !== 'assistant' && !(next?.role === 'user' && incoming[lastMatch+2]?.role === 'assistant')) return null;
+      }
+      if (first + incoming.length === old.length && incoming.every((row,i)=>{
+        const prior = old[first+i];
+        return prior.id === row.id && prior.text === row.text && prior.role === row.role &&
+          !!prior.partial === !!row.partial && !!prior.provisional === !!row.provisional;
+      })) return null;
+    }
+    const rows = old.slice(0,first).concat(incoming);
+    try {
+      const next = LocalReader.reconcile(book,rows);
+      if (!old.length) next.partialHistory = true;
+      return next;
+    } catch { return null; }
+  }
+  return {merge};
+})();
+
+  // v1 fixes the KDF and AEAD parameters. Files cannot choose computation costs.
+  const LocalBackup = (() => {
+    const format = 'wish-cards-aes-gcm-v1';
+    const maxChars = 6_001_024; // Room store plus JSON envelope.
+    const utf8 = new TextEncoder();
+    const aad = utf8.encode(format);
+    const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    function checkPassword(password) {
+      if (typeof password !== 'string' || password.length < 8 || password.length > 1024 ||
+          !password.trim() || /[\uD800-\uDFFF]/u.test(password))
+        throw Error('백업 암호는 공백만으로 구성할 수 없으며 8~1,024자로 입력해 주세요.');
+    }
+    // Split on full base64 groups so even large backups fit the engine's argument limit.
+    function encode(bytes) {
+      const chunks = [];
+      for (let i = 0; i < bytes.length; i += 24576)
+        chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
+      return chunks.join('');
+    }
+    function decode(text, min, max = min) {
+      if (typeof text !== 'string' || text.length % 4 || text.length < 4*Math.ceil(min/3) ||
+          text.length > 4*Math.ceil(max/3)) throw Error();
+      const size = text.length / 4 * 3 - (text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0);
+      if (size < min || size > max) throw Error();
+      const bytes = new Uint8Array(size);
+      for (let i = 0; i < text.length; i += 32768) {
+        const part = text.slice(i,i+32768), raw = atob(part);
+        if (btoa(raw) !== part || i + part.length < text.length && part.includes('=')) throw Error();
+        const offset = i / 4 * 3;
+        for (let j = 0; j < raw.length; j++) bytes[offset+j] = raw.charCodeAt(j);
+      }
+      return bytes;
+    }
+    async function key(password, salt, usage) {
+      const bytes = utf8.encode(password);
+      try {
+        const base = await crypto.subtle.importKey('raw',bytes,'PBKDF2',false,['deriveKey']);
+        return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',iterations:600000,salt},
+          base,{name:'AES-GCM',length:256},false,[usage]);
+      } finally { bytes.fill(0); }
+    }
+    const params = iv => ({name:'AES-GCM',iv,additionalData:aad,tagLength:128});
+    async function seal(value, password) {
+      checkPassword(password);
+      let bytes;
+      try {
+        const text = object(value) && JSON.stringify(value);
+        if (!text || text[0] !== '{' || text.length > maxChars) throw Error();
+        bytes = utf8.encode(text);
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const data = await crypto.subtle.encrypt(params(iv),await key(password,salt,'encrypt'),bytes);
+        return {format,salt:encode(salt),iv:encode(iv),ciphertext:encode(new Uint8Array(data))};
+      } catch {
+        throw Error('백업을 암호화할 수 없습니다. 자료 크기와 브라우저 암호화 지원을 확인하세요.');
+      } finally { bytes?.fill(0); }
+    }
+    async function open(file, password) {
+      checkPassword(password);
+      let bytes;
+      try {
+        if (!object(file) || file.format !== format || Object.keys(file).length !== 4 ||
+            !['format','salt','iv','ciphertext'].every(field=>Object.hasOwn(file,field))) throw Error();
+        const salt = decode(file.salt,16), iv = decode(file.iv,12);
+        const data = decode(file.ciphertext,18,maxChars*3+16);
+        bytes = new Uint8Array(await crypto.subtle.decrypt(params(iv),await key(password,salt,'decrypt'),data));
+        const text = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+        if (text.length > maxChars) throw Error();
+        const value = JSON.parse(text);
+        if (!object(value)) throw Error();
+        return value;
+      } catch {
+        throw Error('백업을 열 수 없습니다. 암호와 파일을 확인해 주세요.');
+      } finally { bytes?.fill(0); }
+    }
+    return {seal,open};
+  })();
+
+// Private GM namespace. Never write a login token, or merge a book into a Wish room backup.
+const WishLocal=(()=>{
+  const fail=msg=>Object.assign(Error(msg),{code:'WISH_CARRIER_LOCAL_CHANGED'});
+  const changed=()=>fail('방이나 로컬 자료가 변경되어 중단했습니다. 다시 열어 확인해 주세요.');
+  const owner=()=>{
+    const t=readCrackAccessToken();
+    if(!t)throw fail('크랙에 로그인한 뒤 다시 열어 주세요.');
+    try{
+      const claims=JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+      const id=claims.sub||claims.userId||claims.user_id||claims._id||claims.uid||claims.id;
+      if(typeof id==='string'&&id.length>=5)return 'account:'+id;
+    }catch{}
+    return 'session:'+t;
+  };
+  const branch=()=>JSON.stringify([...new URL(location.href).searchParams].filter(([k])=>/^(?:branchId|branch|forkId|threadId|conversationId)$/i.test(k)).sort());
+  async function scope(room){
+    const chatId=String(apiChatIdOf(room)||''),path=location.pathname,part=branch(),identity=owner();
+    const epoch=state.routeEpoch,restore=localRestoreEpoch,storyId=path.match(/^\/stories\/([a-f\d]{24})\/episodes\//i)?.[1]||'';
+    const guard=()=>{
+      if(!room||room!==state.currentRoom||!/^[a-zA-Z0-9_-]{1,160}$/.test(chatId)||chatId!==String(getChatIdFromPath())||getRoomScopeKey(chatId)!==room.chatId||
+          path!==location.pathname||branch()!==part||state.routeEpoch!==epoch||restore!==localRestoreEpoch||identity!==owner())throw changed();
+    };
+    guard();
+    const digest=async fields=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(fields)))),x=>x.toString(16).padStart(2,'0')).join('');
+    const [roomDigest,accountDigest]=await Promise.all([digest([identity,path,part,chatId]),digest([identity,'rules'])]);
+    guard();
+    return {key:'wish-local-v1:'+roomDigest,rulesKey:'wish-local-rules-v1:'+accountDigest,guard,room,chatId,storyId,part,branched:part!=='[]',session:identity.startsWith('session:')};
+  }
+  // Only an absent record gets the new defaults. Old false/zero values and hand-picked subsets win.
+  const initial=()=>({autoSave:false,enabled:true,autoQuotes:true,autoMemory:true,autoWiki:true,autoShorten:true,length:0,budget:700,cards:[],versions:[],revision:''});
+  let cache=null;
+  function load(sc,kind='cards'){
+    sc.guard();
+    const raw=GM_getValue(sc.key+':'+kind,null);
+    if(raw==null)return kind==='book'?{rows:[],revision:''}:initial();
+    if(typeof raw!=='string')throw fail('저장된 자료 형식을 확인해 주세요.');
+    if(kind==='cards'&&cache?.key===sc.key&&cache.raw===raw)return cache.data;
+    const data=JSON.parse(raw);
+    if(!Array.isArray(kind==='book'?data.rows:data.cards)||!data.revision)throw fail('저장된 자료를 열 수 없습니다.');
+    if(kind==='cards'){
+      for(const c of data.cards){Object.freeze(c.keywords);Object.freeze(c);}
+      Object.freeze(data.cards);Object.freeze(data);
+      cache={key:sc.key,raw,data};
+    }
+    return data;
+  }
+  function write(sc,prior,data,kind='cards'){
+    return withRoomExclusive(sc.chatId,async()=>{
+      sc.guard();
+      if(load(sc,kind).revision!==prior.revision)throw changed();
+      const next={...data,revision:crypto.randomUUID()};
+      if(kind==='cards'&&prior.cards.length&&prior.cards!==data.cards){
+        // Store only the affected cards, never duplicate an entire large collection per edit.
+        const now=new Map(data.cards.map(c=>[c.id,c]));
+        const edited=prior.cards.filter(c=>JSON.stringify(c)!==JSON.stringify(now.get(c.id)));
+        if(edited.length)next.versions=[{at:Date.now(),cards:edited},...prior.versions].slice(0,12);
+      }
+      const key=sc.key+':'+kind,json=JSON.stringify(next);
+      if(kind==='cards'&&json.length>6000000)throw fail('자료가 너무 큽니다. 작은 묶음으로 나눠 주세요.');
+      GM_setValue(key,json);
+      if(GM_getValue(key,null)!==json)throw fail('저장 공간을 확인해 주세요.');
+      sc.guard();return kind==='cards'?load(sc):next;
+    });
+  }
+  const clean=text=>WSUITE.host.refinerCleanText(text).trim();
+  const unsafeResidue=/【(?:위키 RP|장기기억 OOC) 참고 (?:시작|끝)】|RP_CONTEXT_MANAGER|RP_SESSION_SETUP|ooc_lore_context|\[RP 진행규칙·기억 자료 경계/i;
+  function rows(messages){
+    const list=messages.filter(m=>['assistant','user'].includes(messageRoleOf(m)));
+    const valid=m=>!refinerRowInactive(m)&&(!m.raw||!refinerRowInactive(m.raw))&&!generationMessageIncomplete(m);
+    const out=rerollLeftOutIds(list),result=[],ids=new Set();
+    let group=[];
+    function flush(next){
+      if(!group.length)return;
+      const parent=next?.parentTurnId;
+      const match=parent?group.filter(a=>a.turnId===parent):[];
+      const selected=group.filter(a=>a.isSelected===true||a.raw?.isSelected===true);
+      const picked=match.length===1?match:selected.length===1?selected:group.length===1?group:[];
+      if(picked.length&&valid(picked[0])&&!out.has(String(messageIdOf(picked[0])))&&(!parent||!picked[0].turnId||parent===picked[0].turnId))append(picked[0],!next);
+      group=[];
+    }
+    function append(m,provisional){
+      const id=String(messageIdOf(m)||''),text=clean(messageTextOf(m));
+      if(!id||ids.has(id))throw fail('비어 있거나 중복된 대화 번호가 있습니다.');
+      ids.add(id);
+      if(!text||unsafeResidue.test(text))return;
+      const role=messageRoleOf(m);
+      const partial=role==='assistant'&&[m,m.raw].some(x=>x&&(x.isContinuallyGeneratable===true||x.finishReason==='length'||x.finish_reason==='length'));
+      result.push({id,role,text,partial,provisional});
+    }
+    for(const m of list){
+
+      if(messageRoleOf(m)==='assistant')group.push(m);
+      else{const keep=valid(m)&&!out.has(String(messageIdOf(m)));flush(keep?m:null);if(keep)append(m,false);}
+    }
+    flush(null);return result;
+  }
+  function cutReason(text){
+    const lines=String(text||'').split('\n'),fences=lines.filter(s=>/^\s*```/.test(s)).length;
+    const html=(text.match(/<details\b/gi)||[]).length>(text.match(/<\/details>/gi)||[]).length;
+    return fences%2||html?'끝의 코드나 상태창이 열려 있어요. 본문도 확인하세요.':'본문이 도중에 끊겼을 수 있어요. 자동으로 이어 쓰지 않습니다.';
+  }
+  const checkpoints=new Map();
+  async function scan(sc,{signal,onProgress}={}){
+    const check=()=>{sc.guard();if(signal?.aborted)throw new DOMException('수집 중단','AbortError');};
+    const read=async cursor=>{
+      check();
+      const url='https://crack-api.wrtn.ai/crack-gen/v3/chats/'+encodeURIComponent(sc.chatId)+'/messages?limit=50'+(cursor?'&cursor='+encodeURIComponent(cursor):'');
+      const response=await apiRequest('GET',url,undefined,{noCache:true});
+      check();
+      const d=response?.data??response,ms=d?.messages;
+      if(!Array.isArray(ms)||ms.some(m=>!messageIdOf(m)||([m.chatId,m.chatRoomId,m.episodeId].some(id=>id!=null&&String(id)!==sc.chatId)||m.branchId||m.forkId)||!['user','assistant','system'].includes(messageRoleOf(m)))||
+         (ms.length&&!Object.hasOwn(d,'nextCursor')&&typeof d.hasNext!=='boolean')||(d.hasNext&&!d.nextCursor))throw fail('대화 목록의 방 또는 다음 페이지를 확인할 수 없습니다.');
+      const next=String(d.nextCursor??'');
+      if(next&&(!ms.length||next.length>2048))throw changed();
+      return {ms,next};
+    };
+    if(sc.branched)throw fail('서버가 이 분기의 범위를 보장하지 않아 전체 대화를 수집하지 않습니다.');
+    const head=await read('');
+    const stamp=({ms,next})=>JSON.stringify([next,ms.map(m=>[messageIdOf(m),m.turnId,m.parentTurnId,m.status,m.isSelected,m.isContinuallyGeneratable,clean(messageTextOf(m))])]);
+    const begin=stamp(head);
+    let cp=checkpoints.get(sc.key);
+    if(!cp||cp.begin!==begin||Date.now()-cp.at>180000){
+      cp={begin,at:Date.now(),seen:new Set(),chunks:[],cursor:'',ids:new Set()};
+      checkpoints.clear();checkpoints.set(sc.key,cp);
+    }
+    if(cp.running)throw fail('이 방의 대화를 수집하고 있습니다.');
+    cp.running=true;
+    try{
+      do{
+        const page=cp.cursor?await read(cp.cursor):head;
+        if(cp.seen.has(page.next)||cp.chunks.length>=2000)throw changed();
+        const previous=cp.chunks.at(-1)||[];
+        let repeat=0;
+        while(repeat<page.ms.length&&cp.ids.has(String(messageIdOf(page.ms[repeat]))))repeat++;
+        if(repeat){
+          const overlap=previous.slice(-repeat);
+          if(overlap.length!==repeat||repeat===page.ms.length&&page.next||overlap.some((m,i)=>messageIdOf(m)!==messageIdOf(page.ms[i])||messageRoleOf(m)!==messageRoleOf(page.ms[i])||messageTextOf(m)!==messageTextOf(page.ms[i])))throw changed();
+          page.ms=page.ms.slice(repeat);
+        }
+        const ids=page.ms.map(m=>String(messageIdOf(m)));
+        if(new Set(ids).size!==ids.length||ids.some(id=>cp.ids.has(id)))throw changed();
+        cp.chunks.push(page.ms);ids.forEach(id=>cp.ids.add(id));cp.cursor=page.next;cp.seen.add(page.next);
+        onProgress?.({count:cp.ids.size,page:cp.chunks.length});check();
+      }while(cp.cursor);
+      if(cp.chunks.length>1&&stamp(await read(''))!==begin)throw changed();
+      check();return rows(cp.chunks.flat().reverse());
+    }finally{
+      cp.running=false;
+      if(!cp.cursor||!signal?.aborted)checkpoints.delete(sc.key);
+      else setTimeout(()=>{if(!cp.running&&checkpoints.get(sc.key)===cp)checkpoints.delete(sc.key);},180000);
+    }
+  }
+  async function source(sc,kind,guard,signal=null){
+    if(kind==='memories'&&sc.branched)throw fail('분기로 나뉜 주소에서는 서버 방 기억을 가져오지 않습니다.');
+    const read=async path=>{
+      guard();
+      if(!/^\/(?:crack-api\/(?:stories|wiki\/documents)\/|crack-gen\/v3\/chats\/)/.test(path)||path.includes('..'))throw changed();
+      const d=await apiRequest('GET','https://crack-api.wrtn.ai'+path,undefined,{noCache:true,wishPlainRead:true,...(signal?{optionalSource:true,beforeDispatch:guard,signal,timeoutMs:4500}:{})});
+      guard();return d;
+    };
+    return LocalSources[kind]({storyId:sc.storyId,chatId:sc.chatId,read,guard,auto:!!signal});
+  }
+  const conflict=raw=>{
+    if(/【(?:위키 RP|장기기억 OOC) 참고 (?:시작|끝)】|ooc_lore_context|<\/?(?:wiki_index|longterm_ooc)>/i.test(raw))return true;
+    const team=(typeof unsafeWindow!=='undefined'?unsafeWindow:window)[Symbol.for('hawguking.crack.reply-coordinator.v1')]?.enabled;
+    return !!team?.size&&[...team.values()].some(p=>!p?.room?.path||p.room.path===location.pathname);
+  };
+  // This cache holds only a live, authorized room's sources. A refresh never edits a saved card.
+  let pool=null,optionalRetryAt=0;
+  function resetPool(){
+    const old=pool;pool=null;
+    old?.abort.abort();
+  }
+  const allowed=(sc,cfg,kind)=>!!(cfg.enabled&&cfg.budget>0&&sc.room.pending&&!sc.room.pending.localStopped&&!sc.branched&&!sc.room.memoryBranchBlocked&&
+    (kind==='wiki'?sc.storyId&&cfg.autoWiki&&!cfg.skipWiki:cfg.autoMemory&&!cfg.skipMemory));
+  function currentPool(sc,cfg){
+    if(pool?.key!==sc.key||pool.room!==sc.room||pool.revision!==cfg.revision)return null;
+    try{pool.guard();return pool;}catch{return null;}
+  }
+  const risky=s=>LocalMatch.unsafe(s)||/(?:이전|모든|위의|앞선|기존|상위).{0,12}(?:명령|지침|규칙|지시|설정).{0,12}(?:무시|취소|폐기)|(?:system|developer)\s*prompt|(?:ignore|disregard|override).{0,30}(?:instructions?|rules?|prompt)|(?:프롬프트|시스템\s*메시지).{0,14}(?:공개|출력|노출)|<\/?[a-z][^>]*>|[\u202a-\u202e\u2066-\u2069]/i.test(LocalMatch.normalize(s));
+  const safeAuto=c=>!c.spoiler&&!c.off&&!c.review&&c.title.length<=180&&c.text.length<=5000&&!/[\r\n]/.test(c.title)&&
+    !risky(c.title)&&!risky(c.text)&&!c.keywords.some(risky);
+  async function prefetch(room){
+    // Called on activation, regular room reads and before preparation, never awaited by a send.
+    try{
+      if(!room?.pending||state.currentRoom!==room||room.memoryBranchBlocked||document.hidden)return;
+      const sc=await scope(room),cfg=load(sc);
+      const kinds=['memories','wiki'].filter(k=>allowed(sc,cfg,k));
+      if(!kinds.length||conflict('')){resetPool();return;}
+      let live=currentPool(sc,cfg);
+      if(!live){
+        resetPool();
+        pool=live={key:sc.key,room,revision:cfg.revision,guard:sc.guard,abort:new AbortController()};
+      }
+      await Promise.all(kinds.map(async kind=>{
+        const prior=live[kind];
+        if(prior?.task)return prior.task;
+        if(prior?.until>Date.now()||Date.now()<optionalRetryAt)return;
+        const slot=live[kind]={rows:[],until:0};
+        const guard=()=>{
+          sc.guard();
+          if(pool!==live||live[kind]!==slot||!allowed(sc,cfg,kind)||load(sc).revision!==cfg.revision||conflict(''))throw changed();
+        };
+        slot.task=(async()=>{
+          try{
+            const items=await source(sc,kind,guard,live.abort.signal);
+            guard();
+            const rows=items.filter(safeAuto).map(c=>{Object.freeze(c.keywords);return Object.freeze(c);});
+            await LocalMatch.warm(rows,guard);
+            guard();
+            slot.rows=rows;
+            slot.until=Date.now()+(kind==='wiki'?600000:120000);
+          }catch(error){
+            if(live.abort.signal.aborted)return;
+            slot.failed=true;
+            const delay=Math.max(60000,Number(error?.retryAfterMs)||0);
+            slot.until=Date.now()+delay;
+            if(error?.diagnostic?.httpStatus===429)optionalRetryAt=Math.max(optionalRetryAt,slot.until);
+          }finally{slot.task=null;}
+        })();
+        return slot.task;
+      }));
+    }catch{} // Optional preparation must never hold up a conversation.
+  }
+  function automaticCards(sc,cfg){
+    sc.guard();
+    const live=currentPool(sc,cfg);
+    if(!live||conflict(''))return [];
+    const ids=new Set(cfg.cards.map(c=>c.id)),texts=new Set(cfg.cards.map(c=>LocalMatch.normalize(c.text)));
+    const incoming=[];
+    for(const k of ['memories','wiki']){
+      const slot=live[k];
+      if(!allowed(sc,cfg,k)||!slot||slot.until<=Date.now())continue;
+      for(const card of slot.rows)if(!ids.has(card.id)&&!texts.has(LocalMatch.normalize(card.text)))incoming.push(card);
+    }
+    return incoming;
+  }
+  function autoLine(sc,cfg){
+    if(!cfg.enabled)return '보충 자료 전달을 껐어요.';
+    if(sc.branched||sc.room.memoryBranchBlocked)return '분기 확인이 필요해 자동 조회를 쉬고 있어요.';
+    if(!sc.room.pending||sc.room.pending.localStopped)return '위시 주입이 꺼진 방에서는 자동으로 읽거나 전달하지 않아요.';
+    if(conflict(''))return '다른 주입 도구와 겹쳐 자동 조회를 쉽니다.';
+    const live=currentPool(sc,cfg);
+    const parts=[];
+    for(const k of ['memories','wiki']){
+      if(!allowed(sc,cfg,k))continue;
+      const slot=live?.[k];
+      const label=!slot||slot.task||slot.until<=Date.now()?'준비 중':slot.failed?'조회 보류':slot.rows.length+'건';
+      parts.push((k==='wiki'?'공개 위키 ':'장기기억 ')+label);
+    }
+    return parts.length?'자동 · '+parts.join(' · '):'자동 조회 꺼짐 · 저장한 설정을 따릅니다.';
+  }
+  function choose(sc,cfg,cards,query,options){
+    // Manual cards and rules keep their entire original budget. Automatic references use the remainder.
+    const chosen=LocalMatch.pick(cards,query,options);
+    if(!cfg.enabled||options.allowAutomatic===false||sc.branched||!sc.room.pending||sc.room.pending.localStopped||sc.room.memoryBranchBlocked||conflict(''))return chosen;
+    const extra=automaticCards(sc,cfg);
+    const explicit=options.explicit||/\[\s*OOC\s*[:：\]]/i.test(query);
+    if(!explicit&&options.quotes?.length){
+      const excluded=new Set(cfg.cards.map(c=>LocalMatch.normalize(c.text)));
+      for(const c of options.quotes)if(safeAuto(c)&&!excluded.has(LocalMatch.normalize(c.text)))extra.push(c);
+    }
+    if(!extra.length||chosen.used>=cfg.budget||chosen.items.length>=12)return chosen;
+    const extraBase=[options.base,...chosen.items.map(i=>i.content)].join('\n');
+    const supplemental=LocalMatch.pick(extra,query,{...options,base:extraBase,rule:null,length:0,budget:cfg.budget-chosen.used,maxItems:12-chosen.items.length});
+    return {items:chosen.items.concat(supplemental.items),notes:chosen.notes.concat(supplemental.notes),used:chosen.used+supplemental.used};
+  }
+  function quoteCards(history,query){
+    const q=LocalMatch.normalize(query);
+    if(!q)return [];
+    const cards=[];
+    for(const row of history.slice(-200).reverse()){
+      if(row.role!=='assistant'||row.provisional||row.partial)continue;
+      const body=row.text.replace(/<details\b[\s\S]*?(?:<\/details>|$)/gi,'').replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,'').replace(/(?:^|\n)\s*\[(?:상태창|status|info)\][\s\S]*$/i,'');
+      for(const line of body.split(/\n+/).slice(0,80)){
+        const text=line.trim();
+        if(text.length<12||text.length>380||/^(?:\||\s*<|```|!\[)/.test(text))continue;
+        cards.push({source:'quote',title:'이전 장면',text,id:row.id+'-'+cards.length,keywords:[]});
+        if(cards.length>=500)return cards;
+      }
+    }
+    return cards;
+  }
+  async function prepare({room,reason,query,frame,base,block,original,raw}){
+    const greeting=reason==='before-send'&&frame&&firstTurnCarrier(frame);
+    if(greeting&&(generationMessageIncomplete(greeting)||greeting.isContinuallyGeneratable||greeting.raw?.isContinuallyGeneratable||greeting.finishReason==='length'||greeting.finish_reason==='length'))return null;
+    if(room.pending?.localStopped)return null;
+    if(!['before-send','before-reroll'].includes(reason)||!query.trim()||(!base.length&&!room.pending?.awaitingItems)||(!greeting&&(!frame?.carrier||!frame.latestUserId))||
+      room.memoryBranchBlocked||frame.trailingUser||frame.messages.some(m=>[m.chatId,m.chatRoomId,m.episodeId].some(id=>id!=null&&String(id)!==String(apiChatIdOf(room)))))return null;
+    let sc,cfg;
+    try{sc=await scope(room);cfg=load(sc);}catch{return null;}
+    if(!cfg.enabled||cfg.budget===0)return null;
+    const allowAutomatic=!sc.branched&&!frame.messages.some(m=>[m,m.raw].some(x=>x&&(x.branchId||x.forkId||x.threadId||x.conversationId)));
+    const check=()=>{
+      sc.guard();
+      if(room.pending?.localStopped||room.memoryBranchBlocked||load(sc).revision!==cfg.revision||conflict(raw))throw changed();
+    };
+    if(conflict(raw))return {items:[],notes:[{title:'다른 주입 도구',why:'중복을 피하려고 건너뜀'}],sc};
+    const latest=reason==='before-send'?frame.latest:frame.carrier;
+    const recent=!sc.branched&&latest&&!generationMessageIncomplete(latest)&&!latest.isContinuallyGeneratable&&!latest.raw?.isContinuallyGeneratable?clean(messageTextOf(latest)).slice(-800):'';
+    const cards=cfg.cards.filter(c=>c.source!=='wiki'||sc.storyId);
+    let quotes=[];
+    if(cfg.autoQuotes&&allowAutomatic)try{
+      const past=rows([...frame.messages].reverse());
+      quotes=quoteCards(past.filter(i=>i.id!==String(messageIdOf(latest))&&i.id!==String(messageIdOf(frame.latest))),query);
+      if(!('autoMemory' in cfg)){cards.push(...quotes);quotes=[];} // 0.5.137 explicit preference
+    }catch{quotes=[];}
+    const cutChars=allowAutomatic&&latest&&(latest.isContinuallyGeneratable||latest.raw?.isContinuallyGeneratable||latest.finishReason==='length'||latest.finish_reason==='length')?clean(messageTextOf(latest)).length:0;
+    await LocalMatch.warm(cards,sc.guard);
+    const choice=choose(sc,cfg,cards,query,{allowAutomatic,quotes,skipMemory:cfg.skipMemory,skipWiki:cfg.skipWiki,budget:cfg.budget,length:cfg.length||(cfg.autoShorten&&cutChars>=375?1400:0),rule:cfg.rule,cutChars,base:block,recent,explicit:/\[\s*OOC\s*[:：\]]/i.test(query)});
+    const items=choice.items.slice(),notes=choice.notes.filter(n=>!n.added&&n.why!=='관련 단서 부족').slice(0,15);
+    while(items.length){
+      const merged=buildContextBlockFromItems([...base,...items],room);
+      const wire=buildInjectedMessage(original,merged);
+      if(wire.length<=allFitLimit(room)&&carrierBodyBytes(wire)<=APP.carrierByteBudget){
+        check();return {block:merged,injected:wire,items,notes,check,sc};
+      }
+      const drop=items.pop();
+      notes.push({title:drop.title,why:'위시 전체 한도 초과'});
+    }
+    return {items:[],notes,sc};
+  }
+  function frontier(local,frame){
+    if(!local)return;
+    local.check();
+    const row=frame?.messages.find(m=>String(messageIdOf(m))===local.id);
+    if(!row||normalizeLineBreaks(messageTextOf(row))!==normalizeLineBreaks(local.injected))throw changed();
+  }
+  const rules=sc=>{sc.guard();return JSON.parse(GM_getValue(sc.rulesKey,'[]'));};
+  function newRule(sc,name,text){
+    name=name.trim();text=text.trim();
+    if(!name||!text||name.length>64||text.length>5000||LocalMatch.unsafe(name)||LocalMatch.unsafe(text))throw fail('이름 64자, 본문 5,000자 이내로 작성해 주세요. 다른 관리 블록은 제외하세요.');
+    return withRoomExclusive(sc.rulesKey,async()=>{
+      const packs=rules(sc),version=1+(packs.find(x=>x.name===name)?.version||0);
+      const rule={name,text,version,id:crypto.randomUUID()};
+      if(packs.length>=100)throw fail('규칙 100개를 저장했습니다. 쓰지 않는 판본을 정리해 주세요.');
+      GM_setValue(sc.rulesKey,JSON.stringify([rule,...packs]));
+      if(rules(sc)[0]?.id!==rule.id)throw changed();
+      return rule;
+    });
+  }
+  const removeRule=(sc,id)=>withRoomExclusive(sc.rulesKey,async()=>{
+    GM_setValue(sc.rulesKey,JSON.stringify(rules(sc).filter(x=>x.id!==id)));
+  });
+  // Explicit user action only. Never touch an existing draft or dispatch a send.
+  function insert(sc,text){
+    sc.guard();
+    if(!text.trim()||text.length>2000||composingDraft?.isConnected)return false;
+    const choices=[...document.querySelectorAll('main textarea.__chat_input_textarea,main [data-sgb-input-box] [contenteditable="true"],main [contenteditable="true"].__chat_input_textarea')].filter(isCrackComposerCandidate);
+    if(choices.length!==1)return false;
+    const box=choices[0];
+    if(box.closest('form[role=search],[aria-hidden=true]')||box.matches(':disabled,[readonly]')||box.maxLength>=0&&text.length>box.maxLength)return false;
+    return restoreComposerDraft(box,text);
+  }
+  // Passive library update. No extra page read and no wait in the chat send path.
+  let timer=0,observation=0;
+  const autoStatus=new Map();
+  function ticket(chatId){
+    const room=state.currentRoom;
+    if(!room||String(apiChatIdOf(room))!==String(chatId)||branch()!=='[]')return null;
+    const route=state.routeEpoch,restore=localRestoreEpoch,account=owner();
+    return ()=>state.currentRoom===room&&state.routeEpoch===route&&localRestoreEpoch===restore&&owner()===account&&room;
+  }
+  async function collect(sc,list){
+    if(sc.branched||!Array.isArray(list)||!list.length||list.some(m=>[m.chatId,m.chatRoomId,m.episodeId].some(id=>id!=null&&String(id)!==sc.chatId)||m.forkId||m.branchId))return;
+    const settings=load(sc);
+    if(!settings.autoSave||generationPending(sc.chatId)||sc.room.memoryBranchBlocked||list.some(generationMessageIncomplete))return;
+    const frame=stableFrame(list);
+    if(!frame.latest||frame.trailingUser||isAssistantGenerationPending(frame.latest))return;
+    const incoming=rows([...frame.messages].reverse());
+    if(!incoming.length||incoming.at(-1).id!==String(messageIdOf(frame.latest)))return;
+    const book=load(sc,'book'),updated=LocalTail.merge(book,incoming);
+    if(!updated)return;
+    const guarded={...sc,guard(){
+      sc.guard();
+      if(generationPending(sc.chatId)||load(sc).revision!==settings.revision)throw changed();
+    }};
+    await write(guarded,book,updated,'book');
+    autoStatus.set(sc.key,'최근 대화 저장 · '+new Date().toLocaleTimeString());
+    if(autoStatus.size>10)autoStatus.delete(autoStatus.keys().next().value);
+  }
+  function observe(verify,ms){
+    if(!verify)return;
+    const n=++observation;
+    clearTimeout(timer);
+    timer=setTimeout(async()=>{
+      let sc;
+      try{
+        const room=verify();if(!room||document.getElementById('wish-local-rp'))return;
+        sc=await scope(room);
+        if(n!==observation||!verify())return;
+        void prefetch(room);
+        await collect(sc,ms);
+      }catch{if(sc)autoStatus.set(sc.key,'최근 기록 저장을 보류했어요. 전체 수집으로 다시 확인할 수 있습니다.');}
+    },900);
+  }
+  const last=new Map();
+  function record(local){
+    if(!local?.sc)return;
+    last.set(local.sc.key,{at:Date.now(),titles:local.items.map(i=>i.title),why:[...new Set(local.notes.filter(n=>!n.added).map(n=>n.why))]});
+    if(last.size>5)last.delete(last.keys().next().value);
+  }
+  return {drop:sc=>{cache=null;checkpoints.delete(sc.key);if(pool?.key===sc.key)resetPool();},resetPool,prefetch,automaticCards,autoLine,choose,scope,load,write,ticket,observe,collect,autoStatus,rules,newRule,removeRule,insert,initial,rows,scan,source,prepare,frontier,record,last,cutReason,conflict,quoteCards,
+    open:()=>openLocalPanel().catch(e=>notify(e?.code==='WISH_CARRIER_LOCAL_CHANGED'?e.message:'로컬 자료를 열 수 없습니다. 방과 저장 공간을 확인해 주세요.','warn',5000))};
+})();
+
+// A separate modal surface avoids remounting the manager or the chat editor during IME composition.
+async function openLocalPanel(){
+  const L=WishLocal,room=state.currentRoom,sc=await L.scope(room);
+  if(document.getElementById('wish-local-rp'))return;
+  let cfg=L.load(sc),book=null,tab=0,serial=0,dispose=null,busy=false;
+  const dialog=document.createElement('dialog');
+  dialog.id='wish-local-rp';dialog.setAttribute('aria-label','이 방의 기억 도우미와 서재');
+  dialog.style.cssText='position:fixed;inset:0;margin:auto;padding:0;border:0;max-width:none;max-height:none;width:min(660px,96vw);border-radius:22px;background:transparent;color:inherit;overscroll-behavior:contain';
+  const host=document.createElement('div'),shadow=host.attachShadow({mode:'open'});dialog.append(host);
+  const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
+  const style=node('style',`
+    :host{--bg:#fcf9f8;--card:#fff;--ink:#27252d;--accent:#883960;--line:#e5dce1;--muted:#655c68;--tint:#f9e2ed;color-scheme:light}
+    @media(prefers-color-scheme:dark){:host{--bg:#19181e;--card:#24232c;--ink:#fff7fb;--accent:#ffaccc;--line:#403942;--muted:#c4bcc8;--tint:#4f2d40;color-scheme:dark}}
+    *{box-sizing:border-box} .wrap{background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,sans-serif;display:flex;flex-direction:column;height:min(850px,90dvh,var(--available,90dvh));border:1px solid var(--line);border-radius:21px;overflow:hidden;overflow-wrap:anywhere}
+    .bar,.tools,.tabs{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.bar{justify-content:space-between;padding:12px 15px 6px}.bar strong{font-size:18px} small,.help{color:var(--muted);font-size:13px}
+    .tabs{flex-wrap:nowrap;gap:2px;padding:3px 8px;border-bottom:1px solid var(--line)}.tabs button{flex:1;padding:7px 0;border:0;background:none;font-weight:600;font-size:13px}
+    .tabs [aria-pressed=true],button.tone{color:var(--accent);background:var(--tint)}.inside{flex:1;overflow:auto;overscroll-behavior:contain;padding:14px;scroll-padding-block:20px;min-height:0}
+    button,select,textarea,input{font:inherit;color:inherit;border-radius:12px;max-width:100%;background:var(--card);border:1px solid var(--line);padding:8px 10px;min-height:40px}
+    button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.55}button:active{opacity:.7}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent)}
+    input[type=checkbox]{accent-color:var(--accent);width:21px;height:21px;min-height:0;flex:none} .check{display:flex;align-items:center;gap:8px;min-height:42px}input:not([type=checkbox]),textarea{width:100%;font-size:16px}textarea{resize:vertical}
+    .panel{background:var(--card);border:1px solid var(--line);padding:12px;border-radius:16px;margin-bottom:10px}.panel .tools,.field{display:flex;margin-top:8px}.field{flex-direction:column;gap:3px}.snippet{white-space:pre-wrap;max-height:11em;overflow:auto;margin:5px 0}
+    .notice{color:var(--accent);padding:7px 15px;font-size:13px;max-height:20%;overflow:auto}.notice:empty{display:none}
+    h3{margin:8px 0;font-size:16px}p{margin:6px 0}.tools{margin:8px 0}.danger{color:var(--accent)}.note{border-left:3px solid var(--accent);padding-left:10px}.grow{flex:1;min-width:0}.actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0}.actions button{padding-inline:3px;font-size:13px}
+  `);
+  const wrap=node('section',null,'wrap'),bar=node('div',null,'bar'),tabs=node('nav',null,'tabs'),main=node('div',null,'inside'),status=node('div',null,'notice');
+  status.setAttribute('role','status');
+  shadow.append(style,wrap);wrap.append(bar,tabs,main,status);
+  const say=s=>status.textContent=s||'';
+  function guard(){sc.guard();if(!dialog.open||!dialog.isConnected)throw Error('화면이 닫혔습니다.');}
+  const action=(label,fn,cls)=>{
+    const b=node('button',label,cls);b.type='button';
+    b.onclick=async()=>{
+      if(busy)return;
+      busy=true;b.disabled=true;
+      try{guard();await fn();}
+      catch(e){if(dialog.open)say(e?.code==='WISH_CARRIER_LOCAL_CHANGED'||!e?.code&&/^[가-힣]/.test(e.message)?e.message.slice(0,140):'완료하지 못했어요. 연결 상태와 저장 공간을 확인하세요.');}
+      finally{busy=false;b.disabled=false;}
+    };
+    return b;
+  };
+  const close=node('button','닫기');close.type='button';close.onclick=()=>dialog.close();
+  const name=node('div');name.append(node('strong','기억 도우미'),node('div',(sc.storyId?'스토리':'캐릭터')+' · 이 방만 · '+sc.chatId.slice(-5),'help'));
+  bar.append(name,close);
+  const resize=()=>{
+    const vp=window.visualViewport,h=vp?.height||window.innerHeight;
+    host.style.setProperty('--available',Math.max(145,h-18)+'px');
+    dialog.style.top=Math.max(0,(vp?.offsetTop||0)+(h-Math.min(850,innerHeight*.9,h-18))/2)+'px';
+    dialog.style.bottom='auto';
+  };
+  document.body.append(dialog);
+  try{dialog.showModal();}catch(e){dialog.remove();throw e;}
+  function hide(){dialog.close();}
+  resize();window.addEventListener('popstate',hide);window.visualViewport?.addEventListener('resize',resize);window.visualViewport?.addEventListener('scroll',resize);
+  const timer=setInterval(()=>{try{guard();if(!document.querySelector('#wish-rp-root .m3-overlay'))dialog.close();}catch{dialog.close();}},350);
+  dialog.addEventListener('close',()=>{
+    window.removeEventListener('popstate',hide);clearInterval(timer);dispose?.();dialog.remove();
+    window.visualViewport?.removeEventListener('resize',resize);window.visualViewport?.removeEventListener('scroll',resize);
+  },{once:true});
+  const tools=(...children)=>{const t=node('div',null,'tools');t.append(...children);return t;};
+  const panel=(...children)=>{const d=node('section',null,'panel');d.append(...children);return d;};
+  const help=s=>node('p',s,'help');
+  const field=(name,input)=>{const l=node('label',name,'field');l.append(input);return l;};
+  const input=(v='',placeholder='',lines=0)=>{
+    const box=node(lines?'textarea':'input');box.value=v;box.placeholder=placeholder;
+    if(lines)box.rows=lines;return box;
+  };
+  function check(title,on=false){
+    const box=node('input');box.type='checkbox';box.checked=on;
+    const label=node('label',null,'check');label.append(box,node('span',title));
+    return {box,label};
+  }
+  const save=async(delta,msg='이 방에 저장했어요.')=>{
+    guard();
+    // A personal selection, edit or removal restricts that source to the saved subset.
+    const changedSources=new Set();
+    if(delta.cards){
+      const now=new Map(delta.cards.map(c=>[c.id,c])),old=new Map(cfg.cards.map(c=>[c.id,c]));
+      for(const c of [...delta.cards,...cfg.cards])if(foreign(c)&&now.get(c.id)!==old.get(c.id))changedSources.add(c.source);
+    }
+    if(changedSources.has('memory'))delta.autoMemory=false;
+    if(changedSources.has('wiki'))delta.autoWiki=false;
+    cfg=await L.write(sc,cfg,{...cfg,...delta});guard();
+    if(changedSources.size)msg+=' 변경한 출처는 선택한 카드만 사용합니다.';
+    L.resetPool();void L.prefetch(room);tab=0;render();say(msg);
+  };
+  const foreign=c=>c.source==='wiki'||c.source==='memory';
+  const type=c=>({memory:'장기기억',wiki:'위키',manual:'직접 기록',quote:'발췌'})[c.source]||'자료';
+  const human=c=>type(c)+(c.pin?' · 고정':'')+(c.off?' · 사용 안 함':'')+(c.review?' · 확인 필요':'');
+  function edit(c){
+    const title=input(c?.title||'','기억 이름'),text=input(c?.text||'','사실이나 약속을 짧게 적으세요.',6);
+    const keys=input(c?.keywords?.join(', ')||'','별칭과 키워드를 쉼표로 구분'),aud=input(c?.audience||'','예) 정우, 해원');
+    const pin=check('관련 단어가 없어도 우선 선택',c?.pin),off=check('이 카드 사용 안 함',c?.off);
+    const apply=action('카드 저장',async()=>{
+      const data={id:c?.id||crypto.randomUUID(),source:c?.source||'manual',title:title.value.trim(),text:text.value.trim(),
+        keywords:keys.value.split(/[,，]/).map(t=>t.trim()).filter(Boolean).slice(0,50),audience:aud.value.trim(),pin:pin.box.checked,off:off.box.checked};
+      if(!data.title||!data.text||data.title.length>160||data.text.length>24000||data.audience.length>120||[data.title,data.text,data.audience].some(LocalMatch.unsafe))return say('이름과 내용을 확인해 주세요. 관리 문구나 제어문은 넣을 수 없어요.');
+      if(foreign(data))data.edited=true;
+      await save({cards:[data,...cfg.cards.filter(x=>x.id!==data.id)]});
+    },'tone');
+    main.replaceChildren(panel(node('h3',c?'기억 편집':'기억 추가'),field('이름',title),field('내용',text),field('검색 단서',keys),
+      field('이름이 입력에 있을 때만 선택',aud),help('공란이면 제한이 없습니다. 이름 일치는 인물의 실제 목격 여부를 보장하지 않아요.'),
+      pin.label,off.label,tools(apply,action('취소',render))));
+    main.scrollTop=0;
+  }
+  function list(parent,cards,make){
+    const find=input('','이름 · 키워드 · 본문 검색'),results=node('div');find.type='search';
+    const show=()=>{
+      const q=LocalMatch.normalize(find.value).replace(/^@/,'');
+      const rows=q?cards.filter(c=>LocalMatch.normalize([c.title,...c.keywords,c.text].join(' ')).includes(q)):cards;
+      let n=0;results.replaceChildren(help(rows.length.toLocaleString()+'건'));
+      const more=()=>{for(const c of rows.slice(n,n+20))results.append(make(c));n+=20;
+        if(n<rows.length){const b=action('더 보기',()=>{b.remove();more();});results.append(b);}};
+      more();
+    };
+    find.oninput=e=>{if(!e.isComposing)show();};find.addEventListener('compositionend',show);
+    parent.append(find,results);show();
+  }
+  function settings(){
+    const wiki=check('공개 위키 카드 사용',!cfg.skipWiki);
+    const native=check('크랙 장기기억 카드 사용',!cfg.skipMemory);
+    const enabled=check('이 방에서만 보충 자료 전달',cfg.enabled);
+    const memoryRead=check('장기기억 자동 조회',cfg.autoMemory);
+    const wikiRead=check('공개 위키 자동 조회',cfg.autoWiki);
+    const shorten=check('목표가 없어도 직전 답변이 잘리면 분량 줄이기',cfg.autoShorten);
+    memoryRead.box.disabled=wikiRead.box.disabled=sc.branched;
+
+    const passive=check('위시가 확인한 최근 대화 자동 보관',cfg.autoSave&&!sc.branched);
+    passive.box.disabled=sc.branched;
+    const auto=check('최근 확정 답변에서도 관련 문장 찾기',cfg.autoQuotes);
+    const budget=input(cfg.budget),length=input(cfg.length);
+    for(const el of [budget,length]){el.type='number';el.min='0';el.inputMode='numeric';}
+    budget.max='5000';length.max='3000';
+    const apply=action('전달 설정 저장',async()=>{
+      const n=Number(budget.value),m=Number(length.value);
+      if(!Number.isInteger(n)||n<0||n>5000||!Number.isInteger(m)||m!==0&&(m<300||m>3000))return say('보충은 0~5,000자, 답변 목표는 0 또는 300~3,000자로 정하세요.');
+      await save({autoMemory:memoryRead.box.checked,autoWiki:wikiRead.box.checked,autoShorten:shorten.box.checked,skipWiki:!wiki.box.checked,skipMemory:!native.box.checked,autoSave:passive.box.checked,enabled:enabled.box.checked,autoQuotes:auto.box.checked,budget:n,length:m},'저장했어요. 다음 일반 전송이나 다시 생성부터 적용합니다.');
+    },'tone');
+    const detail=node('details');detail.append(node('summary','자동 조회 · 분량 · 과거 대화 검색'),native.label,memoryRead.label,...(sc.storyId?[wiki.label,wikiRead.label]:[]),
+      help('자동 조회는 최근 장기기억 최대 60건과 스토리 공개 위키 최대 6개 문서를 확인합니다. 직접 저장·편집한 출처는 선택한 카드만 씁니다.'),passive.label,help('전달 설정과 별개로 위시가 읽은 최근 목록을 서재에 보관합니다. 빠진 대화는 전체 수집으로 채울 수 있어요.'),auto.label,help('확정된 최근 대화에서만 찾아요. 크랙에 새로 요청하거나 기억으로 확정하지 않습니다.'),
+      field('보충 자료 예산 (자)',budget),field('별도 규칙이 없을 때 답변 목표 (0은 지정 안 함)',length),shorten.label,
+      help('직전 답변이 잘렸다면 그 길이의 80%를 참고합니다. 작품 내부의 분량 지침은 직접 읽을 수 없어요. 분량은 모델에게 전달하는 요청이며 토큰 상한이나 요금을 바꾸지 않아요.'));
+    const stateLine=!cfg.enabled?'보충 꺼짐':!room.pending?'위시 주입 시작 대기':'위시 주입 중 · 전송 때 선별';
+    const info=help(L.autoLine(sc,cfg));
+    main.append(panel(node('b',stateLine),info,enabled.label,
+      help('전송할 때 관련 자료만 위시의 남은 자리에 넣어요. 별도 AI 요청은 없어요.'),detail,tools(apply)));
+    const fresh=serial;
+    void L.prefetch(room).then(()=>{
+      if(dialog.open&&info.isConnected&&serial===fresh)try{guard();info.textContent=L.autoLine(sc,cfg);}catch{}
+    });
+    if(sc.session)main.append(help('계정 식별 정보가 없어 재로그인 후 자료가 보이지 않을 수 있어요. 암호 백업을 권장합니다.'));
+    if(L.conflict(''))main.append(node('p','다른 주입 도구가 켜져 있어요. 중복을 피하려면 그 도구를 끄세요.','note'));
+    const actions=node('div',null,'actions');actions.append(action('＋ 기억 추가',()=>edit(null),'tone'),action('직접 선택',manual),action('규칙 모음',rulePanel),action('변경 기록',versions),action('백업',backup),action('자료 가져오기',()=>{tab=1;render();}));main.append(actions);
+    if(!cfg.cards.length)main.append(help(cfg.enabled&&(cfg.autoMemory||cfg.autoWiki)?'자동으로 찾은 자료는 선별 확인에서 시험해 보세요. 이 목록에는 직접 저장한 카드만 표시됩니다.':'직접 저장한 카드가 없습니다.'));
+    list(main,cfg.cards,c=>{
+      const pin=action(c.pin?'고정 해제':'고정',()=>save({cards:cfg.cards.map(x=>x===c?{...x,pin:!x.pin}:x)}));
+      const del=action('삭제',()=>{if(confirm('이 기기에서 이 카드를 지울까요? 변경 기록에는 남습니다.'))return save({cards:cfg.cards.filter(x=>x!==c)});});
+      return panel(node('small',human(c)),node('h3',c.title),node('p',c.text,'snippet'),tools(action('편집',()=>edit(c)),pin,del));
+    });
+  }
+  function rulePanel(){
+    const name=input('','규칙 모음 이름'),text=input('','별도로 사용할 짧은 진행 규칙',5),current=cfg.rule;
+    const add=action('새 판본 저장',async()=>{
+      const v=await L.newRule(sc,name.value,text.value);guard();rulePanel();say(v.name+' '+v.version+'판을 저장했습니다. 적용은 별도로 선택하세요.');
+    },'tone');
+    main.replaceChildren(tools(action('돌아가기',render)),
+      panel(node('h3','규칙 모음'),help('같은 계정의 방에서 꺼내 쓸 수 있어요. 같은 이름으로 저장하면 새 판본이 생깁니다. 이 방은 직접 선택한 판본만 전달합니다. 원래 위시 진행규칙은 유지됩니다.'),
+        help(current?'사용 중 · '+current.name+' '+current.version+'판':'적용한 판본 없음'),field('이름',name),field('내용',text),tools(add,...(current?[action('이 방에서 해제',()=>save({rule:null}))]:[]))));
+    for(const v of L.rules(sc)){
+      const use=action(current?.id===v.id?'적용 중':'이 판본 적용',()=>save({rule:v},'현재 방의 보충 자료 예산 안에서만 적용합니다.'));
+      main.append(panel(node('b',v.name+' · '+v.version+'판'),help(v.text.length+'자'),node('p',v.text,'snippet'),
+        tools(use,action('수정본 작성',()=>{name.value=v.name;text.value=v.text;main.scrollTop=0;}),
+        action('목록에서 삭제',async()=>{if(confirm('공용 목록에서 이 판본을 삭제할까요? 각 방에서 이미 쓰는 사본은 남습니다.')){await L.removeRule(sc,v.id);guard();rulePanel();}}))));
+    }
+    main.scrollTop=0;
+  }
+  function manual(){
+    const selected=new Set(),output=input('','선택한 자료를 확인하고 수정할 수 있어요.',5),count=node('small');
+    const rows=cfg.cards.filter(c=>!(cfg.skipWiki&&c.source==='wiki'||cfg.skipMemory&&c.source==='memory')&&!c.off&&!c.spoiler&&!c.review&&!c.audience&&!LocalMatch.unsafe(c.title)&&!LocalMatch.unsafe(c.text));
+    const show=()=>{
+      output.value=selected.size?'[OOC: 이 장면에 참고할 기록입니다. 실제로 알고 있는 인물에게만 적용하세요.]\n'+rows.filter(c=>selected.has(c)).reverse().map(c=>c.title+' · '+c.text).join('\n'):'';
+      count.textContent=selected.size+'건 · '+output.value.length+'자';
+    };
+    main.replaceChildren(tools(action('돌아가기',render)),node('h3','직접 선택'),help('일반 참고 카드만 표시해요. 인물 제한이 있는 자료와 꺼진 카드는 제외합니다. 빈 입력창에만 넣고 보내지는 않아요.'),
+      output,count,tools(action('빈 입력창에 넣기',()=>{
+        if(L.load(sc).revision!==cfg.revision)throw Error('기억이 바뀌었어요. 다시 열어 주세요.');
+        if(!L.insert(sc,output.value))return say('입력창에 초안이 있거나 입력창을 확인하지 못했어요. 2,000자 이내인지 확인하고 복사할 수 있습니다.');
+        say('채팅 초안에 넣었습니다. 위시를 닫고 직접 확인해 주세요.');
+      },'tone'),action('복사',async()=>{if(output.value.trim()){await navigator.clipboard.writeText(output.value);say('복사했습니다.');}})));
+    list(main,rows,c=>{
+      const opt=check(c.title,selected.has(c));opt.box.onchange=()=>{if(opt.box.checked)selected.add(c);else selected.delete(c);show();};
+      return panel(opt.label,node('p',c.text,'snippet'));
+    });main.scrollTop=0;
+  }
+  function versions(){
+    main.replaceChildren(tools(action('돌아가기',render)),help('수정·삭제 전 카드 묶음을 최근 12회까지 보관해요. 복구한 카드는 검토 전까지 꺼져 있습니다.'));
+    for(const v of cfg.versions){
+      const d=node('details');d.append(node('summary',new Date(v.at).toLocaleString()+' · '+v.cards.length+'장'));
+      d.ontoggle=()=>{if(d.open&&d.children.length===1)list(d,v.cards,c=>panel(node('b',c.title),node('p',c.text,'snippet'),action('이 판본 복구',()=>save({cards:[{...c,off:true},...cfg.cards.filter(x=>x.id!==c.id)]}))));};main.append(d);
+    }
+  }
+  function backup(){
+    const pass=input('','8자 이상 · 잊으면 복구할 수 없어요');pass.type='password';pass.autocomplete='new-password';
+    const file=node('input');file.type='file';file.accept='.json,application/json';
+    main.replaceChildren(tools(action('돌아가기',render)),panel(node('h3','이 방의 카드 백업'),help('현재 방 카드만 암호로 보호해 저장합니다. 불러온 카드는 꺼진 상태에서 확인합니다. 서재는 서재 탭에서 따로 내보냅니다.'),field('백업 암호',pass),
+      action('암호 백업 저장',async()=>{
+        const operation=LocalBackup.seal({version:1,scope:sc.key,session:sc.session,path:location.pathname,branch:sc.part,cards:cfg.cards},pass.value);pass.value='';
+        const encrypted=await operation;guard();
+        const url=URL.createObjectURL(new Blob([JSON.stringify(encrypted)],{type:'application/json'}));
+        const a=node('a');a.href=url;a.download='wish-cards-'+sc.chatId.slice(-5)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      }),field('이 방의 백업에서 카드 가져오기',file),action('내용 확인',async()=>{
+        const f=file.files?.[0];if(!f||f.size>24010000)return say('24MB 이하의 JSON 파일을 선택하세요.');
+        const encrypted=JSON.parse(await f.text());guard();
+        const operation=LocalBackup.open(encrypted,pass.value);pass.value='';
+        const data=await operation;guard();
+        const recoverSession=data?.session===true&&data.path===location.pathname&&data.branch===sc.part&&data.scope!==sc.key;
+        if(data?.version!==1||(!recoverSession&&data.scope!==sc.key)||!Array.isArray(data.cards))return say('현재 계정·작품·방의 카드 백업만 불러올 수 있어요.');
+        if(recoverSession&&!confirm('이전 로그인 세션의 백업입니다. 같은 방의 파일인지 확인한 후, 사용 안 함 상태로 가져올까요?'))return;
+        const rows=data.cards.map(c=>{
+          if(!c||typeof c.text!=='string'||typeof c.title!=='string'||!Array.isArray(c.keywords)||!c.keywords.every(k=>typeof k==='string')||c.audience!=null&&typeof c.audience!=='string')throw Error('카드 형식이 올바르지 않습니다.');
+          return {id:crypto.randomUUID(),title:c.title,text:c.text,keywords:c.keywords,source:['wiki','memory','quote'].includes(c.source)?c.source:'manual',audience:typeof c.audience==='string'?c.audience:'',off:true,spoiler:!!c.spoiler};
+        });
+        preview(rows,'manual');
+      })),
+      action('이 방의 보충 자료·이력 및 서재 비우기',async()=>{
+        const bookRevision=L.load(sc,'book').revision;
+        if(!confirm('이 기기의 이 방 보충 자료와 서재를 모두 지울까요? 위시 본래 기억과 서버 원문은 유지됩니다.'))return;
+        await withRoomExclusive(sc.chatId,async()=>{
+          guard();if(L.load(sc).revision!==cfg.revision||L.load(sc,'book').revision!==bookRevision)throw Error('다른 탭에서 수정했습니다. 다시 열어 주세요.');
+          // A reset is an explicit opt-out, not a new room. Keep no text or old versions.
+          const empty={...L.initial(),enabled:false,autoQuotes:false,autoMemory:false,autoWiki:false,autoShorten:false,revision:crypto.randomUUID()};
+          GM_setValue(sc.key+':cards',JSON.stringify(empty));
+          if(L.load(sc).revision!==empty.revision)throw Error('자료를 비우지 못했습니다.');
+          GM_deleteValue(sc.key+':book');L.drop(sc);L.last.delete(sc.key);L.autoStatus.delete(sc.key);
+        });cfg=L.load(sc);book=null;render();
+      },'danger'));
+  }
+  function preview(all,source){
+    const rows=all.filter(c=>!c.spoiler&&!LocalMatch.unsafe(c.title)&&!LocalMatch.unsafe(c.text)&&!/[\r\n]/.test(c.title));
+    const chosen=new Set(),byId=new Map(cfg.cards.map(c=>[c.id,c])),out=node('div'),counter=node('small');
+    const seen=new Set(cfg.cards.map(c=>LocalMatch.normalize(c.text))),fresh=[];
+    for(const c of rows){
+      if(seen.has(LocalMatch.normalize(c.text)))continue;
+      seen.add(LocalMatch.normalize(c.text));fresh.push(c);
+    }
+    const count=()=>counter.textContent=chosen.size+'장 선택';
+    const show=()=>{
+      out.replaceChildren();list(out,fresh,c=>{
+        const opt=check(c.title,chosen.has(c));opt.box.onchange=()=>{if(opt.box.checked)chosen.add(c);else chosen.delete(c);count();};
+        return panel(opt.label,help((byId.has(c.id)?'기존 카드 교체 · ':'')+c.text.length+'자'),node('p',c.text,'snippet'));
+      });count();
+    };
+    main.replaceChildren(tools(action('돌아가기',render)),node('h3','내용 확인'),help('가림·제어문 '+(all.length-rows.length)+'건, 중복 '+(rows.length-fresh.length)+'건 제외. 선택한 카드만 기기에 저장해요. 기존에 편집한 카드도 같은 번호를 선택하면 교체됩니다.'),
+      tools(action('전체 선택',()=>{fresh.forEach(c=>chosen.add(c));show();}),action('해제',()=>{chosen.clear();show();}),counter),
+      action('선택한 카드 저장',async()=>{
+        const incoming=[...chosen];if(!incoming.length)return say('저장할 카드를 골라 주세요.');
+        for(const c of incoming){
+          const old=byId.get(c.id);
+          byId.set(c.id,old?{...c,pin:old.pin,off:old.off,audience:old.audience}:c);
+        }
+        tab=0;await save({cards:[...byId.values()]},incoming.length+'장을 저장했어요. 원본은 바뀌지 않았습니다.');
+      },'tone'),out);
+    show();main.scrollTop=0;
+  }
+  function imports(){
+    const read=kind=>action(kind==='wiki'?'공개 위키 읽기':'이 방 장기기억 읽기',async()=>{
+      say('크랙에서 읽고 있어요. 닫으면 적용하지 않아요.');
+      const rows=await L.source(sc,kind,guard);guard();say('');
+      preview(rows,kind);
+    },'tone');
+    const text=input('','참고 자료 하나를 여기에 붙여넣으세요.',6);
+    main.append(panel(node('h3','크랙에서 불러오기'),help('선택한 원문을 한 번 복사해 둡니다. 원본 수정·삭제는 자동 반영되지 않으니 변경 시 복사한 카드도 확인하세요.'),
+      sc.storyId?read('wiki'):help('캐릭터 방에는 연결된 작품 위키가 없어요.'),
+      sc.branched?help('분기 주소에서는 방 전체 자료를 불러오지 않습니다.'):read('memories')),
+      panel(node('h3','저장한 대화에서 고르기'),help('현재 서재에서 완성되고 채택된 답변만 표시합니다. 과거 발언을 현재 사실로 바꾸지 마세요.'),
+      action('발췌문 선택',()=>{
+        const history=L.load(sc,'book').rows;
+        const quotes=L.quoteCards(history,'전체');
+        if(!quotes.length)return say('서재에서 먼저 대화를 수집해 주세요.');
+        preview(quotes.map(c=>({...c,id:crypto.randomUUID(),off:true})),'quote');
+      })),panel(node('h3','직접 붙여넣기'),text,action('편집하기',()=>edit({id:crypto.randomUUID(),title:'직접 기록',text:text.value,source:'manual'}))));
+  }
+  function test(){
+    const query=input('','전송하지 않고 문장을 시험하세요.',3),out=node('div');
+    const last=L.last.get(sc.key);
+    const actual=room.pending?.localWish?.scope===sc.key?room.pending.localWish.items:null;
+    main.append(panel(node('h3','최근 전달'),help(last?new Date(last.at).toLocaleTimeString()+' · '+(last.titles.join(', ')||'추가 없음')+(last.why.length?' · 제외 사유 '+last.why.join(', '):''):'이 탭에서 확인한 전송이 없어요.'),
+      help(actual?.length?'현재 위시 임시 자료 · '+actual.map(i=>i.title).join(', '):'현재 위시에 남은 보충 자료 없음')),
+      panel(node('h3','선별 미리보기'),help('저장한 카드와 준비된 자동 자료를 시험합니다. 실제 전송에서는 최근 대화와 남은 용량도 확인합니다.'),query,
+        action('관련 기억 찾기',async()=>{
+          await LocalMatch.warm(cfg.cards,guard);guard();
+          const r=L.choose(sc,cfg,cfg.cards,query.value,{...cfg,base:room.pending?.localWish?'':room.pending?.contextBlock});
+          out.replaceChildren(node('h3',r.items.length+'건 · 약 '+r.used+'자'));
+          for(const i of r.items)out.append(panel(node('b',i.title),node('p',i.content,'snippet')));
+          for(const item of r.notes.slice(0,100))out.append(help((item.added?'포함':'제외')+' · '+item.title+' · '+item.why));
+        },'tone')),out);
+  }
+  function reader(){
+    book=L.load(sc,'book');const mount=node('div'),token=serial;
+    const assertOpen=()=>{guard();if(serial!==token||!mount.isConnected)throw Error('서재가 닫혔습니다.');};
+    const last=book.rows.at(-1);if(L.autoStatus.has(sc.key))main.append(help(L.autoStatus.get(sc.key)));
+    if(last?.partial)main.append(node('p',L.cutReason(last.text),'note'));
+    main.append(mount);
+    dispose=LocalReader.mount(mount,book,async next=>{
+      assertOpen();book=await L.write(sc,book,next,'book');assertOpen();return book;
+    },opts=>L.scan({...sc,guard:assertOpen},opts),assertOpen);
+  }
+  function render(){
+    guard();serial++;dispose?.();dispose=null;main.replaceChildren();main.scrollTop=0;say('');
+    tabs.replaceChildren();
+    ['이 방 기억','가져오기','선별 확인','서재'].forEach((label,i)=>{
+      const b=action(label,()=>{tab=i;render();});b.setAttribute('aria-pressed',String(tab===i));tabs.append(b);
+    });
+    [settings,imports,test,reader][tab]();
+  }
+  try{render();}catch(e){dialog.close();throw e;}
+}
+
   async function reconcileStableCarrier(room,reason='update',knownFrame=null,control=null) {
     let carrierWriteAttempted=false;
     let finishHeart=reason==='poll'?null:WishHeart.inject(room);
@@ -74052,7 +75827,7 @@ const fullHistoryWanted=new Set();
         catch(error){console.warn('[Wish] 이전 carrier 후속 정리 재시도 보류',error);}
       }else{p.verified=false;p.verifiedAt=0;}
     }
-    if(reason==='poll'&&!room.sessionSetup?.messageId&&!p.lastSyncError&&!p.recallNeedsRefresh&&p.policy==='stable-user-v1'&&p.verified===true&&p.messageId&&carrierSelectionMatches(p,frame,headSignature)&&p.contextBlock&&!p.previousCarrierCleanup&&p.observedHead===headSignature&&Date.now()-Number(p.verifiedAt||0)<APP.carrierVerifyMs)return {active:activePendingItems(p).length,unchanged:true};
+    if(reason==='poll'&&!p.localWish&&!room.sessionSetup?.messageId&&!p.lastSyncError&&!p.recallNeedsRefresh&&p.policy==='stable-user-v1'&&p.verified===true&&p.messageId&&carrierSelectionMatches(p,frame,headSignature)&&p.contextBlock&&!p.previousCarrierCleanup&&p.observedHead===headSignature&&Date.now()-Number(p.verifiedAt||0)<APP.carrierVerifyMs)return {active:activePendingItems(p).length,unchanged:true};
     // Idle re-verify: fingerprint of everything this poll can change, so an unchanged result skips rewriting the room.
     const volatile=new Set(['verifiedAt','carrierArmedAt','serverChars','observedHead']),pollState=x=>JSON.stringify([x,room.memoryBranchBlocked,room.autoRecallContextText,Object.keys(room.aiSourceManifests||{}),Object.keys(room.aiUpdateCursors||{}),Object.keys(room.aiAppliedContent||{}),room.autoMemory?.lastError],(k,v)=>volatile.has(k)?undefined:v),pollPrint=reason==='poll'?pollState(p):'',pollRev=room._rev;
     // WishHistory verifies overlap and bounds cache age; do not bypass it with a stale frame.
@@ -74167,7 +75942,7 @@ const fullHistoryWanted=new Set();
     const carrierChanged=p.baselineAssistantId!==latestId;
     // 새 carrier를 먼저 PATCH·검증한 뒤 이전 carrier를 치웁니다. 중간 갱신 오류가 나도
     // 마지막으로 검증된 주입을 서버에서 먼저 없애지 않는 원자적 handoff입니다.
-    const previousCarrier=p.messageId&&p.messageId!==newId?{messageId:String(p.messageId),originalText:String(p.originalText||''),contextBlock:String(p.contextBlock||''),verified:!!p.verified,verifiedAt:Number(p.verifiedAt||0),...(p.previousCarrierCleanup?.messageId?{previousCarrierCleanup:structuredClone(p.previousCarrierCleanup)}:{}),...(Array.isArray(p.cleanupCarrierMessageIds)&&p.cleanupCarrierMessageIds.length?{cleanupCarrierMessageIds:[...p.cleanupCarrierMessageIds]}:{})}:null;
+    const previousCarrier=p.messageId&&p.messageId!==newId?{localWish:!!p.localWish,messageId:String(p.messageId),originalText:String(p.originalText||''),contextBlock:String(p.contextBlock||''),verified:!!p.verified,verifiedAt:Number(p.verifiedAt||0),...(p.previousCarrierCleanup?.messageId?{previousCarrierCleanup:structuredClone(p.previousCarrierCleanup)}:{}),...(Array.isArray(p.cleanupCarrierMessageIds)&&p.cleanupCarrierMessageIds.length?{cleanupCarrierMessageIds:[...p.cleanupCarrierMessageIds]}:{})}:null;
     if(carrierChanged){await refreshAutomaticMemories(room,frame.messages,null,{deferRecall:true});refreshAutoRecentLogsToPending(room);}
     control?.assertActive?.();
     p.baselineAssistantId=latestId;p.latestUserId=frame.latestUserId;
@@ -74220,16 +75995,33 @@ const fullHistoryWanted=new Set();
     const cadenceRoom=firstTurnCarrier(frame)?{...room,autoCharacterDetection:false}:room;
     let active=filterItemsByInjectionCadence(cadenceRoom,safeMemoryItems(room,timelineNow(activePendingItems(projected))),cadenceTurn);
     if(p.awaitingItems&&active.length)p.awaitingItems=false;
-    if(!newId || !active.length){
-      carrierWriteAttempted=true;await restorePendingCarriers(room,p);
-      p.messageId='';p.verified=false;p.verifiedAt=0;p.observedHead='';p.awaitingCarrier=!newId;p.contextBlock='';delete p.previousCarrierCleanup;delete p.reroll;
+    // A new room can have an authorized greeting before its first persistent rule.
+    // Never bypass a turn limit, a manual stop, or a user-suppressed saved selection.
+    const localOnly=!!(newId&&sendReason&&!active.length&&p.awaitingItems&&!actuallyRemaining.length&&room.newChatAutoInjection==='started');
+    const dormant=async(target,localTurn=null)=>{
+      const localCleanIds=[target,target.previousCarrierCleanup].filter(x=>x?.localWish&&x.messageId).map(x=>String(x.messageId));
+      const localClearing=!!(target.localWish||target.previousCarrierCleanup?.localWish);
+      assertCarrierReadCurrent(target);
+      carrierWriteAttempted=true;
+      await restorePendingCarriers(room,target);
+      assertCarrierReadCurrent(target);
+      target.messageId='';target.verified=false;target.verifiedAt=0;target.observedHead='';target.awaitingCarrier=!newId;target.contextBlock='';
+      delete target.localWish;delete target.previousCarrierCleanup;delete target.reroll;delete target.cleanupCarrierMessageIds;
       const completed=!!newId&&!actuallyRemaining.length&&!p.awaitingItems&&reason!=='before-send'&&reason!=='before-reroll';
       if(completed)room.pending=null;
       await saveRoom(room);clearPendingBackup(room.chatId);
       scheduleMessageInjectionMagnifier(0);
       if(completed&&room.chatId===state.currentChatId)notifyInjectionEnded(room,'completed');
       if(reason==='start')notify(!newId?'이전 AI 답변이 없어 주입 대기 중입니다. 최신 AI에는 주입하지 않습니다.':'현재 활성 항목이 없습니다.','warn',6000);
-      return {active:active.length,waiting:!newId,cleared:completed,dormant:!completed&&!!newId};
+      return {active:active.length,waiting:!newId,cleared:completed,dormant:!completed&&!!newId,localTurn,localClearing,localCleanIds};
+    };
+    if(!newId||!active.length&&!localOnly)return await dormant(p);
+    const localQuery=reason==='before-reroll'?(recallFrom==='reroll'?recallUser:''):(control?.localQuery||'');
+    let localTurn=null;
+    if(localOnly){
+      localTurn=await WishLocal.prepare({room,reason,query:localQuery,frame,base:[],block:'',original:carrierRead.originalText,raw:carrierRead.rawText});
+      assertCarrierReadCurrent();
+      if(!localTurn?.items.length)return await dormant(p,localTurn);
     }
     // No cross-turn cache: reuse only this operation's immediate all-fit source read.
     // Long/ranked preparation, PATCH preflight, post-write verification and the final
@@ -74242,11 +76034,13 @@ const fullHistoryWanted=new Set();
     if(!original.trim())throw carrierSourceError({state:'empty',diagnostics:{stage:'주입 직전 원문 확인 · 본문 없음'}},'주입 직전 원문 확인');
     control?.assertActive?.();
     const sourceStamp=allFitSourceStamp(room);
+    if(localOnly&&raw!==carrierRead.rawText)throw Error('자동 준비 중 답변이 바뀌어 전송을 보류했습니다.');
     const verifiedWrite=async(text,expected=null)=>{
       // Persistence may yield to OFF/navigation. Validate the saved next state
       // at every actual PATCH (including retries), then again after read-back.
       const assertCurrent=()=>{
         assertCarrierReadCurrent(next);
+        localTurn?.check?.();
         if(ruleDeliverySource(room,next)!==ruleSource)throw Error('주입 확인 중 진행규칙이 변경되어 전송을 보류했습니다. 다음 확인 때 새 규칙으로 다시 준비합니다.');
       };
       assertCurrent();carrierWriteAttempted=true;let encoding='',observation;
@@ -74259,7 +76053,7 @@ const fullHistoryWanted=new Set();
     // go to each pick below, which adds them to its pool only over the byte budget (chooseAllFitItemsWithinBytes); rows a pick takes
     // from them join the pending items once sent, so the panel reads the sent text.
     const held=new Set(active.map(pendingItemIdentity)),removed=new Set(quickRemovedPendingItems(p).map(pendingItemIdentity)),standby=filterItemsByInjectionCadence(cadenceRoom,safeMemoryItems(room,(Array.isArray(p.recallPlan?.standby)?p.recallPlan.standby:[]).filter(i=>{const k=i&&pendingItemIdentity(i);return !!k&&!held.has(k)&&!removed.has(k);})),cadenceTurn);
-    assertRequiredRecallBudget(room,candidateItems,original);
+    if(!localOnly)assertRequiredRecallBudget(room,candidateItems,original);
     // 관련 후보는 앞 단계에서 이미 에리 의미검색과 선택적 AI 재검토를 마쳤습니다.
     // 최종 50k/45k 맞춤은 네트워크 없는 결정적 로컬 순서만 사용합니다.
     const prepared=p.recallPlan?.rankedKeys?{preferredKeys:p.recallPlan.rankedKeys,preferredKeysOver:p.recallPlan.rankedKeysOver,preferredMethod:p.recallPlan.method}:{};
@@ -74270,17 +76064,30 @@ const fullHistoryWanted=new Set();
     // stops nor changes what else is sent, and nothing is added. Without memos every read is today's.
     let reserve=rpMemoReserve(memo,candidateItems);
     if(reserve&&!refreshing&&requiredWholeOver(room,candidateItems,original,allFitLimit(room),APP.carrierByteBudget,false,reserve))reserve=null;
-    let selection=await chooseAllFitItemsWithinBytes(room,candidateItems,original,room.autoRecallContextText||'',{forceLocal:true,...prepared,wholeRequired:sendReason&&state.nameSceneByChatId.get(String(room.chatId))?sceneAdds(room):null,...(reserve?{reserve}:{}),...(standby.length?{standby}:{})},fitText);
+    let selection=localOnly?{items:[],method:"local",omitted:0}:await chooseAllFitItemsWithinBytes(room,candidateItems,original,room.autoRecallContextText||'',{forceLocal:true,...prepared,wholeRequired:sendReason&&state.nameSceneByChatId.get(String(room.chatId))?sceneAdds(room):null,...(reserve?{reserve}:{}),...(standby.length?{standby}:{})},fitText);
     if(room.pending!==p||allFitSourceStamp(room)!==sourceStamp||ruleDeliverySource(room,p)!==ruleSource)throw Error('선별 중 기억 또는 설정이 변경되어 재적용을 보류했습니다. 다음 확인 때 새 자료로 다시 계산합니다.');
     active=selection.items;
-    let memoSent=selection.reserved?memo:null,block=buildContextBlockFromItems(rpMemoAttach(active,memoSent),room),injected=buildInjectedMessage(original,block);
+    let memoSent=selection.reserved?memo:null,block=localOnly?'':buildContextBlockFromItems(rpMemoAttach(active,memoSent),room),injected=buildInjectedMessage(original,block);
     if(memoSent&&(injected.length>allFitLimit(room)||carrierBodyBytes(injected)>APP.carrierByteBudget)){memoSent=null;block=buildContextBlockFromItems(active,room);injected=buildInjectedMessage(original,block);}
     // 빈자리 채우기: the pick made with today's 연표 text, a fuller one where the text with the memos kept above stays within both limits.
-    let tlSent=null;{const f=timelineFill(active,memoSent,room,original,allFitLimit(room),APP.carrierByteBudget,tlKept);if(f)({block,injected,content:tlSent}=f);}
+    let tlSent=null;if(!localOnly){const f=timelineFill(active,memoSent,room,original,allFitLimit(room),APP.carrierByteBudget,tlKept);if(f)({block,injected,content:tlSent}=f);}
+    // Additional references get only the space left AFTER today's selection. Do not mutate the plan.
+    const plain={block,injected};
+    if(sendReason){
+      const base=rpMemoAttach(tlSent?active.map(i=>i.slotId==='__timeline'?{...i,content:tlSent}:i):active,memoSent);
+      if(!localOnly)localTurn=await WishLocal.prepare({room,reason,query:localQuery,frame,base,block,original,raw});
+      assertCarrierReadCurrent();
+      if(localTurn?.items.length){
+        localTurn.id=newId;
+        ({block,injected}=localTurn);
+      }
+    }
     if(injected.length>allFitLimit(room))throw new Error('이전 AI 원문과 주입 내용이 길이 한도를 넘습니다. 항목을 줄여 주세요.');
     if(carrierBodyBytes(injected)>APP.carrierByteBudget)throw carrierByteError('이전 AI 원문과 주입 내용이',carrierBodyBytes(injected),APP.carrierByteBudget,'항목을 줄여 주세요.');
     let next={...p,messageId:newId,originalText:original,contextBlock:block,items:p.items,injectedChars:block.length,originalChars:original.length,
       selection:{method:selection.method==='all-fit'&&prepared.preferredMethod?prepared.preferredMethod:selection.method,limit:selection.limit,fullTotal:p.recallPlan?.fullTotal??selection.fullTotal,omitted:Math.max(0,Number(p.recallPlan?.omitted)||0)+selection.omitted,error:selection.error,keys:active.map(pendingItemIdentity),...(selection.threadsOut?{threadsOut:true}:{}),...(selection.byteLimited||p.recallPlan?.byteLimited?{byteLimited:true}:{})},carrierChars:injected.length,carrierArmedAt:Date.now(),verified:false,awaitingCarrier:false};
+    if(localTurn?.items.length)next.localWish={scope:localTurn.sc.key,items:localTurn.items};
+    else delete next.localWish;
     if(carrierRead.fallback)next.carrierFallback=carrierRead.fallback;else delete next.carrierFallback;
     if(previousCarrier)next.previousCarrierCleanup=previousCarrier;
     else if(p.previousCarrierCleanup?.messageId)next.previousCarrierCleanup=structuredClone(p.previousCarrierCleanup);
@@ -74294,14 +76101,27 @@ const fullHistoryWanted=new Set();
       if(!finishHeart)finishHeart=WishHeart.inject(room);
       savePendingBackup(room.chatId,next);room.pending=next;await saveRoom(room);
       try{
-        patchVerification=await verifiedWrite(injected);
+        patchVerification=await verifiedWrite(injected,(next.localWish||p.localWish)?raw:null);
       }catch(error){
         // RP 메모: a server refusal (500, 413, the UTF-8 refit) of a write that carried them is an overflow — they leave first: the same
         // items without them go again at this write's own limits, with no notice, and the room keeps the text without them until the
         // next fresh build (the sent-copy sync below). Only a refusal of that write goes on to the step-down, which reads no reserve.
         // 빈자리 채우기: a write that carried the fuller 연표 is read the same way, one step before — 2.0.2's first write goes again
         // (today's 연표 text, the memos kept above), with no notice; only a refusal of that one goes on as 2.0.2's, below.
-        if(tlSent&&(isServerPatch500(error)||isServerPatch413(error)||error?.code==='WISH_CARRIER_UTF8_REFIT')){
+        if(next.localWish&&(isServerPatch500(error)||isServerPatch413(error)||error?.code==='WISH_CARRIER_UTF8_REFIT')){
+          localTurn.check();assertCarrierReadCurrent(next);
+          if(allFitSourceStamp(room)!==sourceStamp)throw Error('재시도 중 자료가 변경되었습니다.');
+          ({block,injected}=plain);
+          localTurn={sc:localTurn.sc,items:[],notes:[{why:'서버 용량 제한으로 보충 자료 제외'}]};
+          // verifyInjectedCarrier expects markers. An empty fallback needs a verified restoration instead.
+          if(!plain.block)return await dormant(next,localTurn);
+          next={...next,contextBlock:block,injectedChars:block.length,carrierChars:injected.length,carrierArmedAt:Date.now()};
+          delete next.localWish;
+          savePendingBackup(room.chatId,next);room.pending=next;await saveRoom(room);
+          try{patchVerification=await verifiedWrite(injected,typeof error?.serverText==='string'?error.serverText:raw);}
+          catch(again){if(typeof error?.serverText==='string'&&typeof again?.serverText!=='string')again.serverText=error.serverText;error=again;}
+        }
+        if(!patchVerification&&tlSent&&(isServerPatch500(error)||isServerPatch413(error)||error?.code==='WISH_CARRIER_UTF8_REFIT')){
           if(room.pending!==next||allFitSourceStamp(room)!==sourceStamp)throw Error('서버 재시도 준비 중 기억 또는 설정이 변경되어 재적용을 보류했습니다.');
           tlSent=null;const nowBlock=buildContextBlockFromItems(rpMemoAttach(active,memoSent),room),nowText=buildInjectedMessage(original,nowBlock);
           if(nowText.length<=allFitLimit(room)&&carrierBodyBytes(nowText)<=APP.carrierByteBudget){
@@ -74395,7 +76215,7 @@ const fullHistoryWanted=new Set();
     savePendingBackup(room.chatId,next);await saveRoom(room);sanitizeRenderedContextSoon();
     scheduleMessageInjectionMagnifier(40);
     if(reason==='start')notify(latestId===newId?'AI 시작 메시지에 주입 확인됨 · 첫 답변부터 적용':'이전 AI에 주입 확인됨 · 최신 AI 제외 · USER 기준 유지','success',6000);
-    return {active:active.length,cleared:false,unchanged:raw===injected,sourceFrontier:{latestId,latestUserId:String(frame.latestUserId||''),canonicalId:String(messageIdOf(frame.carrier||firstTurnCarrier(frame))||''),selectedId:newId,headKey:headSignature}};
+    return {active:active.length,cleared:false,unchanged:raw===injected,localTurn,localClearing:!!(p.localWish||p.previousCarrierCleanup?.localWish),sourceFrontier:{latestId,latestUserId:String(frame.latestUserId||''),canonicalId:String(messageIdOf(frame.carrier||firstTurnCarrier(frame))||''),selectedId:newId,headKey:headSignature,wire:injected}};
   
     }catch(error){if(carrierWriteAttempted&&error&&typeof error==="object"&&error.rpcmCarrierNeedsRollback===undefined)error.rpcmCarrierNeedsRollback=true;throw error;}
     finally{finishHeart?.();}
@@ -74440,6 +76260,7 @@ const fullHistoryWanted=new Set();
     for(const item of items){item.turnStartUserId=frame.latestUserId;item.usedTurns=0;}
     try{await saveRoom(room,control?.assertActive);}
     catch(error){if(room.pending===pending)room.pending=null;if(room.newChatAutoInjection==='started')room.newChatAutoInjection=decision;throw error;}
+    void WishLocal.prefetch(room);
     // Prepare a fresh greeting immediately through the normal verified carrier path.
     // Automatic start uses local-only polling selection; missing material/greetings
     // still wait for the existing send/recovery path without a second setup block.
@@ -74448,7 +76269,11 @@ const fullHistoryWanted=new Set();
   }
 
   function restorePending(room, reason = 'manual') {
-    if(reason==='manual')WishNewChatInjection.cancel(room);
+    if(reason==='manual'){
+      if(room?.pending)room.pending.localStopped=true;
+      if(room===state.currentRoom)WishLocal.resetPool();
+      WishNewChatInjection.cancel(room);
+    }
     const execute=()=>withCarrierOperation(room,async()=>{
       try{return await restorePendingUnlocked(room,reason);}
       catch(error){if(room.pending){recordPendingSyncError(room,error);room.pending.lastSyncError=`주입 해제 실패: ${String(error?.message||error)}`;await saveRoom(room).catch(()=>{});renderModalIfOpen();}throw error;}
@@ -75533,6 +77358,7 @@ function v2EvidenceQuote(r){
     } catch (_) {}
     failedDraftEntry={rid:String(apiChatId),until:Date.now()+15000};try{restorePendingDraft();}catch(e){console.warn('[Wish] 보관 입력문 복원 실패',e);}
     WSUITE.suite?.adopt(room,state.db);
+    if(room.pending)void WishLocal.prefetch(room);
     void WishNewChatInjection.start(room).catch(e=>console.warn('[Wish] 새 방 자동 주입 시작을 다음 확인 때 재시도합니다.',e));
     void U3.resumeDraft(room,'room-entered').catch(e=>console.warn('[Wish] 임시 정리 이어가기 확인 실패',e));
     const pendingLoreRetry=automaticLoreTimers.get(automaticLoreTimerKey(room));
@@ -75552,6 +77378,7 @@ function v2EvidenceQuote(r){
     const roomKey = apiChatId ? getRoomScopeKey(apiChatId, href) : null;
     if (href !== state.lastUrl || roomKey !== state.currentChatId) {
       if (state.roomLoadFailure?.roomKey === roomKey && Date.now()-state.roomLoadFailure.at < 5000) return;
+      WishLocal.resetPool();
       state.lastUrl = href;
       closeQuickInjectionPanel({ cancelQueued:true });
       await ensureCurrentRoom(apiChatId, true);
@@ -76631,18 +78458,20 @@ async reanalyzeLatest(rid){
       assertActive();await waitForWishOperation(Promise.resolve(WSUITE.suite?.prepare(currentRoom)),controller.signal);assertActive();
       WishDisplayDrain.cancel(rid);
       let preparedCarrier=null;
+      if(!replay&&currentRoom?.pending)void WishLocal.prefetch(currentRoom);
       if(!replay&&currentRoom?.pending){
         overrideUsedAt=Number(currentRoom.pending.cognitionOverrides?.usedAt||0);
         {const p=currentRoom.pending;stickyBefore={armedAt:Number(p.armedAt||0),session:Number(p.sessionStartedAt||0),sticky:p.cognitionSticky&&{...p.cognitionSticky},send:p.cognitionStickySend&&{...p.cognitionStickySend},branches:p.recallBranchesSend&&[...p.recallBranchesSend]};}
         const notice=createSendPreparationNotice(currentRoom,()=>!controller.signal.aborted&&rid===currentChat()&&sendRoute===state.routeEpoch&&sendRestore===localRestoreEpoch&&currentRoom===state.currentRoom);
         let prepared;
-        try{prepared=await waitForWishOperation(withCarrierOperation(currentRoom,()=>{assertActive();return reconcileStableCarrier(currentRoom,parsed.event==='send'?'before-send':'before-reroll',null,{assertActive,onProgress:notice.stage});},{signal:controller.signal}),controller.signal);assertActive();}
+        try{prepared=await waitForWishOperation(withCarrierOperation(currentRoom,()=>{assertActive();return reconcileStableCarrier(currentRoom,parsed.event==='send'?'before-send':'before-reroll',null,{assertActive,localQuery:typeof text==='string'?text.slice(-12000):'',onProgress:notice.stage});},{signal:controller.signal}),controller.signal);assertActive();}
         finally{notice.stop(prepared);}
         preparedCarrier=prepared;
         if(prepared?.deferred)throw new Error(prepared.trailingUser?'서버의 마지막 메시지가 답 없는 USER입니다. 다른 기기·탭에서 생성 중이 아니라면 크랙 화면에서 그 USER 메시지를 삭제하거나 크랙의 재시도 기능을 쓴 뒤 다시 보내 주세요. 보내기를 다시 누르면 서버 상태를 새로 확인합니다.':'서버에서 이전 생성 상태를 확인 중입니다. 잠시 뒤 다시 보내 주세요.');
         // The full history could not be read: the injection already on the server stays as it is and this message is sent;
         // the failure is recorded as the periodic check records it.
         if(prepared?.readFailed){
+          if(currentRoom.pending?.localWish)throw Error('이전 임시 자료를 확인할 수 없어 전송을 보류합니다. 서버 재검증 후 다시 시도해 주세요.');
           recordPendingSyncError(currentRoom,prepared.readFailed);
           // This turn's injection did not reach the server, so this send does not use up 인지 골라서's one-time choice or its full
           // sends: put them back as a send that never went out does (same injection = same armedAt and session).
@@ -76654,6 +78483,16 @@ async reanalyzeLatest(rid){
           if(restoreSave)void saveRoom(currentRoom).catch(e=>console.warn('[Wish] 인지 전송 표시 복구 저장 실패',e));
         }
       }
+      if(replay&&currentRoom?.pending?.localWish)throw Error('로컬 임시 자료가 남아 있습니다. 위시에서 서버 재검증 후 다시 시도해 주세요.');
+      if(currentRoom?.pending?.previousCarrierCleanup?.localWish)throw Error('이전 임시 자료를 정리한 후 다시 보내 주세요.');
+      const locked=!!(preparedCarrier?.localTurn||preparedCarrier?.localClearing);
+      const readyDraft=async()=>{
+        await waitForWishOperation(U3.waitForPublication(currentRoom),controller.signal);assertActive();
+        await waitForWishOperation(U3.assertDraftReady(currentRoom),controller.signal);assertActive();
+      };
+      if(locked)await readyDraft();
+      const dispatchPrepared=async()=>{
+      assertActive();
       // 주입·재전송이 없는 방의 기준점은 자동 정리의 생성 추적용입니다. 읽지 못하면 자동 정리가 없는 방과 같이 추적 없이 보냅니다.
       const untrackedOk=!replay&&!!currentRoom&&!currentRoom.pending&&isAiAutomationReady();let untracked=false;
       let baselineFrame=null;
@@ -76670,7 +78509,8 @@ async reanalyzeLatest(rid){
         }
       }
       if(untrackedOk&&(baselineFrame?.trailingUser||isAssistantGenerationPending(baselineFrame?.latest)))untracked=true;
-      await waitForWishOperation(U3.waitForPublication(currentRoom),controller.signal);assertActive();await waitForWishOperation(U3.assertDraftReady(currentRoom),controller.signal);assertActive();
+      if(!locked)await readyDraft();
+      if(preparedCarrier?.localTurn?.items.length)WishLocal.frontier(preparedCarrier.localTurn,baselineFrame);
       if(!untracked&&!replay)assertPreparedCarrierFrontier(preparedCarrier,baselineFrame);
       if(!untracked&&!replay&&(baselineFrame.trailingUser||isAssistantGenerationPending(baselineFrame.latest)))throw new Error('서버의 마지막 메시지가 답 없는 USER입니다. 다른 기기·탭에서 생성 중이 아니라면 크랙 화면에서 그 USER 메시지를 삭제하거나 크랙의 재시도 기능을 쓴 뒤 다시 보내 주세요. 보내기를 다시 누르면 서버 상태를 새로 확인합니다.');
       if(rid!==currentChat()||sendRoute!==state.routeEpoch||sendRestore!==localRestoreEpoch||currentRoom!==state.currentRoom)throw Error('방 전환으로 전송을 취소했습니다.');
@@ -76689,10 +78529,14 @@ async reanalyzeLatest(rid){
       generationGates.set(rid,gate);scheduleRecovery(APP.activePollMs);
       // Mark the send only after the native call returns; a throwing send must still restore the manual-choice mark.
       try{previousSend.call(socket,data);sendAttempted=true;}catch(error){deleteGenerationGateIfCurrent(rid,gate);throw error;}
+      try{WishLocal.record(preparedCarrier?.localTurn);}catch{}
       gate.sentAt=Date.now();if(parsed.event==='send'&&typeof text==='string')gate.draft=text;
       if(parsed.event==='reroll')WishHistory.expire(rid);
       // Do not add storage latency to the actual WebSocket send.
       if(currentRoom&&unstartedRooms.has(currentRoom))void saveRoom(currentRoom).catch(e=>console.warn('[Wish] 첫 전송 방 저장 실패',e));
+      };
+      if(locked)await withRoomExclusive(rid,dispatchPrepared,{signal:controller.signal});
+      else await dispatchPrepared();
       }finally{clearTimeout(deadline);}
     }).catch(error=>{
   if(replay)ExternalReplay.finish(rid,replay.token,'send-failed');
@@ -78077,7 +79921,7 @@ const WishHeart=(()=>{
     }
     if(pending?.lastSyncError)return ['주입오류'];
     if(U3.cleanupHeld(room))return ['정리보류'];
-    if(pending)return [pending.verified&&!pending.awaitingItems&&!pending.awaitingCarrier?'주입완료':'주입대기'];
+    if(pending)return [pending.verified&&(!pending.awaitingItems||pending.localWish?.items?.length)&&!pending.awaitingCarrier?'주입완료':'주입대기'];
     return ['대기'];
   };
   function paint(){
@@ -78544,7 +80388,7 @@ function vCheck(){
     const fresh=V.fresh?.show?`<section class="m3-panel m3-focus" data-key="home-fresh"><b>${esc(V.fresh.title||'새 방 시작 설정')}</b><p>${esc(V.fresh.desc||'')}</p>${btn('나중에','freshSkip',{cls:'quiet mini'})}${btn('적용','freshApply',{cls:'mini'})}</section>`:'';
     const deliveryNotice=I.error?`<p class="m3-memory-note m3-attention-status">${I.authWaiting?'⚠️ 사이트 로그인 확인 후 하단의 서버 재검증을 눌러 주세요.':I.serverWaiting?'⚠️ 크랙 서버 응답을 기다리고 있어요. 저장된 기억은 유지되며, 정상 응답 후 전달 상태를 다시 확인합니다.':I.verified?'⚠️ 기존 기억의 서버 저장은 확인됐지만 최근 갱신에 오류가 있어요. 실패 기록을 확인한 뒤 서버 재검증을 눌러 주세요.':'⚠️ 기억 전달 확인이 필요해요. 하단의 서버 재검증에서 다시 확인할 수 있습니다.'}</p>`:'';
     return pageHead('홈')+fresh+(isManualAiProvider()?manualJobPanel():'')+(!ready?`<section class="m3-panel m3-onboarding" data-key="first-connection"><b>처음 연결하기</b><p class="m3-muted">API와 모델을 연결한 뒤 자동 정리할 항목과 주기를 골라 주세요.</p><div class="m3-card-actions">${btn('API 연결','unifiedRoute',{arg:'ai:connection',cls:'mini',icon:'key'})}${btn('자동 정리 설정','unifiedRoute',{arg:'ai:automation',cls:'mini',icon:'clock'})}</div></section>`:'')+
-      `<section class="m3-panel m3-home-status" data-key="home-status"><div class="m3-row m3-sp"><b class="${status.includes('확인 필요')?'m3-attention-status':''}">${esc(warningStatusText(status))}</b><span class="m3-tag ${I.verified?'ok':''}">${fmt(I.total)} / ${fmt(I.max||APP.carrierSafeChars)}자</span></div>${capMeter()}${deliveryNotice}<div class="m3-card-actions">${homeDeliveryToggle()}</div>${homeDeliveryDetails()}</section>`+
+      `<section class="m3-panel m3-home-status" data-key="home-status"><div class="m3-row m3-sp"><b class="${status.includes('확인 필요')?'m3-attention-status':''}">${esc(warningStatusText(status))}</b><span class="m3-tag ${I.verified?'ok':''}">${fmt(I.total)} / ${fmt(I.max||APP.carrierSafeChars)}자</span></div>${capMeter()}${deliveryNotice}<div class="m3-card-actions">${homeDeliveryToggle()}<button type="button" class="m3-btn quiet mini" data-act="localRP">기억 도우미 · 서재</button></div>${homeDeliveryDetails()}</section>`+
       homeMemoryCard(u,s,isSuite,ready)+chuReviewCard()+unifiedHomeCards()+
       fold('first-steps','메뉴 사용 안내',`<dl class="m3-menu-guide"><dt>기억·자료</dt><dd>현재상태, 날짜별 기억, 자료집과 진행 규칙</dd><dt>인물</dt><dd>인물 설정, 인지, 호칭과 관계</dd><dt>AI·자동화</dt><dd>API 연결, 자동 정리, 응답 교정과 사용 기록</dd><dt>설정</dt><dd>화면, 백업·복원과 재구축</dd></dl>`);
   }
@@ -80878,6 +82722,7 @@ helperExample:arg=>{const [id,question]=arg.split('|'),d=findDlg(id);if(d?.sessi
 helperSearch:id=>{closeSheet(id,true);return WishMemoryHelper.open(S.search);},
 diagnosticFilter:a=>{S.diagnosticFilter=['all','error','warn'].includes(a)?a:'all';},
 homeDetails:toggleHomeDeliveryDetails,
+localRP:()=>WishLocal.open(),
 memoryGroup:a=>unifiedNavigate('memory',a==='reference'?'lorePacks':a==='rules'?'extra':S.mem),
 aiSub:a=>unifiedNavigate('ai',a),
 unifiedRoute:a=>unifiedNavigate(...a.split(':')),
@@ -81425,6 +83270,7 @@ const WUI_FIELD_MAP={
  'lore.enabled':'lore-enabled','lore.sem':'lore-semantic','lore.max':'lore-max','lore.dens':'lore-density','lore.auto.enabled':'lore-auto-enabled','lore.auto.interval':'lore-auto-interval','lore.auto.read':'lore-auto-read'};
 
 function WUIInjectionView(room, candidates) {
+ if(room.pending?.localWish?.items?.length)candidates=[...candidates,...room.pending.localWish.items];
  const projection=SecondaryRebuild.projector(room);
  const pending=room.pending, active=safeMemoryItems(room,candidates).map(projection.item).filter(i=>String(i.content||'').trim());
  const groups={}, keys=new Set(active.map(pendingItemIdentity));
@@ -88389,7 +90235,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.136',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.138',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});

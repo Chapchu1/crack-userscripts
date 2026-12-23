@@ -17,6 +17,12 @@ node tests/design/mobile-scroll.cjs
 node tests/design/mobile-draft.cjs
 node tests/design/wish-keyboard.cjs
 node tests/design/wish-typing.cjs
+node tests/design/wish-local.cjs
+node tests/design/wish-local-modules.cjs
+node tests/design/wish-local-send.cjs
+node tests/design/wish-local-ui.cjs
+node tests/design/wish-auto.cjs
+node tests/design/wish-auto-send.cjs
 node tests/design/model-modes.cjs
 node tests/design/model-drawer.cjs
 node tests/design/model-motion.cjs
