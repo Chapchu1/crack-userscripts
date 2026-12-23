@@ -9,7 +9,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
 | Crack Mobile Utility · 모바일 유틸 | 4.18.21 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.139 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.140 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -17,6 +17,12 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 23일 위시 RP 0.5.140 화면과 자동 플레이
+
+- 기억 도우미, 서재, 책장, 관계도에 위시의 라이트·다크·자동 모드와 사용자 색상이 적용됩니다. 본문 읽기용으로 고른 종이색 등은 그대로 유지됩니다.
+- 새 방과 주입 중인 방은 설정창을 열지 않아도 관련 자료를 준비합니다. 위시 주입이나 자료별 조회를 꺼 둔 선택을 유지합니다. 공개 위키 조회가 늦어도 채팅부터 보내고, 연결된 하위 문서 하나가 삭제됐을 때는 나머지 문서의 판본을 다시 확인합니다.
+- **홈 → 방 서재 → 최근 대화**에서 주입과 보충이 켜진 방의 최근 대화를 이 탭에서 읽습니다. 기기 보관과 전체 수집은 별도 선택입니다. [자동 동작과 시험 범위](tests/design/wish-connected.md)
 
 ## 2026년 12월 23일 위시 RP 0.5.139 기억 도우미와 서재
 

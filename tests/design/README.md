@@ -23,6 +23,10 @@ node tests/design/wish-local-send.cjs
 node tests/design/wish-local-ui.cjs
 node tests/design/wish-auto.cjs
 node tests/design/wish-auto-send.cjs
+node tests/design/wish-play.cjs
+node tests/design/wish-session.cjs
+node tests/design/wish-wiki-mobile.cjs
+node tests/design/wish-theme.cjs
 node tests/design/wish-hub.cjs
 node tests/design/wish-network.cjs
 node tests/design/wish-shelf.cjs
