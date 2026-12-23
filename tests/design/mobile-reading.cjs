@@ -96,6 +96,21 @@ async function tail(b, reverse) {
                 document.querySelector('#footer').getBoundingClientRect().bottom;
         }, reverse);
         assert.ok(footerGap >= 4 && footerGap < 48, 'keep controls after the last group reachable');
+        const switchGap = await p.evaluate(async () => {
+            const footer = document.querySelector('#footer');
+            footer.outerHTML = '<div style="display:contents"><div id="opt" tabindex="0" role="switch" style="height:130px"></div></div>';
+            await new Promise(r => setTimeout(r, 200));
+            jump();
+            await new Promise(r => setTimeout(r, 200));
+            return document.querySelector('#compose').getBoundingClientRect().top -
+                document.querySelector('#opt').getBoundingClientRect().bottom;
+        });
+        assert.ok(switchGap >= 4 && switchGap < 48, 'keep a switch inside a boxless footer reachable');
+        await p.evaluate(() => {
+            document.querySelector('#sc').setAttribute('data-virtuoso-scroller', 'true');
+            freeScroll(0); jump();
+        });
+        assert.ok((await measure(p)).remaining < 2, 'preserve space for unmounted virtual items');
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
@@ -164,6 +179,141 @@ async function jumps(b) {
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
+// Edge Back keeps the editor focused. The native list can reserve space
+// inside a reply, next to it or in the stack, even when the viewport shrinks.
+async function cycles(b) {
+    const p = await chat(b, { reverse: true });
+    try {
+        await p.evaluate(() => {
+            Object.defineProperty(navigator, 'virtualKeyboard', { value: Object.assign(new EventTarget(), {
+                overlaysContent: false, boundingRect: new DOMRect(0, 406, 411, 353)
+            }) });
+            const edit = document.createElement('div');
+            edit.contentEditable = 'true';
+            edit.className = '__chat_input_textarea ProseMirror';
+            edit.textContent = '남겨 둔 초안';
+            edit.style.height = '40px';
+            document.querySelector('#compose textarea').replaceWith(edit);
+            const sc = document.querySelector('#sc'), list = sc.firstElementChild;
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display:flex;flex-direction:column;min-height:100%';
+            sc.prepend(wrap);
+            wrap.append(list, document.querySelector('#compose').parentElement);
+            window.lastGap = () => {
+                const row = document.querySelector('#latest');
+                const parts = [...row.children].filter(el => el.id !== 'reserve');
+                const edge = Math.min(sc.getBoundingClientRect().bottom, document.querySelector('#compose').getBoundingClientRect().top);
+                return Math.round(edge - Math.max(...parts.map(el => el.getBoundingClientRect().bottom)));
+            };
+        });
+        const resize = h => p.evaluate(height => {
+            visualViewport.height = height;
+            visualViewport.dispatchEvent(new Event('resize'));
+        }, h);
+        const swipe = async () => {
+            await p.mouse.move(142, 100);
+            await p.mouse.wheel(0, 1450);
+            await p.waitForTimeout(270);
+            return p.evaluate(() => lastGap());
+        };
+        const gaps = [];
+        const input = p.locator('#compose .ProseMirror');
+        for (const layout of ['plain', 'inside', 'outside']) {
+            await p.evaluate(kind => {
+                const row = document.querySelector('#latest');
+                if (kind === 'inside') {
+                    row.insertAdjacentHTML('beforeend', '<div id="reserve"><div style="height:280px"></div></div>');
+                } else if (kind === 'outside') {
+                    row.before(document.querySelector('#reserve'));
+                    document.querySelector('main').append(document.querySelector('#compose').parentElement);
+                }
+                freeScroll(0);
+                jump();
+            }, layout);
+            await p.waitForTimeout(400);
+            await input.tap();
+            await resize(405.33);
+            await p.waitForTimeout(750);
+            assert.equal(await p.locator('[data-cmu-keyboard-transcript]').count(), 1);
+            const open = await swipe();
+            if (layout === 'plain') {
+                const touch = await p.context().newCDPSession(p);
+                for (const [i, y] of [20, 40, 65, 90, 120, 150].entries()) {
+                    await touch.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart',
+                        touchPoints: [{ x: 140, y }] });
+                    await p.waitForTimeout(40);
+                }
+                await p.waitForTimeout(140);
+                await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                const selected = await measure(p, 840);
+                assert.ok((await p.evaluate(() => lastGap())) < -55, 'swipe into history with the keyboard open');
+                await p.evaluate(() => jump());
+                assert.ok(Math.abs((await measure(p)).y - selected.y) < 2,
+                    'a cached native bottom jump cannot override a swipe with the keyboard open');
+                await swipe();
+                // A response arrives without unmounting the previous group.
+                await p.evaluate(() => {
+                    const old = document.querySelector('#latest');
+                    old.id = 'prior';
+                    old.insertAdjacentHTML('beforebegin', '<div id="latest" data-message-group-id="acb123abcdefabcdefabcdef">' +
+                        '<div class="wrtn-markdown"><p>새 답변</p></div><div><button>수정</button></div>' +
+                        '<div id="reserve" style="height:262px"></div></div>');
+                });
+                await p.waitForTimeout(250);
+                const next = await swipe();
+                assert.ok(next >= -1 && next < 48, 'a new answer must replace the previous endpoint ' + next);
+                await p.evaluate(() => document.querySelector('#reserve').remove());
+            }
+            await resize(759);
+            await p.waitForTimeout(620);
+            const closed = await swipe();
+            await p.waitForTimeout(650);
+            gaps.push({ layout, open, closed, settled: await p.evaluate(() => lastGap()) });
+            assert.ok(await input.evaluate(el => document.activeElement === el && el.textContent === '남겨 둔 초안'));
+            assert.equal(await p.locator('[data-cmu-keyboard-transcript],[data-cmu-reading-lift]').count(), 0);
+        }
+        console.log({ gaps });
+        for (const { layout, open, closed, settled } of gaps) {
+            assert.ok(open >= -1 && open < 48, layout + ': excess space with keyboard open ' + open);
+            assert.ok(closed >= 4 && closed < 48, layout + ': excess space after Back ' + closed);
+            assert.ok(Math.abs(settled - closed) <= 1, layout + ': no late scroll after Back');
+        }
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+async function toolbarBack(b) {
+    const p = await chat(b);
+    try {
+        await p.evaluate(() => {
+            document.querySelector('#compose').parentElement.style.paddingBottom = '10px';
+            freeScroll(); jump();
+        });
+        const resize = height => p.evaluate(h => {
+            visualViewport.height = h;
+            visualViewport.dispatchEvent(new Event('resize'));
+        }, height);
+        await p.locator('#compose textarea').tap();
+        await resize(405);
+        const open = await measure(p, 750);
+        assert.ok(parseFloat(open.lift) > 300);
+        await p.mouse.move(150, 130);
+        await p.mouse.wheel(0, -460);
+        const chosen = await measure(p, 450);
+        // The toolbar changes the layout independently of visualViewport.
+        await p.evaluate(() => {
+            document.querySelector('main').style.height = document.querySelector('#sc').style.height = '661px';
+        });
+        await resize(759);
+        const closed = await measure(p, 1350);
+        await p.mouse.wheel(0, 1600);
+        const end = await measure(p, 300);
+        console.log({ chosen, closed, end });
+        assert.equal(closed.lift, '', 'a released lift must not survive Back');
+        assert.ok(Math.abs(chosen.y - closed.y) < 2, 'keep manual reading after the toolbar changes');
+        assert.ok(end.gap >= 4 && end.gap < 48, 'no residual space on the next swipe');
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
 async function back(b) {
     const p = await chat(b, { native: true });
     try {
@@ -191,7 +341,7 @@ async function back(b) {
 (async () => {
     const b = await browser();
     try {
-        const results = await Promise.allSettled([tail(b, false), tail(b, true), jumps(b), back(b)]);
+        const results = await Promise.allSettled([tail(b, false), tail(b, true), jumps(b), back(b), cycles(b), toolbarBack(b)]);
         for (const r of results) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
     } finally { await b.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
