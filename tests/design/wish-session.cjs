@@ -26,6 +26,8 @@ async function check(b){
     await p.evaluate(()=>probe.L.open(3));
     const dlg=p.locator('#wish-local-rp'),preview=dlg.locator('.session-read');
     await preview.locator('summary').first().tap();
+    // The native details toggle handler paints the rows asynchronously.
+    await preview.locator('article').first().waitFor();
     assert.match(await preview.innerText(),/도서관 앞에서/);
     assert.equal(await p.evaluate(()=>probe.book()),null);
     if(process.env.AD_SCREENSHOTS)await p.screenshot({path:process.env.AD_SCREENSHOTS+'/wish-411-recent.png',scale:'css'});

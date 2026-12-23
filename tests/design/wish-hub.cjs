@@ -30,13 +30,16 @@ async function test(b,story){
   await open(2);await pop.getByText('선별 미리보기').waitFor();
   await overflow(pop.locator('.tabs'));await close();
   if(!story){
-    await p.evaluate(async()=>{
+    await p.evaluate(async R=>{
       const {L}=hub,sc=await L.scope(rp.state.currentRoom);
       const m={role:'assistant',content:'안녕'.repeat(420),raw:{finish_reason:'length'}};
       hub.sc=sc;hub.m=m;
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>hub.copied=t}});
-      L.noteCut(sc,[m]);
-    });
+      // The simulated response must supersede the empty page-load fixture,
+      // whose delayed observer could otherwise clear this cutoff while tapping.
+      window.fetch=async()=>{throw Error('offline');};
+      L.observe(L.ticket(R),[m]);
+    },R);
     await home.getByText(/잘림 신호 840자/).waitFor();
     await open(2);await pop.getByRole('button',{name:'이어서 쓰기 요청문 복사'}).tap();
     assert.match(await p.evaluate(()=>hub.copied),/^\[OOC/);
