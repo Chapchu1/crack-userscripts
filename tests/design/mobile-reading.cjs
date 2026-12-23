@@ -329,13 +329,21 @@ async function edgeTail(b, edge) {
         const input = p.locator('#compose textarea');
         const client = await p.context().newCDPSession(p);
         const swipe = async (from, to) => {
+            await p.evaluate(() => {
+                window.lastMotion = performance.now();
+                window.trackMotion ||= () => { window.lastMotion = performance.now(); };
+                document.querySelector('#sc').addEventListener('scroll', window.trackMotion);
+            });
             for (let i = 0; i <= 5; i++) {
                 await client.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart',
                     touchPoints: [{ x: 130, y: from + (to - from) * i / 5 }] });
                 await p.waitForTimeout(20);
             }
             await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-            await p.waitForTimeout(390);
+            // A full fling can last longer than 390 ms. Check the actual
+            // resting position, and fail if the list never stops moving.
+            await p.evaluate(() => { window.lastMotion = performance.now(); });
+            await p.waitForFunction(() => performance.now() - lastMotion >= 250, null, {timeout:2500});
         };
         const gap = () => p.evaluate(() => {
             const bar = document.querySelector('#igx-live-popup').getBoundingClientRect();
@@ -372,6 +380,63 @@ async function edgeTail(b, edge) {
         }), 'the last action must be usable');
         await swipe(60, 355);
         assert.ok(await gap() < -90, 'free to swipe away from the end');
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+// Final gaps alone miss repeated corrections during a single Edge fling.
+// Simulate successive native compositor positions plus a resizing loading row.
+async function edgeFling(b, edge) {
+    const p = await chat(b, { reverse: true, edge });
+    try {
+        await p.evaluate(() => {
+            freeScroll(0);
+            const row = document.querySelector('#latest');
+            row.insertAdjacentHTML('beforeend', '<div role="progressbar" style="height:38px">답변 생성 중</div>');
+            jump();
+        });
+        const start = await measure(p, 300);
+        const trace = await p.evaluate(async () => {
+            const sc = document.querySelector('#sc'), row = document.querySelector('#latest');
+            const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+            const touch = (type, clientY) => row.dispatchEvent(Object.assign(new Event(type, {bubbles:true}),
+                { touches: clientY == null ? [] : [{clientY}] }));
+            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            const base = sc.scrollTop, steps = [];
+            reader.beginOutput();
+            touch('touchstart', 460);
+            for (let i = 0; i < 16; i++) {
+                if (i < 6) touch('touchmove', 425 - 35 * i);
+                if (i === 6) touch('touchend');
+                if (i === 4) row.lastElementChild.style.height = '48px';
+                native.set.call(sc, base + 18 + 8 * i);
+                await frame();
+                steps.push(Math.round(sc.scrollTop - base));
+            }
+            return steps;
+        });
+        const after = await measure(p, 350);
+        console.log({edge, trace, end:after.y - start.y});
+        assert.ok(trace.every((n, i) => n >= 17 + 8 * i), 'no snap back during drag or inertia');
+        assert.ok(Math.abs(after.gap - start.gap) <= 2, 'settle to the updated last row');
+        assert.ok(Math.abs((await measure(p, 250)).y - after.y) < 1, 'stationary after settling');
+        if (edge === 'nested') {
+            const positions = await p.evaluate(async () => {
+                const sc = document.querySelector('#sc'), row = document.querySelector('#latest');
+                const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+                const offsets = [];
+                for (let i = 0; i < 5; i++) {
+                    row.dispatchEvent(new WheelEvent('wheel', {deltaY:30,bubbles:true}));
+                    native.set.call(sc, sc.scrollTop + 30);
+                    sc.dispatchEvent(new Event('scrollend'));
+                    await new Promise(resolve => setTimeout(resolve, 85));
+                    offsets.push(sc.scrollTop);
+                }
+                return offsets;
+            });
+            assert.ok(positions.every((y,i) => y > (positions[i-1] ?? after.y) + 20),
+                'scrollend between wheel pulses must not cause a correction ' + positions);
+            assert.ok(Math.abs((await measure(p, 300)).y - after.y) < 2);
+        }
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
@@ -435,6 +500,8 @@ async function back(b) {
 (async () => {
     const b = await browser();
     try {
+        const motion = await Promise.allSettled(['nested', 'reverse'].map(edge => edgeFling(b, edge)));
+        for (const r of motion) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
         const results = await Promise.allSettled([tail(b, false), tail(b, true), jumps(b), back(b), cycles(b), toolbarBack(b)]);
         for (const r of results) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
         for (const cases of [['nested', 'arrow', 'wrapper', 'hidden'], ['transform', 'reverse', 'sticky', 'solo']]) {

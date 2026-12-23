@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.142
+// @version      0.5.143
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.143 · 로그인 대기와 상태창 인물별 거주지 교정 */
 /* 0.5.142 · 기억·자료 화면의 서재 바로가기와 메뉴 통일 */
 /* 0.5.141 · 보류된 검증 묶음 자동 재확인 및 확인된 임시 변경 복원 */
 /* 0.5.140 · 위시 테마 연동, 최근 대화 및 자동 조회 개선 */
@@ -867,7 +868,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.142'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.143'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -1637,6 +1638,33 @@ function restoreWrittenSetting(key,previous,attempted) {
 }
 
 // Shared read backoff only: no timers, response cache, or replay of writes.
+  function readCrackAccessToken(forRequest=true){
+    let cookie='';try{cookie=document.cookie||'';}catch{}
+    const candidates=[],seen=new Set();
+    for(const part of cookie.split(';')){
+      const m=part.trim().match(/^access_token=(.*)$/);if(!m)continue;
+      let value;try{value=decodeURIComponent(m[1]).trim();}catch{continue;}
+      if(!value||/^(?:null|undefined)$/i.test(value)||/[\s\r\n]/.test(value)||seen.has(value))continue;
+      seen.add(value);let exp=0,iat=0;
+      // Use expiry only to defer a request. Access is always decided by the site.
+      try{const payload=value.split('.')[1];if(payload){const claims=JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/')));exp=Number(claims.exp)||0;iat=Number(claims.iat)||0;}}catch{}
+      candidates.push({value,exp,iat,index:candidates.length});
+    }
+    const now=Date.now()/1000;
+    candidates.sort((a,b)=>Number(!!a.exp&&a.exp<=now)-Number(!!b.exp&&b.exp<=now)||b.iat-a.iat||a.index-b.index);
+    const best=candidates[0];
+    if(forRequest&&best?.exp>0&&best.exp<=now)return '';
+    return best?.value||'';
+  }
+
+  function isCrackAuthError(error){
+    const code=String(error?.code||''),message=String(error?.message||error||'');
+    return /^CRACK_AUTH_/.test(code)||/사이트 로그인 확인 대기|로그인 토큰을 찾지 못했습니다|크랙 로그인 정보를 읽지 못했습니다/.test(message);
+  }
+  function crackAccessDenied(error){
+    return isCrackAuthError(error)||error?.code==='CRACK_SECURITY_CHALLENGE'||!!error?.diagnostic?.challenge||
+      [401,403].includes(Number(error?.httpStatus||error?.diagnostic?.httpStatus));
+  }
 WSUITE.crackTransport=(()=>{
   const states=new Map(),delays=[30000,60000,120000,300000];let sequence=0;
   const transient=status=>[429,500,502,503,504,529].includes(Number(status));
@@ -3589,8 +3617,7 @@ This requirement controls coverage only. It must not change or add any output fo
     }
 
     function getToken() {
-        const m = document.cookie.match(/(^| )access_token=([^;]+)/);
-        return m ? m[2] : null;
+        return readCrackAccessToken() || null;
     }
 
     function escapeHtml(s) {
@@ -16974,7 +17001,7 @@ ${dialogueText}`;
     const rawInfo = String(info || '').trim().toLowerCase();
     const tag = (rawInfo.match(/^[\p{L}\p{N}_-]+/u)?.[0] || '').replace(/[_-]+/g, '');
     const explicitTags = new Set([
-      'info', 'status', 'state', 'statuswindow', 'rpstatus', 'characterstatus',
+      'info', 'hud', 'status', 'state', 'statuswindow', 'rpstatus', 'characterstatus',
       '상태', '상태창', '현재상태', '정보창', '스테이터스',
     ]);
     if (explicitTags.has(tag)) return true;
@@ -25551,9 +25578,9 @@ ${dialogueText}`;
   async function apiRequest(method, url, body = undefined) {
     if(method==='GET')url=WSUITE.readRoute(url);
     if(String(method).toUpperCase()!=='GET')invalidateAiMemoryHistory();
-    let token=getCookie('access_token');
+    let token=readCrackAccessToken();
     // 로그인 초기화/갱신 중 잠깐 비어 있는 쿠키만 기다립니다. 인증 정보는 외부로 노출하지 않습니다.
-    for(let attempt=0;!token&&attempt<4;attempt++){await sleep(250);token=getCookie('access_token');}
+    for(let attempt=0;!token&&attempt<4;attempt++){await sleep(250);token=readCrackAccessToken();}
     if(!token){const error=new Error('Crack 로그인 정보를 읽지 못했습니다. 채팅 페이지를 새로고침하고, 계속 뜨면 Crack에 다시 로그인한 뒤 검수해 주세요. AI 요청은 보내지 않았습니다.');error.code='CRACK_AUTH_REQUIRED';throw error;}
 
     const transportTicket=WSUITE.crackTransport.begin(method,url);
@@ -25597,7 +25624,8 @@ ${dialogueText}`;
       const url = `https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages/${messageId}`;
       const data = await apiRequest('GET', url);
       return data?.data || data || null;
-    } catch (_) {
+    } catch (error) {
+      if(crackAccessDenied(error))throw error;
       const recent = await fetchRecentMessages(chatId, 50);
       return recent.find(m => messageIdOf(m) === messageId) || null;
     }
@@ -25619,6 +25647,7 @@ ${dialogueText}`;
           await apiRequest('PATCH', url, { message: nextText });
           return true;
         } catch (e) {
+          if(crackAccessDenied(e))throw e;
           lastErr = e;
           const retryable = /(?:API 오류\s+(?:500|502|503|504)|API 요청 시간 초과|네트워크 오류)/i.test(String(e?.message || e));
           if (!retryable || attempt > 0) break;
@@ -49923,7 +49952,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
     return result;
   };
 
-  async function rpcmHistoryAuthToken(){let token=getCookie('access_token');for(let i=0;!token&&i<4;i++){await sleep(250);token=getCookie('access_token');}if(!token){const e=rpcmHistoryError('Crack 로그인 정보를 읽지 못했습니다. 채팅 페이지를 새로고침하거나 다시 로그인해 주세요.',401);e.code='CRACK_AUTH_REQUIRED';throw e;}return token;}
+  async function rpcmHistoryAuthToken(){let token=readCrackAccessToken();for(let i=0;!token&&i<4;i++){await sleep(250);token=readCrackAccessToken();}if(!token){const e=rpcmHistoryError('Crack 로그인 정보를 읽지 못했습니다. 채팅 페이지를 새로고침하거나 다시 로그인해 주세요.',401);e.code='CRACK_AUTH_REQUIRED';throw e;}return token;}
   async function rpcmHistoryHttpGet(url,control){
     if(control?.cancelled)throw rpcmHistoryUserAbort();const token=await rpcmHistoryAuthToken();if(control?.cancelled)throw rpcmHistoryUserAbort();
     return await new Promise((resolve,reject)=>{
@@ -50261,7 +50290,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.142-suite';
+  const SCRIPT_VERSION = '0.5.143-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -57803,6 +57832,7 @@ let quietCheck=false,unifiedStage='';
 충돌 시 다음 순서를 따른다.
 1. USER의 직접 정정·고정 설정
 2. 최신 채택 RP에서 실제로 발생한 사건과 객관 서술
+   인물별 거주지와 방문 장소·소유권을 구분한다. 상태창의 반복만으로 거주지를 변경하지 않는다. 이사·동거는 직접 근거가 있을 때 반영한다.
 3. 동일 입력 안의 명시적 확정 사실
 4. 확정 OOC·세계관·로어
 5. 기존 저장 기억
@@ -64890,7 +64920,7 @@ function scheduleAutomaticMemoryMaintenance(room,reason='scheduled',delay=900){U
     const rawInfo = String(info || '').trim().toLowerCase();
     const tag = (rawInfo.match(/^[\p{L}\p{N}_-]+/u)?.[0] || '').replace(/[_-]+/g, '');
     const explicitTags = new Set([
-      'info', 'status', 'state', 'statuswindow', 'rpstatus', 'characterstatus',
+      'info', 'hud', 'status', 'state', 'statuswindow', 'rpstatus', 'characterstatus',
       '상태', '상태창', '현재상태', '정보창', '스테이터스',
     ]);
     if (explicitTags.has(tag)) return true;
@@ -66931,28 +66961,8 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
 
   // Reuse only the site's own access cookie. No refresh endpoint, credential
   // persistence or intercepted request headers are needed for auth recovery.
-  const crackAuthState={waiting:null,failures:0,retryAt:0,code:'',cookieStamp:'',watchTimer:0,wakeTimer:0};
+  const crackAuthState={epoch:0,waiting:null,failures:0,retryAt:0,code:'',cookieStamp:'',watchTimer:0,wakeTimer:0};
   const crackAuthDelays=[5000,15000,30000,60000,120000,300000];
-  function readCrackAccessToken(){
-    let cookie='';try{cookie=document.cookie||'';}catch{}
-    const candidates=[],seen=new Set();
-    for(const part of cookie.split(';')){
-      const m=part.trim().match(/^access_token=(.*)$/);if(!m)continue;
-      let value;try{value=decodeURIComponent(m[1]).trim();}catch{continue;}
-      if(!value||/^(?:null|undefined)$/i.test(value)||/[\s\r\n]/.test(value)||seen.has(value))continue;
-      seen.add(value);let exp=0,iat=0;
-      // Claims only order duplicate cookies; the server still authenticates them.
-      try{const payload=value.split('.')[1];if(payload){const claims=JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/')));exp=Number(claims.exp)||0;iat=Number(claims.iat)||0;}}catch{}
-      candidates.push({value,exp,iat,index:candidates.length});
-    }
-    const now=Date.now()/1000;
-    candidates.sort((a,b)=>Number(!!a.exp&&a.exp<=now)-Number(!!b.exp&&b.exp<=now)||b.iat-a.iat||a.index-b.index);
-    return candidates[0]?.value||'';
-  }
-  function isCrackAuthError(error){
-    const code=String(error?.code||''),message=String(error?.message||error||'');
-    return /^CRACK_AUTH_/.test(code)||/사이트 로그인 확인 대기|로그인 토큰을 찾지 못했습니다|크랙 로그인 정보를 읽지 못했습니다/.test(message);
-  }
   function crackAuthWake(){
     if(crackAuthState.wakeTimer)return;
     crackAuthState.wakeTimer=setTimeout(()=>{
@@ -66965,7 +66975,7 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
     const token=readCrackAccessToken(),stamp=token?aiHashTiny(token):'';
     if(stamp!==crackAuthState.cookieStamp){
       const waiting=!!crackAuthState.code;
-      crackAuthState.cookieStamp=stamp;crackAuthState.failures=0;crackAuthState.retryAt=0;
+      crackAuthState.epoch++;crackAuthState.cookieStamp=stamp;crackAuthState.failures=0;crackAuthState.retryAt=0;
       if(waiting&&token)crackAuthWake();
     }
     return token;
@@ -66987,13 +66997,15 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
         crackAuthState.failures=Math.min(crackAuthDelays.length,crackAuthState.failures+1);
         crackAuthState.retryAt=Date.now()+crackAuthDelays[crackAuthState.failures-1];
       }
+      if(code==='CRACK_AUTH_REJECTED')crackAuthState.epoch++;
       crackAuthState.code=code;watchCrackAuth();
     }else crackAuthWake();
     const detail=code==='CRACK_AUTH_REJECTED'?'크랙 서버에서 로그인 정보를 다시 확인해야 합니다.':'사이트의 로그인 정보가 아직 준비되지 않았습니다.';
     return WLOG.tag(Object.assign(new Error('사이트 로그인 확인 대기 중입니다. '+detail+' 로그인 확인이 되면 밀린 정리를 자동으로 이어갑니다. 크랙에서도 로그인이 풀렸다면 다시 로그인해 주세요.'),{code,authRetryAt:stale?Date.now()+500:crackAuthState.retryAt}),'CRACK_LOGIN');
   }
-  function crackAuthSuccess(stamp){
-    refreshCrackAuthCookie();if(stamp!==crackAuthState.cookieStamp)return;
+  function crackAuthSuccess(stamp,epoch){
+    refreshCrackAuthCookie();
+    if(stamp!==crackAuthState.cookieStamp||epoch!==crackAuthState.epoch)return;
     const waiting=!!crackAuthState.code;crackAuthState.failures=0;crackAuthState.retryAt=0;crackAuthState.code='';
     clearTimeout(crackAuthState.watchTimer);crackAuthState.watchTimer=0;
     if(waiting)crackAuthWake();
@@ -67029,7 +67041,17 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
     if(method==='GET'&&!options.wishPlainRead)url=WSUITE.readRoute(url);
     const ringMark=WLOG.ringMark();
     const optional=method==='GET'&&options.optionalSource===true;
-    const token=optional?readCrackAccessToken():await waitForCrackToken(),stamp=aiHashTiny(token);
+    const token=optional?refreshCrackAuthCookie():await waitForCrackToken(),stamp=aiHashTiny(token);
+    const epoch=crackAuthState.epoch;
+    // Recheck after asynchronous waits, room guards and a failed page read.
+    // An operation from one session must not continue under another.
+    const assertSession=()=>{
+      if(refreshCrackAuthCookie()===token&&epoch===crackAuthState.epoch&&Date.now()>=crackAuthState.retryAt)return;
+      if(optional)throw Error('자료 조회 대기');
+      throw WLOG.tag(Object.assign(Error('크랙 로그인 상태가 바뀌어 요청을 중단했습니다.'),{
+        code:'CRACK_AUTH_CHANGED',authRetryAt:Math.max(Date.now()+500,crackAuthState.retryAt)
+      }),'CRACK_LOGIN');
+    };
     if(optional){
       options.beforeDispatch();
       if(!token||Date.now()<crackAuthState.retryAt)throw Error('자료 조회 대기');
@@ -67046,6 +67068,7 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
     const wikiRead=optional&&/^https:\/\/crack-api\.wrtn\.ai\/crack-api\/(?:stories\/[a-f\d]{24}(?:\/wiki)?|wiki\/documents\/[a-f\d]{24})$/i.test(url);
     if(method==='GET'&&typeof page.fetch==='function'&&(wikiRead||/^https:\/\/(?:crack-api|contents-api)\.wrtn\.ai\/(?:crack-gen|character-chat)\/(?:v3\/chats|character-chats)(?:\/|\?|$)/.test(url))){
       if(optional)options.beforeDispatch();
+      assertSession();
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(5000,Math.ceil(timeoutMs/2)));
       const abort=()=>controller.abort();
       if(optional)options.signal.addEventListener('abort',abort,{once:true});
@@ -67059,6 +67082,9 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
     }
     return new Promise((resolve, reject) => {
       const onload=res=>{
+          if(method==='GET'&&res.status!==401&&res.status!==403){
+            try{assertSession();}catch(error){reject(error);return;}
+          }
           if(optional){
             try{
               options.beforeDispatch();
@@ -67069,7 +67095,7 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
             return;
           }
           let parsed=null;try{parsed=res.responseText?JSON.parse(res.responseText):null;}catch{}
-          if(res.status>=200&&res.status<300){WSUITE.crackTransport.success(transportTicket);crackAuthSuccess(stamp);WLOG.crackOk(method,ringMark);resolve(parsed??{ok:true});}
+          if(res.status>=200&&res.status<300){WSUITE.crackTransport.success(transportTicket);crackAuthSuccess(stamp,epoch);WLOG.crackOk(method,ringMark);resolve(parsed??{ok:true});}
           else if(method==='GET'&&url!==originalURL&&(res.status===404||res.status===405)&&WSUITE.readRoute(originalURL)===url&&timeoutMs-(Date.now()-started)>1000){
             // One compatible read for old rooms only. Writes, login and rate errors aren't retried here.
             apiRequest('GET',originalURL,undefined,{...options,wishPlainRead:true,timeoutMs:timeoutMs-(Date.now()-started)}).then(resolve,reject);
@@ -67082,6 +67108,7 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
       const ontimeout=()=>reject(WLOG.tag(Object.assign(new Error('API 요청 시간 초과'),{code:'CRACK_TIMEOUT',diagnostic:{service:'크랙',method,timeoutMs}}),'CRACK_SLOW'));
       const remaining=timeoutMs-(Date.now()-started);if(remaining<=0){ontimeout();return;}
       options.beforeDispatch?.();
+      assertSession();
       let req;
       const abort=()=>{reject(Error('조회 중단'));try{req?.abort();}catch{}};
       const clean=()=>{if(optional)options.signal.removeEventListener('abort',abort);};
@@ -67140,7 +67167,7 @@ async function fetchMessage(chatId, messageId) {
       const url=`https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages/${messageId}`;
       const data=await apiRequest('GET',url);return data?.data||data||null;
     } catch(error) {
-      if(isCrackAuthError(error))throw error;
+      if(crackAccessDenied(error))throw error;
       const recent=await fetchRecentMessages(chatId,50),found=recent.find(m=>String(messageIdOf(m))===String(messageId));
       if(found)return found;
       if(!/API 오류 (404|410)/.test(String(error.message||error)))throw error;
@@ -67213,7 +67240,7 @@ async function fetchMessage(chatId, messageId) {
         const data=await apiRequest('GET',`https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages/${messageId}`,undefined,{timeoutMs:remaining()});guard();
         return observe(data?.data??data??null,label);
       }catch(error){
-        if(isCrackAuthError(error))throw attach(error);
+        if(crackAccessDenied(error))throw attach(error);
         if(error?.code?.startsWith('WISH_CARRIER_'))throw error;
         if(/API 오류 (404|410)(?:\D|$)/.test(String(error?.message||error))){const shape={source:label,httpMissing:true};diagnostics.push(shape);return {state:'missing',message:null,rawText:'',originalText:'',shape,httpMissing:true,error};}
         throw attach(error);
@@ -67233,10 +67260,10 @@ async function fetchMessage(chatId, messageId) {
     const same=(a,b)=>a.state===b.state&&['empty','readable'].includes(a.state)&&normalizeLineBreaks(a.rawText)===normalizeLineBreaks(b.rawText);
     if(!String(chatId||'')||!String(messageId||''))throw carrierBodyReadError('WISH_CARRIER_IDENTITY','AI 원문을 확인할 방 또는 메시지 ID가 없습니다.',diagnostics);
     let first,firstError=null;
-    try{first=await detail('detail');}catch(error){if(isCrackAuthError(error)||error?.code?.startsWith('WISH_CARRIER_'))throw error;firstError=error;}
+    try{first=await detail('detail');}catch(error){if(crackAccessDenied(error)||error?.code?.startsWith('WISH_CARRIER_'))throw error;firstError=error;}
     if(first?.state==='readable'||first?.state==='unsettled'||(first?.state==='unavailable'&&first?.shape?.status==='failed')||(first?.state==='missing'&&!first.httpMissing))return result(first);
     let listed;
-    try{listed=await list();}catch(error){if(isCrackAuthError(error)||error?.code?.startsWith('WISH_CARRIER_'))throw attach(error);throw attach(firstError||error);}
+    try{listed=await list();}catch(error){if(crackAccessDenied(error)||error?.code?.startsWith('WISH_CARRIER_'))throw attach(error);throw attach(firstError||error);}
     if(listed.state==='unsettled'||listed.state==='missing'||(listed.state==='unavailable'&&listed.shape?.status==='failed'))return result(listed);
     // A transport failure retains the previous same-ID fresh-list fallback policy.
     if(firstError){if(listed.state==='readable')return result(listed);throw attach(firstError);}
@@ -67334,7 +67361,7 @@ async function fetchMessage(chatId, messageId) {
       } catch (e) {
         if(options.refinerWrite&&![404,405].includes(Number(e?.diagnostic?.httpStatus)))throw e;
         unanswered=unanswered&&e?.code==='CRACK_NETWORK';
-        if(isCrackAuthError(e)||e?.code==='WISH_REFINER_STALE'||e?.code==='WISH_AUTO_START_CANCELLED'||String(e?.code||'').startsWith('WISH_CARRIER_'))throw e;
+        if(crackAccessDenied(e)||e?.code==='WISH_REFINER_STALE'||e?.code==='WISH_AUTO_START_CANCELLED'||String(e?.code||'').startsWith('WISH_CARRIER_'))throw e;
         errors.push(`${label}: ${String(e?.message||e)}`);
       }
     }
@@ -68184,12 +68211,13 @@ async function sendCarrierPatch(url,text,{timeoutMs=0,read=null,restore=[],netFa
         const status=Number(error?.diagnostic?.httpStatus),code=String(error?.code||'');
         // Any HTTP answer (a 401 included) shows that this manager does send a UTF-16LE body, as a 2xx does.
         if(status||code==='CRACK_AUTH_REJECTED')carrierUtf16.answered=true;
-        if(status?status<400||status>=500||[401,404,410,413,429].includes(status):code&&(code!=='CRACK_NETWORK'||!netFallback||carrierUtf16.answered||!read))throw error;
+        if(crackAccessDenied(error))throw error;
+        if(status?status<400||status>=500||[404,410,413,429].includes(status):code&&(code!=='CRACK_NETWORK'||!netFallback||carrierUtf16.answered||!read))throw error;
         if(status||!code)refused=error;else{lost=error;to=netFallback;}
       }
       if(!refused&&!read)return {encoding:'utf-16le',observed:null};
       if(!refused){
-        observed=await read().catch(error=>{throw lost||error;});
+        observed=await read().catch(error=>{throw crackAccessDenied(error)?error:lost||error;});
         if(normalizeLineBreaks(observed)===normalizeLineBreaks(text)){carrierUtf16.answered=true;return {encoding:'utf-16le',observed};}
       }
       carrierUtf16.on=false;carrierUtf16.reason=refused?String(refused.message||refused):lost?'UTF-16LE 요청이 모든 주소에서 응답 없음 · '+String(lost.message||lost):'UTF-16LE 저장 본문 불일치';
@@ -69223,7 +69251,10 @@ function quickRemovedPendingItems(pending) {
     else if(kind==='relationship')heading=heading.replace(/ · 관계·감정선$/,'');
     return '### '+safeForHtmlComment(heading)+'\n'+(kind==='lore'&&item.loreType==='key_quote'?'(당시 발언) ':'')+content;
   }
-  function contextGuideText(){return WISH_CONTEXT_REFERENCE_PREFIX+WISH_CONTEXT_GUIDE;}
+  function contextGuideText(){
+    return WISH_CONTEXT_REFERENCE_PREFIX+WISH_CONTEXT_GUIDE+
+      '장소는 본문과 INFO·상태창의 각 인물별로 대조한다. 현재 위치·방문·소유·거주지를 구분하며, 방문이나 이전 상태창의 반복만으로 남의 집을 자기 집으로 바꾸지 않는다. 확정된 이사·동거는 반영한다.\n';
+  }
   const WISH_CONTEXT_END_NOTE = "[관리용 표제·마커·안내문은 답변에 출력하지 않는다.]";
 
 function contextTailText(){return WISH_CONTEXT_REFERENCE_SUFFIX+"\n"+WISH_CONTEXT_END_NOTE+"\n";}
@@ -69478,7 +69509,7 @@ function contextTailText(){return WISH_CONTEXT_REFERENCE_SUFFIX+"\n"+WISH_CONTEX
       const beforeWrite=async()=>{await assertActiveRoomLease(rid);const frame=await inspectFreshSessionSetupTarget(room,true);if(!frame.fresh||String(messageIdOf(frame.message)||'')!==messageId)throw Object.assign(Error(frame.reason||'새 방 상태가 바뀌었습니다.'),{code:'WISH_CARRIER_SOURCE_UNAVAILABLE'});};
       for (const [index,url] of candidates.entries()) {
         try { await sendCarrierPatch(url,nextText,{read,restore:[first.raw],netFallback:unanswered&&index===candidates.length-1?candidates[0]:'',beforeWrite}); patched=true; lastErr=null; break; }
-        catch (error) { if(isCrackAuthError(error)||String(error?.code||'').startsWith('WISH_CARRIER_'))throw error;unanswered=unanswered&&error?.code==='CRACK_NETWORK';lastErr=error;errors.push(String(error?.message||error)); }
+        catch (error) { if(crackAccessDenied(error)||String(error?.code||'').startsWith('WISH_CARRIER_'))throw error;unanswered=unanswered&&error?.code==='CRACK_NETWORK';lastErr=error;errors.push(String(error?.message||error)); }
       }
       if(!patched&&errors.some(m=>/API 오류 413/.test(m)))throw Error('AI 시작 메시지 PATCH 실패 · '+errors.join(' / '));
       if (!patched) throw lastErr || new Error('AI 시작 메시지 PATCH 실패');
@@ -69846,6 +69877,7 @@ const CRACK_LIST_PAGE=500,CRACK_LIST_PAGE_SAFE=50,CRACK_LIST_SLOW_MS=600000;
         // kept, so the same cursor is asked again. A timeout keeps reads at 50 for 10 min; a shape refusal is kept below, once the
         // same page came at 50 (a 400 the 50-row page gets too is not about the size).
         const httpStatus=Number(e?.httpStatus||e?.diagnostic?.httpStatus)||0,refusedShape = [400,413,414,422].includes(httpStatus)||/API 오류 (?:400|413|414|422)\b/.test(String(e.message || e)); shapeRefused = false;
+        if(crackAccessDenied(e))throw e;
         if (pageLimit !== CRACK_LIST_PAGE_SAFE && (refusedShape || e?.code === 'CRACK_TIMEOUT' || useCrackApiFallback && !isCrackAuthError(e))) { if (e?.code === 'CRACK_TIMEOUT') crackListSlowUntil = Date.now() + CRACK_LIST_SLOW_MS; shapeRefused = refusedShape; pageLimit = CRACK_LIST_PAGE_SAFE; continue; }
         if (!useCrackApiFallback && WSUITE.crackTransport.historyFallback(e)) {
           useCrackApiFallback = true;
@@ -75555,7 +75587,7 @@ const WishLocal=(()=>{
   const fail=msg=>Object.assign(Error(msg),{code:'WISH_CARRIER_LOCAL_CHANGED'});
   const changed=()=>fail('방이나 로컬 자료가 변경되어 중단했습니다. 다시 열어 확인해 주세요.');
   const owner=()=>{
-    const t=readCrackAccessToken();
+    const t=readCrackAccessToken(false); // Preserve the existing local library owner key during renewal.
     if(!t)throw fail('크랙에 로그인한 뒤 다시 열어 주세요.');
     try{
       const claims=JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
@@ -75859,7 +75891,7 @@ const WishLocal=(()=>{
     const cards=[];
     for(const row of history.slice(-200).reverse()){
       if(row.role!=='assistant'||row.provisional||row.partial)continue;
-      const body=row.text.replace(/<details\b[\s\S]*?(?:<\/details>|$)/gi,'').replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,'').replace(/(?:^|\n)\s*\[(?:상태창|status|info)\][\s\S]*$/i,'');
+      const body=stripRpStatusFences(row.text).replace(/<details\b[\s\S]*?(?:<\/details>|$)/gi,'').replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,'').replace(/(?:^|\n)\s*\[(?:상태창|status|info)\][\s\S]*$/i,'');
       for(const line of body.split(/\n+/).slice(0,80)){
         const text=line.trim();
         if(text.length<12||text.length>380||/^(?:\||\s*<|```|!\[)/.test(text))continue;
@@ -75885,7 +75917,8 @@ const WishLocal=(()=>{
     };
     if(conflict(raw))return {items:[],notes:[{title:'다른 주입 도구',why:'중복을 피하려고 건너뜀'}],sc};
     const latest=reason==='before-send'?frame.latest:frame.carrier;
-    const recent=!sc.branched&&latest&&!generationMessageIncomplete(latest)&&!isCut(latest)?clean(messageTextOf(latest)).slice(-800):'';
+    const recent=!sc.branched&&latest&&!generationMessageIncomplete(latest)&&!isCut(latest)?stripRpStatusFences(clean(messageTextOf(latest)))
+      .replace(/(?:^|\n)\s*\[(?:상태창|status|info|hud)\][\s\S]*$/i,'').trim().slice(-800):'';
     const cards=cfg.cards.filter(c=>c.source!=='wiki'||sc.storyId);
     let quotes=[];
     if(cfg.autoQuotes&&allowAutomatic)try{
@@ -79017,9 +79050,9 @@ async reanalyzeLatest(rid){
   }
   function status(text, error = false) { const next=String(text||'');if(error&&next!==lastStatus&&!WLOG.list().some(r=>Date.now()-r.lastAt<1500&&r.message===WLOG.clean(next)))WLOG.notice(text,'error',{operation:'인지·대화 상태 확인'});lastStatus=next; }
   function token() {
-    const part = document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith('access_token='));
-    if (!part) throw WLOG.tag(new Error('크랙 로그인 정보를 읽지 못했습니다. 로그인 후 새로고침해 주세요.'),'CRACK_LOGIN');
-    return decodeURIComponent(part.slice('access_token='.length));
+    const value=refreshCrackAuthCookie();
+    if (!value || Date.now()<crackAuthState.retryAt) throw WLOG.tag(new Error('크랙 로그인 정보를 읽지 못했습니다. 로그인 상태를 확인해 주세요.'),'CRACK_LOGIN');
+    return value;
   }
   async function crackRequest(method, url, body) {
     if(method==='GET')url=WSUITE.readRoute(url);
@@ -79051,6 +79084,7 @@ async reanalyzeLatest(rid){
         // login is asked again at 50 on this host first; a timeout keeps reads at 50 for 10 min, a shape refusal (below) once the
         // same page came at 50.
         const httpStatus=Number(error?.httpStatus||error?.diagnostic?.httpStatus)||0,refusedShape=[400,413,414,422].includes(httpStatus),slow=!httpStatus&&error?.name==='AbortError';shapeRefused=false;
+        if(crackAccessDenied(error))throw error;
         if(pageLimit!==CRACK_LIST_PAGE_SAFE&&(refusedShape||slow||useCrackApiFallback&&httpStatus!==401&&WLOG.kindOf(error)!=='CRACK_LOGIN')){if(slow)crackListSlowUntil=Date.now()+CRACK_LIST_SLOW_MS;shapeRefused=refusedShape;pageLimit=CRACK_LIST_PAGE_SAFE;continue;}
         if(!useCrackApiFallback && WSUITE.crackTransport.historyFallback(error)){
           useCrackApiFallback=true;
@@ -85277,7 +85311,7 @@ async function verifyRefinerMessage(chatId,messageId,nextText,previousText,asser
       if(observed.some(row=>![expected,previous].includes(normalizeLineBreaks(row.rawText))))throw Object.assign(Error('저장 확인 중 다른 수정 내용이 발견됐습니다. 해당 응답을 다시 확인해 주세요.'),{code:'WISH_REFINER_STALE'});
       detail='서버의 개별 응답과 대화 목록에 같은 교정본이 반영됐는지 확인하지 못했습니다.';
     }catch(error){
-      if(isCrackAuthError(error)||error?.code==='WISH_REFINER_STALE')throw error;
+      if(crackAccessDenied(error)||error?.code==='WISH_REFINER_STALE')throw error;
       detail=String(error.message||error);
     }
   }
@@ -86415,7 +86449,7 @@ function renderSuiteLorePacks(packs, targetText, recentMessages) {
 
   const REVIEW_TOPICS = Object.freeze({
     truncation:{label:'문장 끊김 / 출력 중단',stage:0,rule:'Inspect the final 1–3 lines first. Clear generation cutoff is independently RESPONSE_ERROR: unfinished dialogue, a clause requiring continuation, incomplete action/thought/comparison/condition, an unfinished paired quote/bracket/emphasis/fence, or a word cut in half. Repair ONLY the interrupted final sentence/structure; preserve all earlier sentences. Ellipsis (... / …… ), dash interruption, complete short sentences, deliberate fragments and intentionally open scenes are NOT automatically errors. Structural hints are candidates, never verdicts. Do not add a new event, USER action, revelation, relationship transition or canon.'},
-    statusBlock:{label:'상태창·필수 블록 복구',stage:0,rule:'Restore a clearly missing or cut-off REQUIRED status block only when fixed OOC or stable recent assistant output establishes that it is required. Use the latest COMPLETE assistant-side block for structure/labels. Retain persistent status values unless New Speech explicitly changes them. Dynamic thoughts/emotions/commentary require support from the current response; never copy older thoughts as new content. If current content cannot be established, choose AMBIGUOUS. Do not invent a block from a single optional occurrence; do not undo a newer explicit format change. Close fences exactly; repair only missing structure.'},
+    statusBlock:{label:'상태창·필수 블록 복구',stage:0,rule:'Restore a clearly missing or cut-off REQUIRED status block only when fixed OOC or stable recent assistant output establishes that it is required. Use the latest COMPLETE assistant-side block for structure/labels. Retain established persistent values unless superseded. Older panel values cannot override direct evidence about a person. Dynamic thoughts/emotions/commentary require support from the current response; never copy older thoughts as new content. If current content cannot be established, choose AMBIGUOUS. Do not invent a block from a single optional occurrence; do not undo a newer explicit format change. Close fences exactly; repair only missing structure.'},
     userProtection:{label:'USER 대필',stage:1,rule:"Never assign USER dialogue, decisions, actions, reactions, thoughts, feelings or choices without explicit user input/permission. Observable physical cues alone are allowed. Only remove/repair the unsupported USER authorship; do not invent a different USER reaction."},
     format:{label:'지문·대화 및 필수 출력 형식',stage:1,rule:'Check explicit mandatory output formats and the latest stable bilingual dialogue format. Use Output Format Reference and explicit user format rules: inspect INFO/HUD omission, narration *…* markers (including escaped or one-sided markers), speaker labels, dialogue quotes, bilingual original/translation layout, and required fields. Restore only clearly required formatting; preserve every unaffected word and paragraph. A missing required block belongs to statusBlock, not format, and may only be restored when statusBlock is ON. Add/remove markers around clear narration only; never reinterpret ambiguous plain prose as dialogue or invent dialogue. If required values/structure cannot be established, choose AMBIGUOUS and leave it unchanged. Later explicit format changes override stable past examples. An optional style preference is not an error.'},
     facts:{label:'사실·현재상태·물리적 연속성',stage:2,rule:'For the same moment, actor and target, preserve direction, gentleness or force, and negation from the explicit USER action. Never infer harsh treatment from fear or the reverse. Distinguish dialogue, recollection, feelings and misunderstandings from witnessed events. Quote the same action. Uncertain tone is never an automatic edit. Check explicit facts and latest physical state transitions in Recent Context: restraints/release, injuries, body position, clothing, possession, open/closed objects, restrictions and completed actions. First track actor, affected person/body part/object, latest explicitly completed transition, and resulting state in chronological order. Keep the resulting state until a supported later transition. Example: the previous turn explicitly says Heesu finished untying the ropes around his wrists; New Speech describes those same wrists as still tied without a new binding action. This is RESPONSE_ERROR, category facts, confirmed evidence from that recent message, not interpretive drift and not MEMORY_STALE; minimally correct the affected clause to the established free wrists. Distinguish the person performing an action from the person/body part affected; do not release a different person or body part. A static contradictory description is not itself evidence of a new transition. If an actual later action explicitly rebinds the wrists, accept that change. Intent, attempts, wishes, negation, hypothetical dialogue, flashbacks and quoted old events are not completed current transitions. Newer direct RP overrides older stored memory. If New Speech agrees with recent release but stored memory still says tied, choose MEMORY_STALE and preserve New Speech. Never infer recovery or release merely from silence or elapsed time. Flag a supported physical reversal or materially impossible action, not mere failure to mention a state; use AMBIGUOUS if the affected entity or completed transition cannot be established.'},
@@ -87258,7 +87292,7 @@ A correction requires a supported contradiction, a materially relevant persisten
   }
 
   function getAuthToken() {
-    return getCookie('access_token');
+    return readCrackAccessToken();
   }
 
   function getChatId() {
@@ -87838,7 +87872,7 @@ A correction requires a supported contradiction, a materially relevant persisten
     if(blockOn){
       if(prefs.blocksMode==='off')lines.push('Automatic block inference OFF; check only explicit fixed OOC requirements.');
       else if(prefs.requiredBlocks.trim())lines.push('[USER_REQUIRED_BLOCKS]\n'+prefs.requiredBlocks.trim());
-      if(blocks.length)lines.push(`[STABLE_REQUIRED_BLOCK_CANDIDATES] ${blocks.join(', ')} · ${history.length} prior assistant responses; at least 80% and the last 3 agree. Restore only missing required named block structure (including INFO/HUD or a fenced panel headed [속마음]) using the latest complete example. Keep unchanged persistent values; update ONLY what New Speech explicitly establishes. For changing fields such as inner thoughts, emotions or commentary, use the previous panel only for speaker names/labels/layout; never copy old thought text as current thoughts or invent USER thoughts/actions. If current field content is unsupported, choose AMBIGUOUS rather than fabricate it. Never invent time, injury, relationship or other field values.`);
+      if(blocks.length)lines.push(`[STABLE_REQUIRED_BLOCK_CANDIDATES] ${blocks.join(', ')} · ${history.length} prior assistant responses; at least 80% and the last 3 agree. Restore only missing required named block structure (including INFO/HUD or a fenced panel headed [속마음]) using the latest complete example. Use previous panels as layout examples. Preserve confirmed values, never an earlier error contradicted by independent evidence. For changing fields such as inner thoughts, emotions or commentary, use the previous panel only for speaker names/labels/layout; never copy old thought text as current thoughts or invent USER thoughts/actions. If current field content is unsupported, choose AMBIGUOUS rather than fabricate it. Never invent time, injury, relationship or other field values.`);
       if(missing.length)lines.push('[REQUIRED_BLOCK_OMISSION_CANDIDATES] '+missing.join(', ')+' is absent or no longer in a complete fenced code block in New Speech, although the latest 3 assistant turns contain it. Inspect this omission explicitly. If the repeated format is still required and field values can be established, return RESPONSE_ERROR with a minimal statusBlock replacement that includes the complete opening and closing fence. If the requirement or current values cannot be established, return AMBIGUOUS with a concrete reason. Do not silently return PASS for an unresolved missing required block. A later explicit USER format change overrides this candidate.');
       for(const name of blocks){
         const example=[...history].reverse().flatMap(row=>completeFormatBlocks(row.content).filter(block=>block.name===name).map(block=>({...block,id:row.id}))).at(0);
@@ -88646,6 +88680,129 @@ A correction requires a supported contradiction, a materially relevant persisten
     const length=Math.hypot(...value);return length>0?value.map(n=>n/length):null;
   }
 
+  // INFO is part of the answer. Each row has its own subject, even if the
+  // preceding paragraph or the global map pin describes a different scene.
+  function reviewPanelRows(text){
+    const rows=[];
+    let fence='',plainFence=false,panel=false;
+    for(const line of text.split(/\r?\n/)){
+      const marker=line.match(/^\s*(`{3,}|~{3,})\s*(.*?)\s*$/);
+      if(marker){
+        if(!fence){fence=marker[1];plainFence=!marker[2];panel=/^(?:INFO|HUD|STATUS|상태창|정보창)$/i.test(marker[2]);}
+        else if(!marker[2]&&marker[1][0]===fence[0]&&marker[1].length>=fence.length){fence='';panel=false;}
+        continue;
+      }
+      if((!fence||plainFence)&&/^\s*(?:#{1,6}\s*)?\*{0,2}[\[<]?(?:INFO|HUD|STATUS|상태창|정보창)[\]>]?\*{0,2}\s*$/i.test(line)){panel=true;continue;}
+      if(!fence&&/^\s*(?:\[\/|<\/|#{1,6}\s|\|\s*\*\*)/.test(line))panel=false;
+      if(!panel||line.length>500)continue;
+      const match=line.match(/^[^\p{L}\p{N}“”"']{0,16}([가-힣A-Za-z0-9_]{2,18})\**\s*[|｜│]\s*(.*)$/u);
+      if(match)rows.push({name:match[1],line,body:match[2]});
+      if(rows.length>=24)break;
+    }
+    return rows;
+  }
+
+  function panelActors(entities,name){
+    const exact=entities.filter(e=>e.kinds.includes('person')&&e.names.includes(name));
+    if(exact.length||!/^([가-힣]{2})$/.test(name))return exact;
+    // Only an unambiguous given name can link a short panel label to a profile.
+    return entities.filter(e=>e.kinds.includes('person')&&/^[가-힣]{3}$/.test(e.name)&&e.name.endsWith(name));
+  }
+
+  // Conservative local cross-check. A location alone, ownership of an item,
+  // dialogue or a previous AI panel cannot establish anyone's residence.
+  function reviewResidences(snapshot,docs,entities,rows,recent,target){
+    const changes=/이사(?:했|한|를|하|해|\s|갔|온|왔)|전입|동거|같이\s*살|함께\s*살|합가|공동\s*거주|두\s*집|세컨드\s*하우스|임시\s*거처/;
+    // A guest on a different row is not evidence that the subject is visiting.
+    // Keep moves and shared households global. "방문을 닫다" refers to a door.
+    const visit=/방문(?!(?:을|이|은)?\s*(?:닫|열|잠[그갔겨]|두드|밀어|앞|뒤|너머))|놀러|머물|묵고|손님|초대/;
+    if(settings.reviewTopics?.presence===false||!rows.length||changes.test(recent+'\n'+target.content))return [];
+    const panelLines=new Set(rows.map(row=>row.line));
+    const outside=target.content.split(/\r?\n/).filter(line=>!panelLines.has(line)).join('\n');
+    if(visit.test(recent+'\n'+outside))return [];
+    const resolve=name=>{
+      const found=panelActors(entities,name);
+      if(found.length>1)return '';
+      const person=found[0]?.name||name;
+      if(/^(?:USER|PC|사용자|유저|나|내|우리|\{user\})$/i.test(person)||person===snapshot.room?.personPlayerName||
+         snapshot.cognition?.actors?.some(a=>a.isPlayer&&a.name===person))return '{user}';
+      return person;
+    };
+    const homes=new Map(),uncertain=new Set();
+    const add=(who,place)=>{
+      if(!who||!place||/^(?:자기|본인|그|그녀|상대|자신|쟤|여기|거기|미상|없음|불명|현재|내가|이곳)$/.test(who))return;
+      if(!homes.has(who))homes.set(who,new Set());
+      homes.get(who).add(place);
+    };
+    const timeline=snapshot.room?.activeLogTimeline||'기본 시간선';
+    for(const d of docs){
+      if(!['characters','extras','lore','currentState','actors'].includes(d.section))continue;
+      const rec=d.record||{};
+      if((rec.timeline||rec.timelineLabel||timeline)!==timeline||rec.inject===false||rec.injectionMode==='exclude')continue;
+      const subject=d.section==='characters'?resolve(rec.isPlayer||rec.isUser?'USER':String(rec.characterName||rec.name||rec.title||'').trim()):'';
+      // A belief or secret holder is not the resident. Only an explicitly
+      // named person in the factual part can bind an address.
+      const text=d.section==='actors'?String(rec.status==='mistaken'?rec.actualFact||'':
+        rec.status==='knows'?rec.fact||'':!rec.status?rec.content||'':''):d.text.replace(/^\[[^\n]*\]\n/,'');
+      if(!/(?:거주|주거지|거처|자택|집|산다|살고|사는 곳)/.test(text))continue;
+      for(const sentence of text.split(/[.。\n;]+/)){
+        const s=sentence.replace(/^[\s•*-]+/,'').trim();
+        if(!s||s.length>110)continue;
+        if(changes.test(s)||visit.test(s)||/과거|예전|옛집|전에는|원래|추정|예시|예정|아니|소문|가정|[?“”"']/.test(s)){
+          if(subject&&/거주|주거지|거처|자택|이사|동거/.test(s))uncertain.add(subject);
+          continue;
+        }
+        // Strict declarative fields, never a current-location or owner field.
+        let m=s.match(/^(?:거주지|주거지|거처|자택|사는 곳|집)(?:\s*[:：=]\s*|[은는]?\s+)([가-힣A-Za-z0-9_-]{2,30}?)(?:이다|이야|입니다)?$/);
+        if(subject&&m){add(subject,m[1]);continue;}
+        m=s.match(/^([가-힣A-Za-z0-9_-]{2,30}?)에\s*거주(?:한다|함| 중)?$/)||
+          s.match(/^([가-힣A-Za-z0-9_-]{0,20}(?:오피스텔|아파트|주택|빌라|원룸|기숙사))\s+거주(?: 중)?$/);
+        if(subject&&m){add(subject,m[1]);continue;}
+        m=s.match(/^([가-힣A-Za-z_{}]{1,20}?)(?:의|은|는)?\s*(?:거주지|주거지|거처|자택|집)(?:은|는|\s*[:：=])\s*([가-힣A-Za-z0-9_-]{2,30}?)(?:이다|이야|입니다)?$/);
+        if(m){add(resolve(m[1]),m[2]);continue;}
+        m=s.match(/^([가-힣A-Za-z_{}]{2,20}?)(?:은|는|이|가)\s+([가-힣A-Za-z0-9_-]{2,30})에\s*(?:산다|살고 있(?:다|음)|거주(?:한다|함| 중)?)$/);
+        if(m){add(resolve(m[1]),m[2]);continue;}
+        m=s.match(/^([가-힣A-Za-z0-9_-]{2,30}?)(?:은|는|\s*[:：=])\s*([가-힣A-Za-z_{}]{1,20}?)(?:의)?\s*(?:거주지|주거지|거처|자택|집)(?:이다|이야|입니다)?$/);
+        if(m)add(resolve(m[2]),m[1]);
+      }
+    }
+    const checks=[];
+    for(const {name,line,body} of rows){
+      const claim=body.match(/^(?:\([^()]{0,40}\)\s*)?(?:\*\*|`)?([가-힣A-Za-z0-9_-]{2,30})\s+(?:자기|본인|자신의)\s*집(?=\s*(?:[,，·|｜│.]|$|\*\*|`))/);
+      if(!claim||visit.test(body)||/[?？]|예전|과거|옛집|아니|아님|추정|착각|회상/.test(body))continue;
+      const person=resolve(name),places=homes.get(person),place=claim[1];
+      if(!person||uncertain.has(person)||places?.size!==1||places.has(place))continue;
+      const [home]=places;
+      const others=[...homes].filter(([who,set])=>who!==person&&!uncertain.has(who)&&set.size===1&&set.has(place));
+      if(others.length!==1||home.includes(place)||place.includes(home))continue;
+      const owner=others[0][0]==='{user}'?'사용자':others[0][0];
+      const from=claim[0].slice(claim[0].lastIndexOf(place));
+      const start=line.indexOf('|')<0?line.indexOf(body):line.indexOf('|')+1;
+      const index=line.indexOf(from,start);
+      if(index<0||target.content.indexOf(line)!==target.content.lastIndexOf(line))continue;
+      const to=line.slice(0,index)+'자기 집('+home+')'+line.slice(index+from.length);
+      checks.push({from:line,to,reason:name+'의 거주지는 '+home+', '+place+'의 거주자는 '+owner+'로 기록돼 있어요. 상태창의 ‘자기 집’ 표기를 확인해 주세요.'});
+    }
+    return checks;
+  }
+
+  function mergeResidenceReview(original,parsed,checks){
+    if(!checks?.length||settings.reviewTopics?.presence===false||parsed.refined_text||parsed.insufficient_evidence||
+       !['PASS','RESPONSE_ERROR','CONTINUITY_DRIFT'].includes(parsed.verdict))return parsed;
+    const groups=correctionIssueGroups(original,parsed),added=[];
+    for(const {from,to,reason} of checks){
+      const start=original.indexOf(from),end=start+from.length;
+      if(start<0||start!==original.lastIndexOf(from)||groups.some(g=>g.units.some(u=>u.start<end&&u.end>start)))continue;
+      const meta={category:'presence',verdict:'RESPONSE_ERROR',severity:'unconfirmed',reason,
+        evidence:reason,evidenceSource:'이 방의 거주지 기록',evidenceRefs:[],autoApplyEligible:false};
+      added.push({...meta,units:[{...meta,from,to}]});
+    }
+    if(!added.length)return parsed;
+    return {...parsed,...reindexCorrectionGroups([...groups,...added]),
+      verdict:parsed.verdict==='PASS'?'RESPONSE_ERROR':parsed.verdict,
+      reason:[parsed.verdict==='PASS'?'':parsed.reason,...added.map(x=>x.reason)].filter(Boolean).join('\n')};
+  }
+
   function reviewClaims(text,context='') {
     // Regex affects priority, never eligibility. Paragraph windows cover paraphrases and pronouns.
     const rows=[];let buffer='';
@@ -88661,10 +88818,29 @@ A correction requires a supported contradiction, a materially relevant persisten
     const {docs,entities,names}=reviewCatalog(snapshot,messages,target),notes=new Set();
     const recent=messages.slice(0,messages.findIndex(m=>messageStableId(m)===messageStableId(target))).slice(-6).map(cleanReviewMessage).map(m=>m.content).join('\n');
     const claims=reviewClaims(target.content,recent),scores=new Map(),claimsFor=new Map();
+    // Local lexical pass over each panel row. Never add an embedding call.
+    const panels=['presence','facts','loreItems'].some(k=>settings.reviewTopics?.[k]!==false)?reviewPanelRows(target.content):[];
+    const explicit=[];
+    if(panels.length&&settings.contextTurns>0){
+      for(const msg of reviewHistory(messages,target).slice(-(settings.contextTurns*2+1))){
+        if(msg.role!=='user')continue;
+        const memo=msg.content.match(/^\s*\[?(?:OOC|설정 정정|설정 고정)\s*[:：\]]\s*([\s\S]{1,1600}?)\]?\s*$/i);
+        if(memo)explicit.push({section:'extras',text:memo[1]});
+      }
+    }
+    const homeChecks=panels.length?reviewResidences(snapshot,[...docs,...explicit],entities,panels,recent,target):[];
+    const panelNames=new Set(panels.map(row=>row.name));
+    const linkedNames=[...panelNames].flatMap(name=>panelActors(entities,name).flatMap(e=>e.names));
+    const panelPeople=[...new Set([...panelNames,...linkedNames])];
     const canonical=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/첫\s*만남|처음\s*만(?:났|남|나)/g,' 첫만남 ');
     const personNames=entities.flatMap(e=>e.names).map(canonical);
     const pool=docs.map(d=>({...d,normal:canonical(d.text),title:canonical(d.text.split('\n')[0])}));
     const offer=(doc,score,index)=>{scores.set(doc.id,Math.max(scores.get(doc.id)||0,score));if(!claimsFor.has(doc.id))claimsFor.set(doc.id,new Set());claimsFor.get(doc.id).add(index);};
+    if(panelPeople.length)for(const doc of pool){
+      if(!['characters','actors','currentState','lore','extras'].includes(doc.section))continue;
+      const home=/거주|주거지|거처|자택|집|오피스텔|아파트|사는 곳|산다|살고/.test(doc.text);
+      if(panelPeople.some(n=>entityNameInText(doc.text,n)))offer(doc,home?48:8,-2);
+    }
     for(const claim of claims){
       const terms=searchTerms(canonical(claim.text));
       const mentioned=entities.filter(e=>e.names.some(n=>entityNameInText(claim.query,n))).flatMap(e=>e.names);
@@ -88726,7 +88902,7 @@ A correction requires a supported contradiction, a materially relevant persisten
     if(picked.some(id=>evidence[id].temporal==='unknown'))notes.add('일부 저장자료의 적용 시점 미확인');
     if(claims.some(c=>!picked.some(id=>claimsFor.get(id)?.has(c.index))))notes.add('일부 문장 독립 근거 미확보');
     if(ranked.some(d=>!picked.includes(d.id)&&!carrierNorm.includes(normalize(d.text))))notes.add('중복 또는 자료 예산으로 후보 제외');
-    return {candidates,evidence,notes:[...notes],chars:used,claims:claims.length,semanticDocuments:semanticDocs.length};
+    return {candidates,evidence,homeChecks,notes:[...notes],chars:used,claims:claims.length,semanticDocuments:semanticDocs.length};
   }
 
   const REVIEW_CORE_BUDGET=78000;
@@ -88771,10 +88947,12 @@ A correction requires a supported contradiction, a materially relevant persisten
   function reviewSnapshotView(snapshot){
     const room=snapshot?.room||{},timeline=String(room.activeLogTimeline||'기본 시간선');
     const active=row=>row&&row.enabled!==false&&row.active!==false&&!row.archived&&!row.stale&&row.status!=='retired'&&row.mode!=='off';
-    const onTimeline=row=>!row.timeline||String(row.timeline)===timeline;
+    const onTimeline=row=>(!row.timeline||String(row.timeline)===timeline)&&(!row.timelineLabel||row.timelineLabel===timeline);
+    const inScope=row=>active(row)&&onTimeline(row);
     const cog=snapshot?.cognition||{};
     return {...snapshot,room:{...room,
-      slots:(room.slots||[]).filter(active),
+      slots:(room.slots||[]).filter(inScope),
+      userCanonMemos:(room.userCanonMemos||[]).filter(inScope),
       relationships:(room.relationships||[]).filter(active),speechRelations:(room.speechRelations||[]).filter(active),
       knowledgeCards:(room.knowledgeCards||[]).filter(active),personStateRecords:(room.personStateRecords||[]).filter(active),
       threads:(room.threads||[]).filter(active),
@@ -88783,9 +88961,9 @@ A correction requires a supported contradiction, a materially relevant persisten
     },cognition:{...cog,
       actors:(cog.actors||[]).filter(row=>active(row)&&(!row.automatic||cog.state?.catalog?.actors?.includes(row.id))),
       facts:(cog.facts||[]).filter(row=>active(row)&&row.injectionMode!=='exclude'&&(!row.automatic||cog.state?.catalog?.facts?.includes(row.id)))
-    },activePacks:(snapshot?.activePacks||[]).filter(active).map(pack=>({...pack,
-      entries:(pack.entries||[]).filter(active),
-      cards:(pack.cards||[]).filter(row=>active(row)&&(row.mode!=='manual'||row.manualSelected!==false))
+    },activePacks:(snapshot?.activePacks||[]).filter(inScope).map(pack=>({...pack,
+      entries:(pack.entries||[]).filter(inScope),
+      cards:(pack.cards||[]).filter(row=>inScope(row)&&(row.mode!=='manual'||row.manualSelected!==false))
     }))};
   }
   function reviewCatalog(snapshot,messages,target){
@@ -88920,6 +89098,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       const hybrid=await selectHybridReview(snapshot,messages,clean,carrier.ok?carrier.carrierText:'',carrier.ok?'fast':'basic');
       assertScope(target.suiteScope);
       const result=finishReviewReference(hybrid.candidates,{...stats,coverageNotes:hybrid.notes,deltaChars:hybrid.chars,deltaTargets:hybrid.claims},carrier.ok?carrier.carrierText:'',hybrid.evidence);
+      result.homeChecks=hybrid.homeChecks;
       result.stats.loreEntries=(hybrid.candidates.lore||[]).length;result.stats.facts=(hybrid.candidates.actors||[]).length;
       return result;
     }catch(error){
@@ -89041,6 +89220,8 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       if(enabled.format!==false) rules.push('When full speaker names are required by the reference, use the complete confirmed name on the | speaker line, never in surrounding prose. Correct just the name when a single confirmed identity and its exact official form are provided. Preserve spelling, order, compound names, titles, surrounding markup, icons and optional (channel). Never invent missing name parts or identify an unnamed speaker by guesswork. Do not convert a Korean line into a foreign one merely because an earlier speaker used another language. For an actual foreign line, retain its original and a single parenthesized translation where required. Never fabricate a lost original or a missing image link.');
       else rules.push('Speaker-label formatting checks are OFF.');
       if(enabled.userProtection!==false) rules.push('Keep USER actions, words and reactions within what the user actually supplied. Silence, a pause or an unanswered question is not a decision. Respect a natural handoff, intentional quiet and unresolved conflict. Never complete the user’s next turn as a truncation repair.');
+      if(['facts','presence','loreItems'].some(k=>enabled[k]!==false))rules.push(
+        'Review every present INFO/HUD row independently, including fenced and off-scene rows, even after finding a prose error. The subject is the person on that row. Compare their residence, ownership and present location separately with explicit settings and later confirmed moves. A visit, an overnight stay, the scene location or a repeated old panel does not establish residence. Shared homes and multiple addresses are possible. Never relocate a visitor. Use an enabled facts, presence or loreItems issue for a proven contradiction, independent of statusBlock restoration. Correct just the wrong field, preserving emoji, names, separators, code fences and surrounding text. A panel or FORMAT example alone is insufficient evidence.');
       rules.push('Separate established facts from examples, assumptions, private thoughts, scene-limited knowledge and outdated summaries. Preserve the latest confirmed state and directional speaker-to-target address, including valid changes. No stylistic polishing, forced pacing, minimum-length repair or rewriting because a turn ends early.');
     }
     return '\n[REVIEW SCOPE · applies also to custom templates, only for enabled checks]\n'+rules.join('\n')+'\n';
@@ -90123,6 +90304,8 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       reviewTiming.completedAt=Date.now();reviewTiming.validationMs=reviewTiming.completedAt-reviewTiming.startedAt-reviewTiming.stableMs-reviewTiming.referenceMs-reviewTiming.requestMs;
       let parsed=/^PASS\s*$/i.test(text)?{verdict:'PASS',reason:'',replacements:[]}:normalizeReviewResult(parseJsonLoose(text));
       if (!parsed) throw new Error(`응답 해석 실패: ${text.slice(0, 120)}`);
+      if(!target.refinerHistorical&&!formatAnalysis.missing.length)
+        parsed=mergeResidenceReview(target.content,parsed,core.homeChecks);
       parsed=protectReviewPresentation(target.content,parsed,[core.characters,core.actors,core.speech,core.extras,core.lore,core.currentState,contextText,target.content].filter(Boolean).join('\n'),readReviewExceptions(),chatId);
       if(parsed.verdict==='PASS'&&formatAnalysis.missing.length&&!parsed.matchedReviewException){
         parsed={verdict:'AMBIGUOUS',replacements:[],reason:`최근 ${formatAnalysis.history.length}개 AI 응답에서 반복된 ${formatAnalysis.missing.join(' / ')} 블록이 이번 응답에 없거나 코드블록 형식이 깨졌습니다. AI가 복구 내용을 확정하지 못해 원본을 유지했습니다.`,evidence:'최근 완료 AI 응답의 필수 블록 구조와 비교한 누락 후보'};
@@ -91098,7 +91281,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
 
 
 
-  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.142',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
+  WSUITE.coreRefiner={pendingId:()=>workerBusy&&activeReviewTarget&&scopeIsCurrent(activeReviewTarget.suiteScope)?String(activeReviewTarget.id):'',version:'1.3.26-suite-0.5.143',setEnabled:setAutoReviewEnabled,open:openSettings,run:runRefiner,getState:()=>({enabled:settings.enabled,busy:workerBusy,status:currentStatus,current:heartScope===location.href,recent:Date.now()-heartStatusAt<3500,disconnected:heartDisconnected}),clearProcessed:()=>{saveProcessedSet(new Set());return primeBaseline();}};
   const legacy=suiteWindow.__LoreRefiner;
   if(legacy){legacy.refineQueue?.splice(0);legacy.refineMessage=(text,force,_enqueueCallback,id)=>runRequestedRefiner(text,force,id);legacy.manualRefine=(text,id)=>runRequestedRefiner(text,true,id);legacy.enqueueRefine=()=>scheduleAutoCheck();legacy.processQueue=()=>{};legacy.clearProcessed=WSUITE.coreRefiner.clearProcessed;legacy.setNeedsWarmup=()=>primeBaseline();legacy.getRefinerState=()=>({state:workerBusy?'working':'idle',detail:currentStatus,busy:workerBusy,queue:0});legacy.__suiteCoreRefinerVersion='1.3.26-suite-0.5.71';}
   window.addEventListener('wish:ai-settings-updated',()=>{restoreConnectionState();refreshConnectionModelControls?.();if(!workerBusy)void primeBaseline();});

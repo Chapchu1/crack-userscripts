@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.24
+// @version      4.18.25
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.24' || page.__CMU_41824_BOOT_PENDING__) return;
-    page.__CMU_41824_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.25' || page.__CMU_41825_BOOT_PENDING__) return;
+    page.__CMU_41825_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.24';
+    const VERSION = '4.18.25';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1970,8 +1970,10 @@ function cmuMain() {
     }
     function getCookie(name) {
         const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const m = document.cookie.match(new RegExp('(?:^|; )' + escaped + '=([^;]*)'));
-        return m ? decodeURIComponent(m[1]) : null;
+        try {
+            const m = document.cookie.match(new RegExp('(?:^|; *)' + escaped + '=([^;]*)'));
+            return m ? decodeURIComponent(m[1]) : null;
+        } catch (_) { return null; }
     }
     function cmuCostCollectionWanted() {
         return shouldRun() && isChatRoomPath() && !!(settings.answerCost || settings.dashboard);
@@ -1983,14 +1985,36 @@ function cmuMain() {
         if ((room && room !== job.chatId) || (message && message !== job.messageId)) return 'reject';
         return message && message === job.messageId ? 'confirmed' : 'estimated';
     }
-    function apiHeaders() {
+    // The site owns login and renewal. Never send a visibly expired credential
+    // from the utility while the site is replacing it. Opaque credentials still
+    // require server validation, and duplicate cookies can coexist briefly.
+    function cmuAccessToken() {
+        let cookies = '';
+        try { cookies = document.cookie; } catch (_) { return ''; }
+        let best = '', newest = -1;
+        for (const part of cookies.split(';')) {
+            const m = part.trim().match(/^access_token=(.*)$/);
+            if (!m) continue;
+            let token, issued = 0;
+            try { token = decodeURIComponent(m[1]).trim(); } catch (_) { continue; }
+            if (!token || /^(?:null|undefined)$/i.test(token) || /\s/.test(token)) continue;
+            const payload = token.split('.')[1];
+            if (payload) try {
+                const claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+                if (claims.exp > 0 && claims.exp <= Date.now() / 1000) continue;
+                issued = Number(claims.iat) || 0;
+            } catch (_) { /* opaque session */ }
+            if (!best || issued > newest) { best = token; newest = issued; }
+        }
+        return best;
+    }
+    function apiHeaders(token = cmuAccessToken()) {
         const headers = {
             accept: 'application/json, text/plain, */*',
             'Content-Type': 'application/json',
             platform: 'web',
             'wrtn-locale': 'ko-KR',
         };
-        const token = getCookie('access_token');
         if (token)
             headers.authorization = `Bearer ${token}`;
         const wrtnId = getCookie('__w_id');
@@ -2003,6 +2027,46 @@ function cmuMain() {
     }
     const CMU_API_TIMEOUT_MS = 18000;
     const CMU_API_INFLIGHT = new Map();
+    // Use the existing in-memory account marker, never a credential in a key.
+    const CMU_READ_AUTH = { owner: '', failures: 0, retryAt: 0, waiting: false, timer: 0, checks: 0 };
+    function cmuResumeReads() {
+        const auth = CMU_READ_AUTH;
+        if (!auth.waiting || !shouldRun() || document.hidden || navigator.onLine === false) return;
+        clearTimeout(auth.timer); auth.timer = 0;
+        const token = cmuAccessToken();
+        if (token && cclOwner(token) !== auth.owner) return cmuReadOwner(token);
+        // Only observe local changes for a bounded time. No refresh endpoint or
+        // network polling, no automatic replay of any write or chat action.
+        if (auth.checks < 6)
+            auth.timer = setTimeout(cmuResumeReads, 500 * (2 ** auth.checks++));
+    }
+    function cmuReadOwner(token = cmuAccessToken()) {
+        const owner = cclOwner(token), auth = CMU_READ_AUTH;
+        if (owner !== auth.owner) {
+            auth.owner = owner;
+            auth.retryAt = auth.failures = 0;
+            if (owner && auth.waiting) {
+                clearTimeout(auth.timer); auth.timer = auth.checks = 0;
+                auth.waiting = false;
+                if (shouldRun() && !document.hidden) {
+                    cmuDraftSync();
+                    if (settings.dashboard && isChatRoomPath()) scheduleDashboardUpdate();
+                }
+            }
+        }
+        return owner;
+    }
+    function cmuWaitForLogin(rejected) {
+        const auth = CMU_READ_AUTH;
+        if (rejected && Date.now() >= auth.retryAt)
+            auth.retryAt = Date.now() + Math.min(60000, 5000 * (2 ** Math.min(4, auth.failures++)));
+        if (!auth.waiting) { auth.waiting = true; auth.checks = 0; cmuResumeReads(); }
+        return Object.assign(new Error('크랙 로그인 확인 대기 중'), { code: 'CMU_AUTH_WAIT' });
+    }
+    cmuListen(window, 'online', cmuResumeReads);
+    cmuListen(window, 'pageshow', cmuResumeReads);
+    cmuListen(window, 'focus', cmuResumeReads);
+    cmuListen(document, 'visibilitychange', cmuResumeReads);
     // Shared data and observation services. No page polling or extra sockets.
     const CMU_SHARED = {
         rooms: new Map(), roomRequests: new Map(), composers: new Map(),
@@ -2152,10 +2216,11 @@ function cmuMain() {
         if (!shouldRun() || getChatId() !== chatId) throw new Error('Room changed');
         const room = cmuRoomData(chatId);
         const revision = room.revision;
-        const key = `${revision}:${cursor}`;
+        const owner = cmuReadOwner();
+        const key = `${owner}:${revision}:${cursor}`;
         const cached = room.pages.get(cursor);
-        if (!force && cached && Date.now() - cached.at < (cursor ? 60000 : 1600)) return cached.page;
-        if (room.inflight.has(key)) return room.inflight.get(key);
+        if (!force && owner && cached?.owner === owner && Date.now() - cached.at < (cursor ? 60000 : 1600)) return cached.page;
+        if (!force && room.inflight.has(key)) return room.inflight.get(key);
         const task = (async () => {
             // Character chats (/characters/:id/chats/:chatId) use their own endpoint; v3/chats answers 404 there.
             const resource = cmuIsCharacterChatPath() ? 'character-chats' : 'v3/chats';
@@ -2171,8 +2236,10 @@ function cmuMain() {
             // Character chat pages omit hasNext; a cursor means more pages.
             const page = { arr: json.data.messages, cursor: json.data.nextCursor || '',
                 hasNext: json.data.hasNext === true || (json.data.hasNext === undefined && !!json.data.nextCursor) };
+            // A forced verification supersedes an older in-flight page.
+            if (room.inflight.get(key) !== task) return page;
             cmuRememberMessages(chatId, page.arr);
-            room.pages.set(cursor, { at: Date.now(), page });
+            room.pages.set(cursor, { at: Date.now(), owner, page });
             while (room.pages.size > 4) room.pages.delete(room.pages.keys().next().value);
             if (!cursor) { room.first = page; room.firstAt = Date.now(); }
             return page;
@@ -2262,7 +2329,10 @@ function cmuMain() {
         if (!shouldRun())
             throw new Error('runtime disposed');
         const requestUrl = String(url || '');
-        const requestKey = `GET:${requestUrl}`;
+        const personal = !requestUrl.startsWith('https://crack-api.wrtn.ai/crack-gen/v3/chat-models?');
+        const token = cmuAccessToken(), owner = cmuReadOwner(token);
+        if (personal && (!owner || Date.now() < CMU_READ_AUTH.retryAt)) throw cmuWaitForLogin(false);
+        const requestKey = `GET:${owner}:${requestUrl}`;
         if (dedupe && CMU_API_INFLIGHT.has(requestKey))
             return CMU_API_INFLIGHT.get(requestKey);
         const task = (async () => {
@@ -2277,12 +2347,20 @@ function cmuMain() {
                 const res = await fetch(requestUrl, {
                     method: 'GET',
                     credentials: 'include',
-                    headers: apiHeaders(),
+                    headers: apiHeaders(token),
                     signal: controller?.signal,
                 });
-                if (!res.ok)
-                    throw new Error(`HTTP ${res.status}`);
-                return cmuAssertPayload(await res.json());
+                if (personal && res.status === 401 && token === cmuAccessToken()) throw cmuWaitForLogin(true);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = cmuAssertPayload(await res.json());
+                if (personal) {
+                    if (token !== cmuAccessToken() || Date.now() < CMU_READ_AUTH.retryAt)
+                        throw new Error('크랙 로그인 상태 변경');
+                    const auth = CMU_READ_AUTH;
+                    clearTimeout(auth.timer); auth.timer = auth.checks = auth.failures = auth.retryAt = 0;
+                    auth.waiting = false;
+                }
+                return data;
             }
             catch (error) {
                 if (error?.name === 'AbortError')
@@ -14551,7 +14629,7 @@ function cmuMain() {
     function cmuAttendDay(now = Date.now()) { return Math.floor((now + CMU_ATTEND_KST) / CMU_ATTEND_DAY); }
     function cmuAttendMidnight(day) { return (day + 1) * CMU_ATTEND_DAY - CMU_ATTEND_KST; }
     function cmuAttendOwner() {
-        if (!getCookie('access_token')) return '';
+        if (!cmuAccessToken()) return '';
         return getCookie('__w_id') || cclOwner();
     }
     function cmuAttendEnabled() { return cmuNoteOn('Attend') && settings.enabled !== false; }
@@ -14716,7 +14794,7 @@ function cmuMain() {
         if ((!cmuNoteOn('Sound') || !cmuNoteOn('Done')) && st.audio) { st.audio.close().catch(() => {}); st.audio = null; }
         if (!shouldRun()) { cmuNoteUnsubscribe(); st.pending.clear(); st.box?.remove(); return; }
         // 페이지당 각 한 번. 로그아웃·백그라운드에서는 요청을 시작하지 않는다.
-        if (!document.hidden && getCookie('access_token')) for (const [kind, path] of [['Crack', '/crack-api/alarm/check']]) {
+        if (!document.hidden && cmuAccessToken()) for (const [kind, path] of [['Crack', '/crack-api/alarm/check']]) {
             if (!cmuNoteOn(kind) || st.asked.has(kind)) continue;
             st.asked.add(kind);
             apiGet('https://crack-api.wrtn.ai' + path).then(json => cmuNoteResponse({ kind, method: 'GET' }, json)).catch(() => {});
@@ -14783,9 +14861,9 @@ function cmuMain() {
     function cclEnabled() { return shouldRun() && settings.chatList === true; }
     function cclRead(key, fallback) { try { const x=JSON.parse(localStorage.getItem(key)); return x && typeof x==='object' ? x : fallback; } catch (_) { return fallback; } }
     function cclWrite(key, data) { try { localStorage.setItem(key, JSON.stringify(data)); } catch (_) {} }
-    function cclOwner() {
+    function cclOwner(token = cmuAccessToken()) {
         // 인증 토큰 자체는 저장하지 않는다. 로그인/토큰이 바뀌면 이전 목록 캐시를 쓰지 않는다.
-        const token=getCookie('access_token') || ''; if (!token) return '';
+        if (!token) return '';
         let h=2166136261; for(let i=0;i<token.length;i++) h=Math.imul(h^token.charCodeAt(i),16777619);
         return (h>>>0).toString(36);
     }
@@ -16422,7 +16500,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     cmuDraftHash(text) === CMU_DRAFT.pending.textHash)) return;
                 cmuDraftClearPending('editing-continued');
             }
-            cmuDraftSaveNow(reason, { input, roomId: room, keepBlank: reason === 'partial-input' });
+            // React may have emptied this node since the input event.
+            cmuDraftSaveNow(reason, { input, roomId: room, keepBlank: true });
         }, CMU_DRAFT_SAVE_DELAY_MS);
     }
     function cmuDraftFlush(reason = 'flush') {
@@ -16445,9 +16524,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 cmuDraftClearPending('flush-after-edit');
             cmuDraftWrite(CMU_DRAFT.roomId, text, reason, CMU_DRAFT.pending);
         }
-        else if (!CMU_DRAFT.pending && !CMU_DRAFT.composing) {
-            cmuDraftDelete(CMU_DRAFT.roomId, `blank:${reason}`);
-        }
+        // Only the input handler can confirm an intentional clear. Pagehide,
+        // remount and visibility events can all see a temporary blank editor.
     }
     function cmuDraftRestoreDomFallback(input, text) {
         input.replaceChildren();
@@ -16568,7 +16646,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     async function cmuDraftIsPendingConfirmed(pending) {
         if (!pending?.roomId || !pending?.textHash)
             return false;
-        const page = await fetchRawMessagePage(pending.roomId, '');
+        // A pre-send cache entry or in-flight GET cannot prove non-delivery.
+        const page = await cmuSharedMessagePage(pending.roomId, '', true);
         const rows = Array.isArray(page?.arr) ? page.arr.slice(0, 60) : [];
         const baseline = new Set(pending.baselineIds || []);
         const minTime = Number(pending.at || 0) - 8000;
@@ -16604,7 +16683,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         setTimeout(async () => {
             if (token !== CMU_DRAFT.verifyToken || CMU_DRAFT.pending !== pending)
                 return;
-            let confirmed = false;
+            let confirmed = null;
             try {
                 confirmed = await cmuDraftIsPendingConfirmed(pending);
             }
@@ -16625,7 +16704,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             const currentInput = CMU_DRAFT.roomId === pending.roomId ? CMU_DRAFT.input : null;
             const currentText = currentInput instanceof Element ? cmuDraftReadText(currentInput) : '';
-            if (!cmuDraftIsBlank(currentText)) {
+            if (confirmed === null && !cmuDraftIsBlank(currentText)) {
+                // A failed lookup is not a negative result. Keep the send marker
+                // until a remount can verify it or the writer makes another edit.
+                pending.verificationDone = true;
+            } else if (!cmuDraftIsBlank(currentText)) {
                 cmuDraftWrite(pending.roomId, currentText, 'send-unconfirmed-with-text', null);
                 cmuDraftClearPending('send-unconfirmed-with-text');
             } else {
@@ -16678,7 +16761,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (confirmed)
                     break;
             }
-            catch (_) { }
+            catch (_) { return null; } // Keep pending until the site is reachable.
         }
         if (!cmuDraftCanRestore(input, roomId, token) || !cmuDraftVacant(input))
             return null;
@@ -20408,12 +20491,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     async function fetchBalance() {
         if (getDashVisible().cracker === false)
             return DASH.state.balance;
-        if (DASH_BALANCE.at && Date.now() - DASH_BALANCE.at < 10000)
+        const owner = cmuReadOwner();
+        if (owner && owner === DASH_BALANCE.owner && DASH_BALANCE.at && Date.now() - DASH_BALANCE.at < 10000)
             return DASH_BALANCE.value;
         try {
             const json = await apiGet('https://crack-api.wrtn.ai/crack-cash/crackers');
             const q = json?.data?.quantity;
             DASH_BALANCE.value = typeof q === 'number' ? q : null;
+            DASH_BALANCE.owner = owner;
             DASH_BALANCE.at = Date.now();
             return DASH_BALANCE.value;
         }
@@ -26563,7 +26648,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 next = doc.scrollHeight > doc.clientHeight + 1 ? doc : first || doc;
             }
             if (port !== next || marker !== group) unguard();
-            if (port !== next) { reading = false; bookmark = null; port = next || null; }
+            if (port !== next) {
+                clearTimeout(motionTimer); motionTimer = movingUntil = 0; movingTouch = false;
+                reading = false; bookmark = null; port = next || null;
+            }
             marker = group || null;
             reverse = reverseOffsets(port);
         }
@@ -27378,6 +27466,17 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!movingUntil || movingTouch) return;
             clearTimeout(motionTimer); motionTimer = 0;
             movingUntil = 0;
+            // The spinner or last line may have resized inside a fixed row.
+            // Measure before resuming the output anchor, even without scrollend.
+            if (current() && cmuKeyboardPolicy().assist && gap() < 64) {
+                CMU_COVER.queueTail();
+                // Only a user scroll to the end may replace the reading anchor.
+                // A late site jump during generation must keep the old paragraph.
+                if (holding() && !reading && !bookmark) {
+                    trimEnd(port);
+                    output.stable = snapshot() || output.stable;
+                }
+            }
             queueOutput();
         }
         // A cached native scrollTo or a descendant's scrollIntoView bypasses
@@ -27395,7 +27494,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return true;
         }
         function trimEnd(sc) {
-            if (sc !== port || !current() || editing() || restoring() || liftMoving(sc)) return;
+            // A native fling can cross our virtual end for many frames. Neither
+            // the scroll listener nor a concurrent resize may fight its momentum.
+            if (sc !== port || movingTouch || movingUntil || !current() || editing() || restoring() || liftMoving(sc)) return;
             const end = bottom();
             if (port.scrollTop <= end + 1) return;
             write(port, end);
@@ -27526,7 +27627,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(window, 'touchcancel', releaseTouch);
         listen(window, 'scrollend', e => {
             if ((e.target === document ? documentPort() : e.target) !== port) return;
-            settleMotion();
+            // Edge can dispatch this between successive wheel / momentum steps.
+            // For gestures the trailing movement timer owns the final correction.
+            if (movingTouch || movingUntil) return;
             // Inertia can finish after a layout handoff with no final resize.
             // Recheck only the bottom region, never move a reader down.
             if (current() && gap() < 64 && cmuKeyboardPolicy().assist) CMU_COVER.queueTail();
@@ -42167,7 +42270,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41824_BOOT_PENDING__;
+        delete page.__CMU_41825_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
