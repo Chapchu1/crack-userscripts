@@ -203,7 +203,13 @@ async function retainedRect(b) {
             await editor.tap();
             assert.ok(Math.abs(await resize(759.619) - 731.6) < 1, 'stale rectangle alone must not lift the editor');
             if (i === 1) {
-                await p.evaluate(pan => { visualViewport.offsetTop = pan; }, firstPan);
+                // Edge can send a caret scroll one frame before the new height.
+                // Force this ordering instead of relying on the test runner's speed.
+                await p.evaluate(async pan => {
+                    visualViewport.offsetTop = pan;
+                    visualViewport.dispatchEvent(new Event('scroll'));
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                }, firstPan);
                 assert.ok(await resize(405.33334) - firstPan <= 405.34, 'a new opening needs its own unpanned measurement');
                 await p.evaluate(() => { visualViewport.offsetTop = 0; });
             }

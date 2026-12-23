@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const { browser, page, run } = require('./fixture.cjs');
 
 async function chat(b, options = {}) {
-    const p = await page(b, { width: 411, height: 759, dpr: 2.625 });
-    await p.evaluate(({ reverse, native }) => {
+    const p = await page(b, { path: options.edge && '/stories/111111111111111111111111/episodes/222222222222222222222222',
+        width: 411, height: 759, dpr: 2.625 });
+    await p.evaluate(({ reverse, native, edge }) => {
         Object.defineProperty(navigator, 'userAgent', { value: navigator.userAgent + ' Android EdgA/159.0.0.0' });
         Object.defineProperty(visualViewport, 'height', { value: 759, writable: true });
         const main = document.querySelector('main'), sc = document.querySelector('#sc');
@@ -29,6 +30,41 @@ async function chat(b, options = {}) {
         host.append(box);
         box.style.cssText = 'margin:0 auto!important;background:#223;height:169px';
         box.setAttribute('data-sgb-input-box', '');
+        if (edge) {
+            const list = document.createElement('div');
+            list.style.cssText = 'display:flex;flex-direction:column;min-height:100%;flex-shrink:0';
+            sc.prepend(list);
+            list.append(stack, host);
+            last.dataset.role = 'assistant';
+            last.querySelector('.wrtn-markdown p').style.height = '250px';
+            last.querySelector('#actions').insertAdjacentHTML('beforeend',
+                '<span class="dropdown-button"><button aria-label="메시지 옵션">…</button></span>');
+            box.querySelector('textarea').value = '초안 유지';
+            stack.style.paddingBottom = '510px';
+            if (edge === 'nested') list.style.overflowY = 'auto';
+            if (edge === 'reverse') {
+                sc.style.display = 'flex';
+                sc.style.flexDirection = 'column-reverse';
+            }
+            if (edge === 'sticky') {
+                host.style.position = 'sticky';
+                stack.style.paddingBottom = '287px';
+            }
+            if (edge === 'arrow') stack.insertAdjacentHTML('afterend', '<div style="position:absolute;right:18px;bottom:228px">' +
+                '<button aria-label="맨 아래로">맨 아래로</button></div>');
+            if (edge === 'wrapper') {
+                stack.style.paddingBottom = '222px';
+                last.tabIndex = -1;
+                last.style.minHeight = (last.offsetHeight + 290) + 'px';
+            }
+            if (edge === 'hidden') stack.insertAdjacentHTML('afterbegin',
+                '<div data-message-group-id="placeholder" hidden></div>');
+            if (edge === 'transform') last.style.transform = 'translateZ(0)';
+            if (edge === 'solo') localStorage.cmu_settings_v010_beta = JSON.stringify({
+                keyboardCustom: true, keyboardReadingLift: false, keyboardComposerAssist: true,
+                editCaretGuard: false, scrollLock: false, restoreReading: false
+            });
+        }
         sc.scrollTop = sc.scrollHeight;
         window.lastLine = () => document.querySelector('#latest p');
         window.jump = () => Element.prototype.scrollTo.call(sc, { top: sc.scrollHeight, behavior: 'instant' });
@@ -40,6 +76,10 @@ async function chat(b, options = {}) {
     }, options);
     await run(p, 'm', undefined, src => src.replace('log(`loaded ${VERSION}`);',
         'window.reader=CMU_READING; window.freeScroll=cmuScrollLockFree; log(`loaded ${VERSION}`);'));
+    if (options.edge) {
+        await p.evaluate(() => cmu.setSettingFromQ('radiosonde', true));
+        await p.waitForSelector('#igx-live-popup.inline', { state: 'attached', timeout: 4000 });
+    }
     await p.waitForTimeout(480);
     return p;
 }
@@ -281,6 +321,60 @@ async function cycles(b) {
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
+// Reproduce the Edge recording using the browser's touch scroller. The strip
+// above the draft and the reply's own action row are independently measured.
+async function edgeTail(b, edge) {
+    const p = await chat(b, { reverse: true, edge });
+    try {
+        const input = p.locator('#compose textarea');
+        const client = await p.context().newCDPSession(p);
+        const swipe = async (from, to) => {
+            for (let i = 0; i <= 5; i++) {
+                await client.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart',
+                    touchPoints: [{ x: 130, y: from + (to - from) * i / 5 }] });
+                await p.waitForTimeout(20);
+            }
+            await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await p.waitForTimeout(390);
+        };
+        const gap = () => p.evaluate(() => {
+            const bar = document.querySelector('#igx-live-popup').getBoundingClientRect();
+            const row = document.querySelector('#actions').getBoundingClientRect();
+            return Math.round(bar.top - row.bottom);
+        });
+        const resize = h => p.evaluate(h => {
+            visualViewport.height = h;
+            visualViewport.dispatchEvent(new Event('resize'));
+        }, h);
+        await p.evaluate(() => { freeScroll(0); jump(); });
+        await p.waitForTimeout(240);
+        const closed = await gap();
+        await input.tap({ timeout: 3000 });
+        await resize(405.33);
+        await p.waitForTimeout(860);
+        await swipe(159, 20);
+        await swipe(159, 20);
+        const open = await gap();
+        await resize(759);
+        await p.waitForTimeout(650);
+        await swipe(455, 30);
+        const back = await gap();
+        await p.waitForTimeout(850);
+        const settled = await gap();
+        console.log({ edge, closed, open, back, settled });
+        for (const value of [closed, open, back, settled])
+            assert.ok(value >= -1 && value < 48, edge + ' actions to strip gap ' + value);
+        assert.ok(Math.abs(settled - back) <= 1, 'no delayed shift');
+        assert.ok(await input.evaluate(el => el === document.activeElement && el.value === '초안 유지'));
+        assert.ok(await p.locator('#actions button').first().evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        }), 'the last action must be usable');
+        await swipe(60, 355);
+        assert.ok(await gap() < -90, 'free to swipe away from the end');
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
 async function toolbarBack(b) {
     const p = await chat(b);
     try {
@@ -343,5 +437,9 @@ async function back(b) {
     try {
         const results = await Promise.allSettled([tail(b, false), tail(b, true), jumps(b), back(b), cycles(b), toolbarBack(b)]);
         for (const r of results) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
+        for (const cases of [['nested', 'arrow', 'wrapper', 'hidden'], ['transform', 'reverse', 'sticky', 'solo']]) {
+            const checks = await Promise.allSettled(cases.map(edge => edgeTail(b, edge)));
+            for (const r of checks) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
+        }
     } finally { await b.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
