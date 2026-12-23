@@ -14,6 +14,7 @@ node tests/design/mobile-room-button.cjs
 node tests/design/mobile-room-overlay.cjs
 node tests/design/mobile-keyboard.cjs
 node tests/design/mobile-scroll.cjs
+node tests/design/mobile-reading.cjs
 node tests/design/mobile-draft.cjs
 node tests/design/wish-keyboard.cjs
 node tests/design/wish-typing.cjs
@@ -67,6 +68,7 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `mobile-room-button.cjs`는 상단바 로고와 검색 위치, 접힌 방 설정 버튼 호출, 위치 네 가지와 기존 설정 이전, 상단바 교체 및 다른 버튼과의 겹침 여부를 확인합니다.
 - `mobile-room-overlay.cjs`는 스토리·캐릭터 채팅에서 방 설정 패널의 터치 영역, 라존데와 손잡이 복귀, 키보드가 열린 상태에서 초안 보존을 확인합니다.
 - `mobile-scroll.cjs`는 투명한 입력창을 포함한 대화 목록에서 마지막 줄 여백, 입력창 높이 변경과 직접 스크롤한 위치를 확인합니다.
+- `mobile-reading.cjs`는 마지막 답변의 빈 공간, 키보드를 닫으면서 달라진 주소창 높이, 생성 중·완료 후의 강제 스크롤과 직접 터치한 위치를 확인합니다.
 - `mobile-draft.cjs`는 Chromium의 한글 조합 입력을 사용해 자동저장 직전 편집기 교체, 삭제, 전송 직후 이전 대화 목록이 잠시 남는 경우를 검사합니다.
 - `wish-keyboard.cjs`는 두 스크립트의 단독·동시 실행에서 매니저 열기, 지연된 키보드 신호, 창 내부 입력과 채팅 복귀를 검사합니다.
 - `wish-typing.cjs`는 입력 중 불필요한 갱신과 실제 답변 수신을 구분하고, 전송 실패 시 편집기와 조합 중인 초안을 보호하는지 확인합니다.
