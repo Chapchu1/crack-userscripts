@@ -11,6 +11,8 @@ node tests/design/behavior.cjs
 node tests/design/wish-notices.cjs
 node tests/design/wish-recovery.cjs
 node tests/design/mobile-review.cjs
+node tests/design/mobile-user-note.cjs
+NOTE_MIX=1 node tests/design/mobile-user-note.cjs
 node tests/design/wish-review-save.cjs
 node tests/design/wish-review-reload.cjs
 node tests/design/wish-review-send.cjs
@@ -114,3 +116,5 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `review.cjs`는 배포 코드에서 가져온 검수 함수에 모의 저장소, 시계, 서버를 연결한다. 실제 메시지를 수정하지 않고 교정 전후의 오류와 중복 전송 여부를 검사한다.
 
 [전체 실측 결과](../../docs/design/matrix.md)
+
+유저노트 검사는 키보드가 뜨면 보이는 영역만 줄어드는 경우와 창 전체가 줄어드는 경우를 각각 재현합니다. 입력칸이 실제로 보이는 높이, 커서·선택 위치, 모델별 저장과 복귀, 2,000자 확장, 가로 화면, 편집 요소 재생성, 확대 해제와 요약메모리 분리를 검사합니다. NOTE_MIX=1은 위시 RP도 함께 실행합니다.

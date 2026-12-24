@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.34
+// @version      4.18.35
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.34' || page.__CMU_41834_BOOT_PENDING__) return;
-    page.__CMU_41834_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.35' || page.__CMU_41835_BOOT_PENDING__) return;
+    page.__CMU_41835_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.34';
+    const VERSION = '4.18.35';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -13524,10 +13524,12 @@ function cmuMain() {
     }
     function cmuMemoryClearLayout(dialog) {
         const record = CMU_MEMORY_UI.layouts.get(dialog);
+        clearTimeout(record?.reveal);
         record?.observer.disconnect();
         for (const [node, name] of record?.classes || []) node.classList.remove(name);
         dialog.classList.remove('cmu-memory-dialog');
         dialog.removeAttribute('data-cmu-memory-kind');
+        dialog.removeAttribute('data-cmu-note-fit');
         CMU_MEMORY_UI.layouts.delete(dialog);
     }
     function cmuMemoryRestoreDraft(ta) {
@@ -13582,12 +13584,63 @@ function cmuMain() {
         }
         cmuMemoryUpdateWarnings(dialog);
     }
+    function cmuNoteLayoutEditor(dialog) {
+        return [...dialog.querySelectorAll('textarea:not(.cmu-notes-editor)')].find(field =>
+            field.closest(CMU_MEMORY_DIALOG_SELECTOR) === dialog && !field.matches('.__chat_input_textarea'));
+    }
+    // Only for the keyboard opening. Never reselect, focus, or scroll the
+    // page to reveal a caret. Keep IME, native selection and manual pans intact.
+    function cmuNoteResize(dialog, record, height, fit) {
+        const last = record.height;
+        if (last === height) return;
+        record.height = height;
+        const opening = height < last &&
+            (last - height > 70 || dialog.dataset.cmuNoteFit !== fit || record.reveal);
+        clearTimeout(record.reveal);
+        record.reveal = 0;
+        dialog.dataset.cmuNoteFit = fit;
+        const field = document.activeElement;
+        if (!opening || !dialog.contains(field) || !field.matches('textarea.cmu-note-field,textarea.cmu-notes-editor') ||
+            field.selectionStart !== field.selectionEnd) return;
+        const pos = field.selectionStart;
+        record.reveal = setTimeout(() => {
+            record.reveal = 0;
+            if (document.activeElement !== field || !field.isConnected || field.selectionStart !== pos ||
+                field.selectionEnd !== pos || !field.clientHeight || field.scrollHeight <= field.clientHeight) return;
+            // Native textareas do not expose a caret rectangle. Measure a
+            // prefix in an isolated, single-use field with the same wrapping.
+            const css = getComputedStyle(field);
+            const host = document.createElement('div');
+            host.style.cssText = 'position:fixed;left:0;top:0;contain:strict;visibility:hidden;pointer-events:none';
+            const probe = document.createElement('textarea');
+            probe.style.cssText = 'display:block;box-sizing:content-box;height:0;border:0;padding:0;overflow:hidden';
+            probe.style.width = (field.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) + 'px';
+            for (const name of ['fontFamily','fontWeight','fontStyle','fontSize','lineHeight','letterSpacing',
+                'whiteSpace','wordBreak','overflowWrap','wordSpacing','tabSize']) probe.style[name] = css[name];
+            probe.value = field.value.slice(0,pos);
+            host.attachShadow({mode:'closed'}).append(probe);
+            document.body.append(host);
+            try {
+                const bottom = probe.scrollHeight + parseFloat(css.paddingTop);
+                const top = bottom - (parseFloat(css.lineHeight) || parseFloat(css.fontSize)*1.3);
+                const low = bottom + parseFloat(css.paddingBottom) - field.clientHeight;
+                if (field.scrollTop < low) field.scrollTop = low;
+                else if (field.scrollTop > top) field.scrollTop = top;
+            } finally { host.remove(); }
+        }, 70);
+    }
     function cmuMemoryViewport() {
         if (!CMU_MEMORY_UI.layouts.size) return;
         const viewport = window.visualViewport;
         const root = document.documentElement;
         const height = viewport?.height || innerHeight;
         const width = viewport?.width || innerWidth;
+        // Edge can resize only the visual viewport, with dvh and @media
+        // still describing the page behind the keyboard.
+        const fit = height <= 560 ? 'compact' : 'full';
+        for (const [dialog, record] of CMU_MEMORY_UI.layouts) {
+            if (record.editor) cmuNoteResize(dialog, record, height, fit);
+        }
         const values = {
             '--cmu-memory-height': `${Math.max(80, Math.floor(height - 24))}px`,
             '--cmu-memory-width': `${Math.max(160, Math.floor(width - 20))}px`,
@@ -13609,25 +13662,47 @@ function cmuMain() {
         for (const [dialog, record] of CMU_MEMORY_UI.layouts) {
             const kind = kinds.get(dialog);
             const wanted = kind === 'memory' ? settings.memoryUi : kind === 'note' && settings.userNoteUi;
-            if (!wanted || kind !== record.kind || (record.scroll && !dialog.contains(record.scroll))) cmuMemoryClearLayout(dialog);
+            // React may replace the field or reparent it inside a surviving scroll box.
+            const changed = kind === 'note' && (record.editor
+                ? record.path.some(([child, parent]) => child.parentElement !== parent) ||
+                    !dialog.classList.contains('cmu-memory-dialog') ||
+                    record.classes.some(([node, name]) => !node.classList.contains(name))
+                : cmuNoteLayoutEditor(dialog));
+            if (!wanted || kind !== record.kind || changed || (record.scroll && !dialog.contains(record.scroll))) cmuMemoryClearLayout(dialog);
         }
         for (const [dialog, kind] of kinds) {
             if (!kind) continue;
             cmuMemorySyncDrafts(dialog, kind);
             if (!(kind === 'memory' ? settings.memoryUi : settings.userNoteUi) || CMU_MEMORY_UI.layouts.has(dialog)) continue;
-            const scroll = [...dialog.querySelectorAll('div')].find(node => node.closest(CMU_MEMORY_DIALOG_SELECTOR) === dialog && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY))
+            const editor = kind === 'note' && cmuNoteLayoutEditor(dialog);
+            const path = [];
+            const scroll = editor ? null : [...dialog.querySelectorAll('div')].find(node =>
+                node.closest(CMU_MEMORY_DIALOG_SELECTOR) === dialog && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY))
                 || dialog.querySelector('textarea')?.parentElement;
             const classes = [];
             const addClass = (node, name) => { if (!node.classList.contains(name)) { node.classList.add(name); classes.push([node, name]); } };
-            if (scroll && scroll !== dialog) {
+            if (editor) {
+                // The first scrollable div can be a horizontal model list.
+                // Give the editor and its wrappers one shared height budget.
+                addClass(editor, 'cmu-note-field');
+                for (const hint of dialog.querySelectorAll('p,div,span')) {
+                    if (!hint.children.length && /^이채팅방에서반드시기억해줬으면하는내용을적어주세요[.!]?$/.test(cmuMemoryCompact(hint.textContent)))
+                        addClass(hint, 'cmu-note-hint');
+                }
+                for (let node = editor; node && node !== dialog; node = node.parentElement) {
+                    path.push([node, node.parentElement]);
+                    if (node !== editor) addClass(node, 'cmu-note-stack');
+                }
+            } else if (scroll && scroll !== dialog) {
                 addClass(scroll, 'cmu-memory-scroll');
                 for (let node = scroll.parentElement; node && node !== dialog; node = node.parentElement) addClass(node, 'cmu-memory-bridge');
             }
             dialog.classList.add('cmu-memory-dialog');
             dialog.dataset.cmuMemoryKind = kind;
             const observer = new MutationObserver(scheduleCmuMemoryUi);
-            observer.observe(dialog, { characterData: true, subtree: true });
-            CMU_MEMORY_UI.layouts.set(dialog, { kind, scroll, classes, observer });
+            observer.observe(dialog, { characterData: true, childList: kind === 'note', subtree: true,
+                ...(editor ? { attributeFilter: ['class'] } : {}) });
+            CMU_MEMORY_UI.layouts.set(dialog, { kind, scroll, editor, path, classes, observer });
         }
         const bindViewport = CMU_MEMORY_UI.layouts.size > 0;
         if (bindViewport !== CMU_MEMORY_UI.viewportBound) {
@@ -13683,6 +13758,45 @@ function cmuMain() {
       .cmu-memory-scroll { flex: 1 1 auto !important; min-height: 0 !important; max-height: none !important; overflow-y: auto !important; overflow-x: hidden !important; overscroll-behavior: contain; }
       .cmu-memory-dialog textarea { width: 100% !important; min-height: min(240px, 38dvh) !important; max-height: none !important; resize: vertical !important; box-sizing: border-box !important; touch-action: auto !important; user-select: text !important; -webkit-user-select: text !important; }
       .cmu-memory-dialog[data-cmu-memory-kind="note"] textarea { min-height: min(480px, 55dvh) !important; }
+      /* Keep the textarea itself scrollable. Only the outer dialog may
+         overflow if a landscape keyboard leaves too little room for its controls. */
+      html body .cmu-memory-dialog[data-cmu-note-fit] .cmu-note-stack {
+        display:flex!important;flex-direction:column!important;align-items:stretch!important;
+        flex:1 0 auto!important;min-width:0!important;min-height:0!important;
+        height:auto!important;max-height:none!important;overflow:visible!important;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit] :is(.cmu-note-field,.cmu-notes-editor) {
+        flex:1 0 104px!important;height:104px!important;min-height:104px!important;
+        max-height:none!important;overflow:auto!important;box-sizing:border-box!important;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] {
+        height:calc(var(--cmu-memory-height) + 12px)!important;max-height:calc(var(--cmu-memory-height) + 12px)!important;
+        padding:5px 10px!important;gap:4px!important;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] .cmu-note-stack {
+        padding-block:0!important;margin-block:0!important;gap:3px!important;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] :is(div,header,footer,section):has(> :is([data-cmu-notes-title],[data-cmu-notes-save],.cmu-notes-back,h2)) {
+        padding-block:0!important;margin-block:0!important;height:auto!important;min-height:0!important;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] :is([data-cmu-notes-title],h2) {
+        margin-block:0!important;padding-block:0!important;font-size:16px!important;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] [data-cmu-notes-title]::before {
+        width:30px;height:26px;flex-basis:30px;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] :is([data-radix-dialog-description],.cmu-note-hint) {display:none!important}
+      .cmu-memory-dialog[data-cmu-note-fit] .cmu-note-field:not([data-cmu-notes-native]) {font-size:max(15px,1em)}
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] .cmu-notes-strip {
+        flex-direction:row;align-items:center;gap:6px;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] .cmu-notes-tabs {flex:1 1 0;min-width:0;padding-block:2px}
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] .cmu-notes-info {
+        max-width:55%;min-width:0;padding:0;gap:4px;word-break:keep-all;
+      }
+      html body .cmu-memory-dialog[data-cmu-note-fit="compact"] :is(.cmu-note-field,.cmu-notes-editor) {
+        padding:6px 10px!important;line-height:1.48!important;margin-bottom:6px!important;
+      }
       .cmu-memory-limit-hint { font-size: 12px; line-height: 1.5; color: #e88464; padding: 6px 0; overflow-wrap: anywhere; }
       .cmu-memory-limit-hint[hidden] { display: none !important; }
       html[data-cmu-theme="light"] .cmu-memory-limit-hint { color: #a03219; }
@@ -43184,7 +43298,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41834_BOOT_PENDING__;
+        delete page.__CMU_41835_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
