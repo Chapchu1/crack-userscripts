@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.146
+// @version      0.5.147
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,7 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
-/* 0.5.146 · 교정 저장 대조 및 완료 후 자동 새로고침, 모바일 입력 초점 보호 */
+/* 0.5.147 · 교정본 즉시 표시, 최신 답변 재확인 및 전송 보호 */
 /* 0.5.145 · 첫 전송 보호, 교정 저장 재확인과 USER 대필 설정 분리 */
 /* 0.5.144 · 정보 카드의 거주지 자동 연동과 인물별 주입 */
 /* 0.5.143 · 로그인 대기와 상태창 인물별 거주지 교정 */
@@ -871,7 +871,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.146'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.147'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -45272,6 +45272,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   async function invalidateRefinerSource(messageId,previousFingerprint,nextFingerprint) {
     const room=state.currentRoom;if(!room)return;
     rpcmHistoryInvalidate(apiChatIdOf(room),'reviewed-source');
+    invalidateAiMemoryHistory();
     const affected=[];
     const mark=(draft,label)=>{if(!sourceDraftContains(draft,messageId))return false;draft.stale=true;draft.staleReason='원문 응답이 교정되었습니다. 새 원문으로 다시 검토해 주세요.';draft.sourceMutation={messageId,previousFingerprint,nextFingerprint,at:nowIso()};affected.push(label);return true;};
     for(const [area,row] of Object.entries(aiMemoryConfig(room).areas))if(mark(row.draft,AI_MEMORY_AREAS[area]?.label||area))row.status='재검토 필요';
@@ -50178,7 +50179,8 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Invalidate only message mutation routes. Read-only calls never touch the cache.
   const rpcmBaseApiRequest=apiRequest;
   apiRequest=async function(method,url,body=undefined){
-    const result=await rpcmBaseApiRequest(method,url,body);const verb=String(method||'GET').toUpperCase();
+    let result=await rpcmBaseApiRequest(method,url,body);const verb=String(method||'GET').toUpperCase();
+    if(verb==='GET'&&WSUITE.host?.reviewHistory)result=await WSUITE.host.reviewHistory(url,result);
     if(verb!=='GET'&&/\/chats\/([^/?]+)\/messages(?:\/|\?|$)/.test(String(url||''))){const match=String(url).match(/\/chats\/([^/?]+)\/messages/);if(match)rpcmHistoryInvalidate(decodeURIComponent(match[1]),verb);}
     return result;
   };
@@ -50186,11 +50188,12 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   async function rpcmHistoryAuthToken(){let token=readCrackAccessToken();for(let i=0;!token&&i<4;i++){await sleep(250);token=readCrackAccessToken();}if(!token){const e=rpcmHistoryError('Crack 로그인 정보를 읽지 못했습니다. 채팅 페이지를 새로고침하거나 다시 로그인해 주세요.',401);e.code='CRACK_AUTH_REQUIRED';throw e;}return token;}
   async function rpcmHistoryHttpGet(url,control){
     if(control?.cancelled)throw rpcmHistoryUserAbort();const token=await rpcmHistoryAuthToken();if(control?.cancelled)throw rpcmHistoryUserAbort();
-    return await new Promise((resolve,reject)=>{
+    const result=await new Promise((resolve,reject)=>{
       let settled=false,off=()=>{};const finish=(fn,value)=>{if(settled)return;settled=true;off();fn(value);};
       const handle=GM_xmlhttpRequest({method:'GET',url,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',Accept:'application/json, text/plain, */*',platform:'web','wrtn-locale':'ko-KR'},timeout:RPCM_CORE_PORT.requestTimeoutMs,onload:res=>{let parsed=null;try{parsed=res.responseText?JSON.parse(res.responseText):null;}catch{}if(res.status>=200&&res.status<300)finish(resolve,parsed??{ok:true});else{const detail=parsed?.message||parsed?.error||String(res.responseText||'').slice(0,250),retryAfter=rpcmRetryAfterMs(res.responseHeaders);finish(reject,rpcmHistoryError(`API 오류 ${res.status}${detail?`: ${detail}`:''}`,res.status,retryAfter));}},ontimeout:()=>finish(reject,rpcmHistoryError(`API 요청 시간 초과 (${Math.round(RPCM_CORE_PORT.requestTimeoutMs/1000)}초)`,408)),onerror:()=>finish(reject,rpcmHistoryError('네트워크 오류',0)),onabort:()=>finish(reject,rpcmHistoryUserAbort())});
       off=typeof control?.onAbort==='function'?control.onAbort(()=>{try{handle?.abort?.();}catch{}finish(reject,rpcmHistoryUserAbort());}):()=>{};
     });
+    return WSUITE.host?.reviewHistory?WSUITE.host.reviewHistory(url,result):result;
   }
   async function rpcmHistoryPage(chatId,cursor,limit,control,diag,context,pacer=null){
     let last=null;
@@ -50521,7 +50524,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.146-suite';
+  const SCRIPT_VERSION = '0.5.147-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -54699,7 +54702,7 @@ function sourceManifestOf(messages,{preserveStatusFences=false}={}) {
 let failedDraftEntry={rid:'',until:0};
 
 function openFailedDraftViewer(item,evicted=false){
-    if(state.modal||!WUI)return false;
+    if(state.modal||!WUI||item.scope&&item.scope!==WishCorrections.draftScope(getChatIdFromPath()))return false;
     const title=item.gateToken?'이미 전송됐을 수 있는 입력문':'보내지 못한 입력문';
     let desc=item.gateToken?'이미 전송됐을 수 있습니다. 크랙 화면을 확인한 뒤 필요할 때만 사용하세요. 이 탭 메모리에만 임시 보관 중이며 새로고침하거나 탭을 닫으면 사라집니다.':'이 탭 메모리에만 임시 보관 중입니다. 새로고침하거나 탭을 닫으면 사라지니 필요하면 복사해 두세요.';
     if(evicted)desc='방마다 최근 5개까지만 보관해 목록에서 뺀 입력문입니다. 지금 복사해 두지 않으면 다시 볼 수 없습니다. '+desc;
@@ -54708,10 +54711,10 @@ function openFailedDraftViewer(item,evicted=false){
 
 function keepFailedDraft(rid,item){
     rid=String(rid||'');if(!rid||typeof item?.text!=='string'||!item.text.trim())return false;
-    const list=failedSendDrafts.get(rid)||[],same=list.find(x=>x.text===item.text),gateToken=String(item.gateToken||'');
+    const list=failedSendDrafts.get(rid)||[],same=list.find(x=>x.text===item.text&&x.scope===item.scope),gateToken=String(item.gateToken||'');
     if(same){if(gateToken&&same.gateToken===gateToken){same.reason=item.reason;same.auto=!!item.auto;}return true;}
-    list.push({text:item.text,at:item.at??Date.now(),reason:item.reason,auto:!!item.auto,offered:false,gateToken});failedSendDrafts.set(rid,list);
-    while(list.length>5){const oldest=list.shift();if(!openFailedDraftViewer(oldest,true))notify('보관 한도(방마다 5개)를 넘어 가장 오래된 보관 입력문을 목록에서 뺐습니다. 앞부분: '+oldest.text.slice(0,60),'warn',10000);}
+    list.push({text:item.text,at:item.at??Date.now(),reason:item.reason,auto:!!item.auto,offered:false,gateToken,scope:item.scope});failedSendDrafts.set(rid,list);
+    while(list.length>5){const oldest=list.shift();if((!oldest.scope||oldest.scope===WishCorrections.draftScope(getChatIdFromPath()))&&!openFailedDraftViewer(oldest,true))notify('보관 한도(방마다 5개)를 넘어 가장 오래된 보관 입력문을 목록에서 뺐습니다. 앞부분: '+oldest.text.slice(0,60),'warn',10000);}
     return true;
   }
 
@@ -67353,16 +67356,214 @@ function roomCopyMergeCognition(targetRaw,sourceRaw,targetRid) {
       });
     });
   }
-  async function fetchRecentMessages(chatId,limit=30) {
+  // One tab, bounded by room/account/branch. These are short-lived read guards,
+  // never alternative sources for PATCH, and never written to the user's memory.
+  const WishCorrections=(()=>{
+    const books=new Map(),editing=new WeakMap();
+    const problem=()=>Object.assign(Error('교정본과 현재 대화가 일치하는지 아직 확인하지 못해 보내지 않았어요. 교정 저장 상태를 다시 확인해 주세요.'),{code:'WISH_CORRECTION_PENDING'});
+    const body=s=>normalizeLineBreaks(WSUITE.host.refinerCleanText(s)).trimEnd();
+    const id=m=>String(messageIdOf(m)||'');
+    const identity=m=>[m.branchId||m.forkId||m.threadId,m.parentMessageId||m.parentId||m.replyToMessageId,m.turnId,m.parentTurnId].map(v=>String(v||''));
+    function key(rid){
+      const room=state.currentRoom;
+      if(!room||String(apiChatIdOf(room))!==String(rid)||room.chatId!==getRoomScopeKey(rid)||getChatIdFromPath()!==String(rid))return '';
+      return JSON.stringify([room.chatId,localRestoreEpoch,WishLocal.reviewOwner(),location.pathname,WishLocal.reviewBranch()]);
+    }
+    function book(rid,create=false){
+      if(!books.size&&!create)return null;
+      const k=key(rid);
+      if(!k)return null;
+      if(create&&!books.has(k)){
+        books.set(k,new Map());
+        if(books.size>8)books.delete(books.keys().next().value);
+      }
+      const b=books.get(k);
+      if(b)for(const [mid,e] of b)if(e.sent&&Date.now()-e.at>1800000)b.delete(mid);
+      return (b?.size||create)?b:null;
+    }
+    function start(){
+      const room=state.currentRoom;
+      if(!room)return ()=>{};
+      editing.set(room,(editing.get(room)||0)+1);
+      return ()=>{const n=editing.get(room)-1;if(n)editing.set(room,n);else editing.delete(room);};
+    }
+    function stage(rid,target,after){
+      const b=book(rid,true);
+      if(!b||b.size>=32&&!b.has(String(target.id))&&![...b.values()].some(e=>e.sent))throw problem();
+      const mid=String(target.id),old=b.get(mid);
+      const entry={mid,at:Date.now(),before:new Set([...(old?.before||[]),body(target.content)].slice(-6)),
+        after:body(after),path:identity(target.raw),verified:false,sent:false};
+      b.delete(mid);b.set(mid,entry);
+      // Never evict a pending first-send check in favour of an older sent edit.
+      for(const [id,item] of b){if(b.size<=32)break;if(item.sent)b.delete(id);}
+      return {entry,rollback(){if(b.get(mid)===entry){b.delete(mid);if(old)b.set(mid,old);}}};
+    }
+    function invalidate(room,mid){
+      WishHistory.changed(String(apiChatIdOf(room)));
+      RecallPrefetch.drop(mid);
+      WishLocal.resetRecent();
+      if(room.pending)room.pending.recallNeedsRefresh=true;
+      state.nameSceneByChatId.delete(String(room.chatId));
+      room.recentRpContextText='';
+      room.autoRecallContextText='';
+      if(room.wishSuite)room.wishSuite.sceneText='';
+    }
+    function checkRow(rid,e,row,detail=false){
+      const seen=carrierBodyObservation(row,rid,e.mid,detail?'detail':'list');
+      if(seen.state!=='readable'||refinerRowInactive(row)||identity(row).some((v,i)=>(!detail||v)&&v!==e.path[i]))throw problem();
+      return seen;
+    }
+    // Normal reads already contain the verified text. If a cache regresses,
+    // require the full matching row from a different list and the independent
+    // detail endpoint. Never splice locally remembered text into server data.
+    async function reconcile(rid,rows,{dispatch=false,latest=false}={}){
+      const b=book(rid);
+      if(!b||!Array.isArray(rows))return rows;
+      let alternate,copy,full;
+      const active=(list,e,hit,detail)=>{
+        const path=list.filter(m=>messageRoleOf(m)!=='system');
+        if(!refinerActiveRow(path,{id:e.mid,raw:hit,reviewScope:{chatId:rid}},detail,true))throw problem();
+      };
+      const assert=e=>{if(book(rid)!==b||b.get(e.mid)!==e)throw problem();};
+      const options={noCache:true,extensionRead:true,timeoutMs:4500};
+      const base='https://crack-api.wrtn.ai/crack-gen/v3/chats/'+encodeURIComponent(rid)+'/messages';
+      const listing=async limit=>{
+        const data=refinerPayload(await apiRequest('GET',base+'?limit='+limit,undefined,options));
+        if(!Array.isArray(data.messages))throw problem();
+        return data.messages;
+      };
+      for(const e of [...b.values()]){
+        const at=rows.findIndex(m=>id(m)===e.mid);
+        const required=!e.sent&&(dispatch||latest);
+        if(at<0&&!required)continue;
+        if(!e.verified)throw problem();
+        const row=rows[at];
+        const retired=m=>!!(m?.deleted||m?.isDeleted||m?.discarded||m?.isDiscarded||m?.supersededBy||m?.isSelected===false);
+        if(row&&refinerRowInactive(row)&&e.sent)continue;
+        if(required&&(!row||retired(row))){
+          const other=await listing(50);
+          assert(e);
+          const match=other.find(m=>id(m)===e.mid);
+          if((!match&&other.length<50||retired(match))&&(!row||retired(row))){
+            let removed=false;
+            try{
+              const m=refinerDetail(await apiRequest('GET',base+'/'+encodeURIComponent(e.mid),undefined,options));
+              removed=id(m)===e.mid&&retired(m)&&(!m.chatId||String(m.chatId)===String(rid));
+            }catch(error){
+              if(![404,410].includes(Number(error?.diagnostic?.httpStatus)))throw error;
+              removed=!row&&!match&&other.length<50;
+            }
+            assert(e);
+            if(removed){
+              b.delete(e.mid);
+              invalidate(state.currentRoom,e.mid);
+              throw Object.assign(problem(),{message:'교정한 응답이 삭제되거나 다른 답변으로 바뀌었어요. 현재 대화를 확인한 뒤 다시 보내 주세요.'});
+            }
+          }
+        }
+        if(row&&rows.some((m,i)=>i!==at&&id(m)===e.mid))throw problem();
+        const raw=row&&checkRow(rid,e,row).rawText;
+        if(required&&row)active(rows,e,row,row);
+        const current=row&&body(raw);
+        if(current===e.after&&!(dispatch&&!e.sent))continue;
+        const detail=refinerDetail(await apiRequest('GET',base+'/'+encodeURIComponent(e.mid),undefined,options));
+        assert(e);
+        const single=checkRow(rid,e,detail,true);
+        if(current===e.after&&normalizeLineBreaks(single.rawText)===normalizeLineBreaks(raw))continue;
+        // Missing from a short window is not evidence of a deletion. Resolve
+        // historical edits by ID without growing the window used for ranking.
+        let fresh;
+        if(at<0||at>=20){
+          if(!full?.some(m=>id(m)===e.mid))full=await refinerPath(rid,e.mid,await listing(50),()=>assert(e));
+          fresh=full;
+        }else fresh=alternate??=await listing(20);
+        assert(e);
+        const matches=fresh.filter(m=>id(m)===e.mid);
+        if(matches.length!==1)throw problem();
+        const twin=checkRow(rid,e,matches[0]);
+        if(required||latest||dispatch){
+          // A fresh list with a different head could contain a new user
+          // turn, reroll or fork. Never merge across those boundaries.
+          const a=rows.filter(m=>messageRoleOf(m)!=='system'),z=fresh.filter(m=>messageRoleOf(m)!=='system');
+          const count=Math.min(a.length,z.length);
+          if(!count||a.slice(0,count).some((m,i)=>id(m)!==id(z[i])||messageRoleOf(m)!==messageRoleOf(z[i])||
+             identity(m).some((v,k)=>v!==identity(z[i])[k])||refinerRowInactive(m)!==refinerRowInactive(z[i])))throw problem();
+          if(required)active(fresh,e,matches[0],detail);
+        }
+        if(normalizeLineBreaks(single.rawText)!==normalizeLineBreaks(twin.rawText))throw problem();
+        const actual=body(twin.rawText);
+        if(actual!==e.after){
+          // A later independent edit must agree with BOTH reads. A known
+          // preimage is never taken as a new edit, even on two stale reads.
+          if(e.before.has(actual)||actual!==current)throw problem();
+          b.set(e.mid,{...e,before:new Set([...e.before,e.after]),after:actual,at:Date.now(),sent:false});
+          invalidate(state.currentRoom,e.mid);
+          throw Object.assign(problem(),{message:'교정 뒤 같은 답변이 다시 편집되어 전송을 멈췄어요. 최신 답변을 확인해 주세요.'});
+        }
+        if(!row){
+          if(rows.length<50||fresh.findIndex(m=>id(m)===e.mid)<rows.length)throw problem();
+          continue;
+        }
+        if(!e.before.has(current)||current===e.after)throw problem();
+        if(!copy)copy=rows.slice();
+        copy[at]=matches[0];
+      }
+      return copy||rows;
+    }
+    function pending(rid){
+      return editing.has(state.currentRoom)||!![...(book(rid)?.values()||[])].some(e=>!e.sent);
+    }
+    async function ticket(rid){
+      const b=book(rid),room=state.currentRoom,entries=b?[...b.values()]:[];
+      const scope=draftScope(rid);
+      if(editing.has(room))throw problem();
+      for(const e of entries){
+        if(e.verified||!e.recheck||Date.now()<e.retryAt)continue;
+        if(b!==book(rid)||b.get(e.mid)!==e)throw problem();
+        try{await e.recheck();}
+        catch(error){
+          e.retryAt=Date.now()+Math.max(1000,Number(error?.retryAfterMs)||0);
+          if(crackAccessDenied(error))throw error;
+          throw problem();
+        }
+      }
+      if(editing.has(room)||entries.some(e=>!e.verified))throw problem();
+      const check=()=>{
+        const live=book(rid);
+        if(room!==state.currentRoom||editing.has(room)||scope!==draftScope(rid)||entries.some(e=>live?.get(e.mid)!==e||!e.verified)||
+           [...(live?.values()||[])].some(e=>!e.sent&&!entries.includes(e)))throw problem();
+      };
+      check();
+      return {check,protected:entries.some(e=>!e.sent),sent(){for(const e of entries)e.sent=true;}};
+    }
+    function display(rid,mid,after){
+      const entry=book(rid)?.get(String(mid));
+      return !!entry?.verified&&entry.after===body(after);
+    }
+    function carrier(rid,mid,raw){
+      const e=book(rid)?.get(String(mid));
+      if(e&&(!e.verified||body(raw)!==e.after))throw problem();
+    }
+    const draftScope=rid=>JSON.stringify([rid,WishLocal.reviewOwner(),WishLocal.reviewBranch()]);
+    return {stage,start,invalidate,pending,ticket,reconcile,display,carrier,draftScope,active:rid=>!!book(rid)};
+  })();
+
+
+  async function fetchRecentMessages(chatId,limit=30,correctionCheck=null) {
     const finish=typeof WishPerformance==='undefined'?()=>{}:WishPerformance.start('recentRead');
     let localRead;
     try{localRead=WishLocal.ticket(chatId);}catch{}
     try {
-    const data=await apiRequest('GET',`https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages?limit=${limit}`);
-    const messages=data?.data?.messages??data?.messages;
+    const protectedRead=WishCorrections.active(chatId);
+    const data=await apiRequest('GET',`https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages?limit=${limit}`,undefined,protectedRead?{noCache:true}:{});
+    let messages=data?.data?.messages??data?.messages;
     if(!Array.isArray(messages)||messages.some(m=>!messageIdOf(m)||!['user','assistant','system'].includes(messageRoleOf(m))))
       throw WLOG.tag(Error('최근 대화 목록 응답 형식을 확인할 수 없습니다. 기존 기준점은 유지합니다.'),'CRACK_LIST_FORMAT');
     const ids=messages.map(m=>String(messageIdOf(m)));if(new Set(ids).size!==ids.length)throw WLOG.tag(Error('최근 대화 목록에 중복 ID가 있습니다.'),'CRACK_LIST_CHANGED');
+    if(WishCorrections.active(chatId)){
+      refinerPayload(data);
+      messages=await WishCorrections.reconcile(chatId,messages,correctionCheck||{});
+    }
     SuiteIntegration.observe(chatId,messages);
     try{WishLocal.observe(localRead,messages,data);}catch{}
     return messages;
@@ -67489,7 +67690,10 @@ async function fetchMessage(chatId, messageId, {refinerRead=false}={}) {
       if(!matches.length){diagnostics.push({source:'list',idPresent:false});return {state:'unavailable',message:null,rawText:'',originalText:'',notListed:true};}
       return observe(matches[0],'list');
     };
-    const result=observation=>({message:observation.message||null,rawText:observation.rawText||'',originalText:observation.originalText||'',state:observation.state,diagnostics});
+    const result=observation=>{
+      if(observation.state==='readable')WishCorrections.carrier(chatId,messageId,observation.rawText);
+      return {message:observation.message||null,rawText:observation.rawText||'',originalText:observation.originalText||'',state:observation.state,diagnostics};
+    };
     const unavailable=()=>result({state:'unavailable'});
     const same=(a,b)=>a.state===b.state&&['empty','readable'].includes(a.state)&&normalizeLineBreaks(a.rawText)===normalizeLineBreaks(b.rawText);
     if(!String(chatId||'')||!String(messageId||''))throw carrierBodyReadError('WISH_CARRIER_IDENTITY','AI 원문을 확인할 방 또는 메시지 ID가 없습니다.',diagnostics);
@@ -67599,7 +67803,7 @@ async function fetchMessage(chatId, messageId, {refinerRead=false}={}) {
       } catch (e) {
         if(options.refinerWrite&&(e?.diagnostic?.method!=='PATCH'||![404,405].includes(Number(e.diagnostic.httpStatus))))throw e;
         unanswered=unanswered&&e?.code==='CRACK_NETWORK';
-        if(crackAccessDenied(e)||e?.code==='WISH_REFINER_STALE'||e?.code==='WISH_AUTO_START_CANCELLED'||String(e?.code||'').startsWith('WISH_CARRIER_'))throw e;
+        if(crackAccessDenied(e)||e?.code==='WISH_REFINER_STALE'||e?.code==='WISH_CORRECTION_PENDING'||e?.code==='WISH_AUTO_START_CANCELLED'||String(e?.code||'').startsWith('WISH_CARRIER_'))throw e;
         errors.push(`${label}: ${String(e?.message||e)}`);
       }
     }
@@ -70167,6 +70371,10 @@ const CRACK_LIST_PAGE=500,CRACK_LIST_PAGE_SAFE=50,CRACK_LIST_SLOW_MS=600000;
       // partial: it is returned marked, never kept as the room's copy (below).
       if (control?.untilIds?.length && control.untilIds.every(id => ids.has(String(id)))) { partial = true; break; }
       cursors.add(next); cursor = next;
+    }
+    if(WishCorrections.active(chatId)&&!control?.refinerProbe){
+      const checked=await WishCorrections.reconcile(chatId,messages);
+      if(checked!==messages)checked.forEach((row,i)=>{messages[i]=row;});
     }
     const oldest=Object.defineProperty(messages.reverse(),'wishReadHost',{value:useCrackApiFallback?'crack-api':'contents-api'});Object.defineProperty(oldest,'wishReadSeq',{value:historyTicket.seq});Object.defineProperty(oldest,'wishReadPartial',{value:partial});if(!partial)WishHistory.seed(String(chatId),oldest,historyTicket);return oldest;
 
@@ -75947,7 +76155,7 @@ const WishLocal=(()=>{
       const url='https://crack-api.wrtn.ai/crack-gen/v3/chats/'+encodeURIComponent(sc.chatId)+'/messages?limit=50'+(cursor?'&cursor='+encodeURIComponent(cursor):'');
       const response=await apiRequest('GET',url,undefined,{noCache:true});
       check();
-      const d=response?.data??response,ms=d?.messages;
+      const d=response?.data??response,ms=await WishCorrections.reconcile(sc.chatId,d?.messages);
       if(outOfScope(sc,response)||outOfScope(sc,d)||!Array.isArray(ms)||ms.some(m=>!messageIdOf(m)||outOfScope(sc,m)||!['user','assistant','system'].includes(messageRoleOf(m)))||
          (ms.length&&!Object.hasOwn(d,'nextCursor')&&typeof d.hasNext!=='boolean')||(d.hasNext&&!d.nextCursor))throw fail('대화 목록의 방 또는 다음 페이지를 확인할 수 없습니다.');
       const next=String(d.nextCursor??'');
@@ -76395,7 +76603,8 @@ const WishLocal=(()=>{
     if(last.size>5)last.delete(last.keys().next().value);
     hubChanged();
   }
-  return {recent,matchesTail,watchRecent,resetRecent,onPanelClosed,drop:sc=>{cache=null;resetRecent();checkpoints.delete(sc.key);if(pool?.key===sc.key)resetPool();},resetPool,prefetch,automaticCards,autoLine,choose,scope,load,write,ticket,observe,collect,autoStatus,rules,newRule,removeRule,insert,initial,rows,scan,source,prepare,frontier,record,last,cutReason,conflict,quoteCards,
+  return {reviewOwner:()=>{try{const who=owner();return who.startsWith('session:')?'session:'+aiHashTiny(who):who;}catch{return 'offline';}},reviewBranch:branch,
+    recent,matchesTail,watchRecent,resetRecent,onPanelClosed,drop:sc=>{cache=null;resetRecent();checkpoints.delete(sc.key);if(pool?.key===sc.key)resetPool();},resetPool,prefetch,automaticCards,autoLine,choose,scope,load,write,ticket,observe,collect,autoStatus,rules,newRule,removeRule,insert,initial,rows,scan,source,prepare,frontier,record,last,cutReason,conflict,quoteCards,
     mountHub,hubChanged,lastLabel,cutHint,noteCut,outOfScope,open:(tab=0)=>openLocalPanel(tab).catch(e=>notify(e?.code==='WISH_CARRIER_LOCAL_CHANGED'?e.message:'로컬 자료를 열 수 없습니다. 방과 저장 공간을 확인해 주세요.','warn',5000))};
 })();
 
@@ -76893,7 +77102,7 @@ async function openLocalPanel(section=0){
       const recovery=await recoverGenerationGate(apiChatIdOf(room));
       if(recovery.pending)return {active:activePendingItems(p).length,deferred:true};
     }
-    let frame=knownFrame||stableFrame(await fetchRecentMessages(apiChatIdOf(room),50));
+    let frame=knownFrame||stableFrame(await fetchRecentMessages(apiChatIdOf(room),50,{latest:reason==='before-send'||reason==='before-reroll'}));
     if(ExternalReplay.changed(apiChatIdOf(room),replayEpoch))return {deferred:true};
     const rid=String(apiChatIdOf(room)),headSignature=JSON.stringify(sourceManifestOf(frame.messages.slice(0,50)));
     if(p.previousCarrierCleanup?.messageId&&p.verified===true&&p.messageId&&p.contextBlock){
@@ -76964,6 +77173,12 @@ async function openLocalPanel(section=0){
     // recent messages the recall keeps between sends (autoRecallContextText, set below from this same frame).
     const sceneOf=m=>m?recallSceneText(stripOurContextBlock(messageTextOf(m)).text):'';
     const sendReason=reason==='before-send'||reason==='before-reroll',recentText=sendReason?'':recentSceneText(frame);
+    if(sendReason&&WishCorrections.pending(rid)){
+      // The user text is carried separately. Rebuild only the derived scene,
+      // using the same stable rows as normal automatic memory extraction.
+      room.recentRpContextText=frame.stable.slice(0,APP.autoScanMessageLimit)
+        .map(m=>stripAutomationNoise(messageTextOf(m))).filter(Boolean).join('\n').slice(-12000);
+    }
     const cognitionScene=reason==='before-send'?sceneOf(frame.latest):reason==='before-reroll'?[sceneOf(frame.carrier),String(messageTextOf(frame.messages.find(m=>messageRoleOf(m)==='user'&&String(messageIdOf(m)||'')===frame.latestUserId))||'')].filter(x=>x.trim()).join('\n\n'):recentText;
     // A reroll writes each fact as the send it replaces did: it reads the sticky map that send read (cognitionStickySend).
     const cognitionStickyIn=reason==='before-reroll'&&p.cognitionStickySend?p.cognitionStickySend:(p.cognitionSticky||{});
@@ -77768,9 +77983,11 @@ function restorePendingDraft(){
     const rid=String(apiChatIdOf(state.currentRoom)||'');
     if(!rid||rid!==String(getChatIdFromPath()||'')||state.currentChatId!==getRoomScopeKey(rid,location.href))return false;
     const list=failedSendDrafts.get(rid);if(!list?.length)return false;
+    const scope=WishCorrections.draftScope(rid);
+    const matches=item=>!item.scope||item.scope===scope;
     if(failedDraftEntry.rid!==rid||Date.now()>failedDraftEntry.until)for(const item of list)item.auto=false;
     if(!generationGates.has(rid)){
-      const item=[...list].reverse().find(x=>x.auto);
+      const item=[...list].reverse().find(x=>x.auto&&matches(x));
       if(item){
         const c=findCrackComposer();if(!c)return false;
         if(restoreComposerDraft(c,item.text)){
@@ -77780,7 +77997,7 @@ function restorePendingDraft(){
         item.auto=false;
       }
     }
-    const item=list.find(x=>!x.offered);if(item&&openFailedDraftViewer(item))item.offered=true;
+    const item=list.find(x=>!x.offered&&matches(x));if(item&&openFailedDraftViewer(item))item.offered=true;
     return false;
   }
 
@@ -79355,7 +79572,8 @@ async reanalyzeLatest(rid){
       if(shapeRefused){shapeRefused=false;if(!useCrackApiFallback)crackListPage=CRACK_LIST_PAGE_SAFE;}
       const data=result.data;
       if(!Array.isArray(data?.messages))throw WLOG.tag(new Error('대화 목록 형식이 달라 자동 처리를 멈췄습니다.'),'CRACK_LIST_FORMAT');
-      const page=data.messages.map(normalMessage),next=data.nextCursor==null?'':String(data.nextCursor);
+      const guarded=WishCorrections.active(rid)?await WishCorrections.reconcile(rid,data.messages):data.messages;
+      const page=guarded.map(normalMessage),next=data.nextCursor==null?'':String(data.nextCursor);
       if((options.all || options.turns || options.afterId || required.length) && page.length && typeof data.hasNext!=='boolean' && !Object.hasOwn(data,'nextCursor'))
         throw WLOG.tag(new Error('대화 끝을 확인할 페이지 정보가 없습니다. 전체를 읽었다고 처리하지 않았습니다.'),'CRACK_LIST_PAGING');
       if((!page.length && (next || data.hasNext===true)) || (data.hasNext===true && !next))
@@ -79496,7 +79714,7 @@ async reanalyzeLatest(rid){
   function sendNeedsPreparation(room,rid){
     try{
       if(!room||String(apiChatIdOf(room))!==rid)return true;
-      if(room.pending||WishNewChatInjection.wanted(room)||generationGates.has(rid)||ExternalReplay.pending(rid)||room.unified?.draft||U3.publicationPending(room))return true;
+      if(WishCorrections.pending(rid)||room.pending||WishNewChatInjection.wanted(room)||generationGates.has(rid)||ExternalReplay.pending(rid)||room.unified?.draft||U3.publicationPending(room))return true;
       if(WSUITE.host?.automation(room)==='suite')return !!WSUITE.host?.managesAutomation?.(rid)&&isAiAutomationReady(loadAiSettings());
       const auto=U3.view(room);
       return auto.enabled!==false&&(auto.memoryEnabled!==false||auto.observeEnabled!==false)&&isAiAutomationReady(loadAiSettings());
@@ -79520,6 +79738,7 @@ async reanalyzeLatest(rid){
       if(unstartedRooms.has(room))void saveRoom(room).catch(e=>console.warn('[Wish] 첫 전송 방 저장 실패',e));
       return result;
     }
+    const draftScope=WishCorrections.pending(rid)?WishCorrections.draftScope(rid):undefined;
     const socket=this,currentRoom=state.currentRoom,sendRoute=state.routeEpoch,sendRestore=localRestoreEpoch;let replay=null,sendAttempted=false,overrideUsedAt=null,stickyBefore=null;
     const previous=sendPreparationQueues.get(rid)||Promise.resolve();
     const task=previous.catch(()=>{}).then(async()=>{
@@ -79529,6 +79748,8 @@ async reanalyzeLatest(rid){
         if(rid!==currentChat()||sendRoute!==state.routeEpoch||sendRestore!==localRestoreEpoch||currentRoom!==state.currentRoom)throw Error('방 전환 또는 복원으로 전송 준비를 취소했습니다.');
       };
       try{
+      assertActive();
+      const corrections=await waitForWishOperation(WishCorrections.ticket(rid),controller.signal);
       assertActive();await waitForWishOperation(U3.waitForPublication(currentRoom),controller.signal);assertActive();await waitForWishOperation(U3.assertDraftReady(currentRoom),controller.signal);assertActive();
       replay=ExternalReplay.claim(rid,parsed.event);
       {const g=generationGates.get(rid);if(g?.autoOnly&&!replay&&currentRoom&&!currentRoom.pending)releaseGenerationGate(rid,g,'auto-only');}
@@ -79561,6 +79782,7 @@ async reanalyzeLatest(rid){
         // The full history could not be read: the injection already on the server stays as it is and this message is sent;
         // the failure is recorded as the periodic check records it.
         if(prepared?.readFailed){
+          if(corrections.protected||prepared.readFailed.code==='WISH_CORRECTION_PENDING')throw prepared.readFailed;
           if(currentRoom.pending?.localWish)throw Error('이전 임시 자료를 확인할 수 없어 전송을 보류합니다. 서버 재검증 후 다시 시도해 주세요.');
           recordPendingSyncError(currentRoom,prepared.readFailed);
           // This turn's injection did not reach the server, so this send does not use up 인지 골라서's one-time choice or its full
@@ -79584,12 +79806,12 @@ async reanalyzeLatest(rid){
       const dispatchPrepared=async()=>{
       assertActive();
       // 주입·재전송이 없는 방의 기준점은 자동 정리의 생성 추적용입니다. 읽지 못하면 자동 정리가 없는 방과 같이 추적 없이 보냅니다.
-      const untrackedOk=!replay&&!!currentRoom&&!currentRoom.pending&&isAiAutomationReady();let untracked=false;
+      const untrackedOk=!corrections.protected&&!replay&&!!currentRoom&&!currentRoom.pending&&isAiAutomationReady();let untracked=false;
       let baselineFrame=null;
       for(let attempt=0;;attempt++){
-        try{baselineFrame=stableFrame(await waitForWishOperation(fetchRecentMessages(rid,50),controller.signal));assertActive();break;}
+        try{baselineFrame=stableFrame(await waitForWishOperation(fetchRecentMessages(rid,50,{dispatch:true}),controller.signal));assertActive();break;}
         catch(error){
-          if(untrackedOk&&!controller.signal.aborted){assertActive();untracked=true;break;}
+          if(untrackedOk&&error?.code!=='WISH_CORRECTION_PENDING'&&!controller.signal.aborted){assertActive();untracked=true;break;}
           const code=String(error?.code||''),hs=Number(error?.diagnostic?.httpStatus)||0;
           const transient=code==='CRACK_TIMEOUT'||code==='CRACK_NETWORK'||code==='CRACK_AUTH_MISSING'||(code==='CRACK_HTTP'&&(hs===429||(hs>=500&&hs<600)));
           if(!transient||controller.signal.aborted)throw error;
@@ -79609,7 +79831,7 @@ async reanalyzeLatest(rid){
           // the lease without replaying preparation, PATCH or the socket send.
           await waitForWishOperation(sleep(attempt?550:220),controller.signal);
           assertActive();local.check();
-          baselineFrame=stableFrame(await waitForWishOperation(fetchRecentMessages(rid,50),controller.signal));
+          baselineFrame=stableFrame(await waitForWishOperation(fetchRecentMessages(rid,50,{dispatch:true}),controller.signal));
           assertActive();
         }
       }
@@ -79617,8 +79839,9 @@ async reanalyzeLatest(rid){
       if(!untracked&&!replay&&(baselineFrame.trailingUser||isAssistantGenerationPending(baselineFrame.latest)))throw new Error('서버의 마지막 메시지가 답 없는 USER입니다. 다른 기기·탭에서 생성 중이 아니라면 크랙 화면에서 그 USER 메시지를 삭제하거나 크랙의 재시도 기능을 쓴 뒤 다시 보내 주세요. 보내기를 다시 누르면 서버 상태를 새로 확인합니다.');
       if(rid!==currentChat()||sendRoute!==state.routeEpoch||sendRestore!==localRestoreEpoch||currentRoom!==state.currentRoom)throw Error('방 전환으로 전송을 취소했습니다.');
       if(socket.readyState!==W.WebSocket.OPEN)throw new Error('크랙 연결이 전송 준비 중에 바뀌어 이 메시지는 보내지 않았습니다. 다시 보내 주세요.');
+      corrections.check();
       if(untracked){
-        previousSend.call(socket,data);sendAttempted=true;
+        previousSend.call(socket,data);sendAttempted=true;corrections.sent();
         if(parsed.event==='reroll')WishHistory.expire(rid);
         if(currentRoom&&unstartedRooms.has(currentRoom))void saveRoom(currentRoom).catch(e=>console.warn('[Wish] 첫 전송 방 저장 실패',e));
         return;
@@ -79630,7 +79853,7 @@ async reanalyzeLatest(rid){
       recordSocketDiag({dir:'out',event:parsed.event,rid,ackId:gate.req.ackId,shape:socketPayloadShape(parsed.payload)});
       generationGates.set(rid,gate);scheduleRecovery(APP.activePollMs);
       // Mark the send only after the native call returns; a throwing send must still restore the manual-choice mark.
-      try{previousSend.call(socket,data);sendAttempted=true;}catch(error){deleteGenerationGateIfCurrent(rid,gate);throw error;}
+      try{previousSend.call(socket,data);sendAttempted=true;corrections.sent();}catch(error){deleteGenerationGateIfCurrent(rid,gate);throw error;}
       try{WishLocal.record(preparedCarrier?.localTurn);}catch{}
       gate.sentAt=Date.now();if(parsed.event==='send'&&typeof text==='string')gate.draft=text;
       if(parsed.event==='reroll')WishHistory.expire(rid);
@@ -79655,11 +79878,11 @@ async reanalyzeLatest(rid){
   const draft=parsed.payload?.message??parsed.payload?.content??parsed.payload?.text;
   let kept=false,restored=false;
   if(parsed.event==='send'&&typeof draft==='string'){
-    const sameRoom=rid===currentChat(),composer=sameRoom?findCrackComposer():null;
+    const sameRoom=rid===currentChat()&&(!draftScope||draftScope===WishCorrections.draftScope(rid)),composer=sameRoom?findCrackComposer():null;
     let auto=false;
     if(composer)restored=restoreComposerDraft(composer,draft);
     else{auto=true;if(sameRoom)failedDraftEntry={rid,until:Date.now()+15000};}
-    if(!restored&&draft.trim())kept=keepFailedDraft(rid,{text:draft,at:Date.now(),reason:'send-not-sent',auto,gateToken:''});
+    if(!restored&&draft.trim())kept=keepFailedDraft(rid,{text:draft,at:Date.now(),reason:'send-not-sent',auto,gateToken:'',scope:draftScope});
   }
   if(/^WISH_CARRIER_/.test(String(error?.code||''))&&currentRoom===state.currentRoom)recordPendingSyncError(currentRoom,error);
   WUICache.errorCount++;WLOG.fail('전송 준비',error,{stage:error?.diagnostic?.stage||'대화 전송 전 확인'});
@@ -85337,9 +85560,10 @@ const SuiteIntegration=(()=>{
     const prev=seen.get(room);
     if(prev?.sig===sig&&Date.now()-prev.at<2500)return;
     seen.set(room,{sig,at:Date.now()});observing.add(room);
+    const observedAt=wishHistoryMutationCount;
     // Do not perform storage/AI work inside the history request promise itself.
     setTimeout(()=>{
-      if(state.currentRoom!==room){observing.delete(room);return;}
+      if(state.currentRoom!==room||observedAt!==wishHistoryMutationCount){observing.delete(room);return;}
       Promise.resolve(WSUITE.suite?.observe(room,messages)).catch(e=>console.warn('[Wish Suite] 관찰 실패',e.message)).finally(()=>observing.delete(room));
     },0);
   }
@@ -85517,7 +85741,7 @@ function refinerRowInactive(row){
 async function refinerPath(chatId,id,rows,assertCurrent){
   if(!Array.isArray(rows))throw Error('최근 대화 목록을 확인할 수 없습니다.');
   if((rows.refinerSourceCount??rows.length)>=50&&!rows.some(m=>String(messageIdOf(m))===String(id))){
-    rows=[...(await fetchAllRoomMessages(chatId,null,{untilIds:[String(id)]}))].reverse();
+    rows=[...(await fetchAllRoomMessages(chatId,null,{untilIds:[String(id)],refinerProbe:true}))].reverse();
     assertCurrent();
   }
   return rows.filter(m=>messageRoleOf(m)!=='system');
@@ -85636,6 +85860,16 @@ async function verifyRefinerMessage(chatId,messageId,nextText,previousText,asser
   });
 }
 Object.assign(WSUITE.host, {
+  reviewBegin:()=>WSUITE.host.refinerGenerating()?()=>{}:WishCorrections.start(),
+  reviewVisible:WishCorrections.display,
+  async reviewHistory(url,result){
+    const m=String(url).match(/\/(?:chats|character-chats)\/([^/?]+)\/messages(?:\?|$)/);
+    const rows=result?.data?.messages??result?.messages;
+    if(!m||!Array.isArray(rows)||!WishCorrections.active(m[1]))return result;
+    const messages=await WishCorrections.reconcile(m[1],rows);
+    if(rows===messages)return result;
+    return result.data?{...result,data:{...result.data,messages}}:{...result,messages};
+  },
   refinerTimeline:() => String(state.currentRoom?.activeLogTimeline || '기본 시간선'),
   refinerScope() {
     const id = getChatIdFromPath();
@@ -85675,12 +85909,13 @@ Object.assign(WSUITE.host, {
     const rows = refinerPayload(result).messages;
     if (!Array.isArray(rows) || rows.some(m => !messageIdOf(m) || !['user','assistant','system'].includes(messageRoleOf(m)))) throw Error('최근 대화 목록을 확인할 수 없습니다.');
     if (new Set(rows.map(m => String(messageIdOf(m)))).size !== rows.length) throw Error('대화 목록의 메시지 ID가 중복됐습니다.');
-    const visible=rows.filter(m => messageRoleOf(m) !== 'system');
+    const checked=options.refinerProbe?rows:await WishCorrections.reconcile(chatId,rows);
+    const visible=checked.filter(m => messageRoleOf(m) !== 'system');
     Object.defineProperty(visible,'refinerSourceCount',{value:rows.length});
     return visible;
   },
   async refinerContext(chatId,target,assertCurrent,candidate){
-    const page=await this.refinerMessages(chatId,50,{noCache:true});
+    const page=await this.refinerMessages(chatId,50,{noCache:true,refinerProbe:true});
     assertCurrent();
     const rows=await refinerPath(chatId,target.id,page,assertCurrent);
     assertCurrent();
@@ -85742,6 +85977,8 @@ Object.assign(WSUITE.host, {
       let expectedRaw=null,nextRaw=String(newText),parts=null,historical=false,dispatched=false;
       refreshCrackAuthCookie();
       const writeEpoch=crackAuthState.epoch;
+      let staged=null;
+      const track=()=>{staged??=WishCorrections.stage(chatId,target,newText);};
       if(target.refinerSessionKey!=null&&target.refinerSessionKey!==writeEpoch)throw stale();
       const observed=Error('이미 반영된 교정본 확인');
       const available=()=>{
@@ -85755,7 +85992,7 @@ Object.assign(WSUITE.host, {
         available();
         const [single,page]=await Promise.all([
           apiRequest('GET',`https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages/${target.id}`,undefined,{noCache:true}),
-          this.refinerMessages(chatId,50,{noCache:true})
+          this.refinerMessages(chatId,50,{noCache:true,refinerProbe:true})
         ]);
         const rows=await refinerPath(chatId,target.id,page,available),detail=refinerDetail(single);
         available();
@@ -85806,6 +86043,10 @@ Object.assign(WSUITE.host, {
         const verified=await verifyRefinerMessage(chatId,target.id,nextRaw,expectedRaw,guard,target);
         guard();
         historical=historical||verified.historical;
+        staged.entry.verified=true;
+        delete staged.entry.recheck;
+        try{WishCorrections.invalidate(room,String(target.id));}
+        catch(error){console.warn('[Wish] 교정 뒤 임시 자료 갱신 실패',error);}
         try{U3.rememberCorrection(room,String(target.id),expectedRaw,nextRaw);}catch(error){console.warn('[Wish] 교정 후 원문 재확인 예약 실패',error);}
         let pendingSaveError='';
         if(parts?.found&&String(room.pending?.messageId)===String(target.id)){
@@ -85820,14 +86061,14 @@ Object.assign(WSUITE.host, {
         return {ok:true,id:target.id,content:String(newText),rawContent:nextRaw,historical,pendingSaveError,refreshFailed};
       };
       let readOnly=false;
-      const beforeDispatch=()=>{available();stillCurrent();dispatched=true;};
+      const beforeDispatch=()=>{available();stillCurrent();track();dispatched=true;};
       try{
         try{
           await beforeWrite();
           await patchMessage(chatId,target.id,nextRaw,expectedRaw,{beforeWrite,refinerWrite:true,beforeDispatch});
         }catch(error){
-          if(error===observed)readOnly=true;
-          else if(!dispatched||isCrackAuthError(error)||Number(error?.diagnostic?.httpStatus)>=400&&Number(error.diagnostic.httpStatus)<500)throw error;
+          if(error===observed){track();readOnly=true;}
+          else if(!dispatched||isCrackAuthError(error)||Number(error?.diagnostic?.httpStatus)>=400&&Number(error.diagnostic.httpStatus)<500){staged?.rollback();throw error;}
           // Lost acknowledgement: verify by reading. Never replay this PATCH.
         }
         try{return await verifySaved();}
@@ -85837,11 +86078,15 @@ Object.assign(WSUITE.host, {
           if(dispatched||readOnly)error.verificationBlocked=true;
           if(error.verificationBlocked&&error.code==='RESPONSE_READBACK_UNVERIFIED'){
             error.readSaved=cancelled=>withCarrierOperation(room,()=>verifySaved(cancelled));
+            error.resumeOnSend=fn=>{
+              staged.entry.retryAt=Date.now()+(Number(error.retryAfterMs)||0);
+              staged.entry.recheck=fn;
+            };
           }
           throw error;
         }
       }finally{
-        if(dispatched||readOnly)try{WishHistory.changed(String(chatId));}catch(error){console.warn('[Wish] 교정 후 대화 갱신 실패',error);}
+        if((dispatched||readOnly)&&!staged?.entry.verified)try{WishHistory.changed(String(chatId));}catch(error){console.warn('[Wish] 교정 후 대화 갱신 실패',error);}
       }
     });
   },
@@ -87602,29 +87847,6 @@ A correction requires a supported contradiction, a materially relevant persisten
     overlay.onclick = event => { if (event.target === overlay) close(); };
     overlay.append(box);document.body.append(overlay);resizeRefinerOverlays();
     expireTimer=setTimeout(close,6000);
-  }
-
-  function scheduleRefinerReload(delay = 650,saved) {
-    const scope=captureScope(),ticket=reviewTicket(saved),session=WSUITE.host.refinerSession();
-    const idle=()=>{
-      if(!scopeIsCurrent(scope)||!ticket.id||WSUITE.host.refinerSession()!==session||confirmOverlay||document.hidden||
-          WSUITE.host.refinerGenerating?.()||findOpenCrackEditDialog())return false;
-      const input=WSUITE.host.refinerComposer();
-      return !!input&&input!==document.activeElement&&!input.contains(document.activeElement)&&
-        !String(input.value??input.textContent??'').length;
-    };
-    showReviewNotice('교정 저장 완료','입력 중이거나 대화가 이어지면 새로고침하지 않아요.','ok',3000);
-    setTimeout(async()=>{
-      try{
-        if(!idle())return;
-        const head=(await WSUITE.host.refinerMessages(scope.chatId,4,{noCache:true}))[0];
-        const current=head&&normalizeMessage(head);
-        if(!idle()||current?.role!=='assistant'||isPendingResponse(current)||current.contextMalformed||
-           !reviewTicketMatches({...ticket,text:normalizeCrackLinebreaks(ticket.text)},
-             {...current,content:normalizeCrackLinebreaks(current.content)}))return;
-        window.location.reload();
-      }catch(_){if(scopeIsCurrent(scope))setStatus('교정 저장 완료 · 자동 새로고침 보류','ok');}
-    }, Math.max(150,Number(delay)||650));
   }
 
   function setStatus(text, kind = 'normal') {
@@ -90245,27 +90467,194 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     return { from:a.slice(start, aEnd), to:b.slice(start, bEnd) };
   }
 
+  const visibleCorrections=new Map(),dirtyCorrections=new Set();
+  let correctionObserver=null,correctionFrame=0,correctionExpiry=0;
+  const correctionMarkup='.wrtn-markdown';
+  const correctionIds='[data-message-id],[data-lore-refiner-message-id]';
   function findVisibleMessageMarkdown(target) {
-    const id = String(target?.id || '');
-    if (id) {
-      try {
-        const escaped = CSS.escape(id);
-        const hosts=[...document.querySelectorAll('[data-message-id="'+escaped+'"],[data-message-group-id="'+escaped+'"]')];
-        const nodes=[...new Set(hosts.flatMap(h=>h.matches('.wrtn-markdown')?[h]:[...h.querySelectorAll('.wrtn-markdown')]))];
-        const exact=nodes.length===1?nodes[0]:null;
-        if (exact) return exact;
-      } catch (_) {}
+    const id=String(target.id),escaped=CSS.escape(id);
+    const hosts=document.querySelectorAll('[data-message-id="'+escaped+'"],[data-message-group-id="'+escaped+'"],[data-lore-refiner-message-id="'+escaped+'"]');
+    const safe=node=>{
+      if(!node.isConnected||node.closest('[contenteditable=true],[role=dialog],dialog,button,[data-role=user],#wish-rp-root'))return false;
+      const own=node.closest(correctionIds);
+      return !own||[own.dataset.messageId,own.dataset.loreRefinerMessageId].filter(Boolean).every(v=>v===id);
+    };
+    const candidates=new Set();
+    for(const host of hosts)for(const node of host.matches(correctionMarkup)?[host]:host.querySelectorAll(correctionMarkup)){
+      if(safe(node))candidates.add(node);
     }
-
-    const oldPlain = stripMarkdown(target?.content || '');
-    if(target?.refinerHistorical)return null;
-    const snippet = normalizeText(oldPlain.length > 48 ? oldPlain.slice(-48) : oldPlain);
-    if (!snippet) return null;
-    for (const node of document.querySelectorAll('.wrtn-markdown')) {
-      if (normalizeText(node.textContent).includes(snippet)) return node;
-    }
-    return null;
+    if(hosts.length)return candidates.size===1?[...candidates][0]:null;
+    // Some story layouts do not expose a server ID. Never use the first
+    // matching snippet, another known message ID or a historical guess.
+    if(target.refinerHistorical||target.before.length<18)return null;
+    const matches=[...document.querySelectorAll('main .wrtn-markdown')].filter(node=>
+      safe(node)&&!node.closest(correctionIds)&&!node.closest('[data-message-group-id]')&&screenText(node)===target.before);
+    return matches.length===1?matches[0]:null;
   }
+  const compactScreen=s=>String(s||'').replace(/[\u200b\ufeff]/g,'').replace(/\s*\n\s*/g,'').replace(/[ \t]+/g,' ').trim();
+  const visiblePlain=s=>stripMarkdown(String(s).replace(/!\[[^\]]*\]\([^)]+\)/g,''));
+  function screenText(node){
+    if(!node.querySelector('button,svg,[aria-hidden=true],.wrtn-codeblock,[data-sgb-codeblock-head]'))return compactScreen(node.textContent);
+    const copy=node.cloneNode(true);
+    copy.querySelectorAll('button,svg,[aria-hidden=true],[data-sgb-codeblock-head],[data-cmu-theme-codeblock-head]').forEach(el=>el.remove());
+    for(const block of copy.querySelectorAll('.wrtn-codeblock')){
+      const pre=block.querySelector('pre');
+      if(pre)block.textContent=pre.textContent;
+    }
+    return compactScreen(copy.textContent);
+  }
+  // Crack keeps the raw source for all paragraphs in one store. Only use
+  // the local store updater. The editor's similarly named action sends a PATCH.
+  let watchedCorrectionStore=null,stopCorrectionStore=null;
+  function findCorrectionStore(entry){
+    const group=document.querySelector('[data-message-group-id="'+CSS.escape(entry.id)+'"]');
+    let el=group?.querySelector('.wrtn-markdown')||group||document.querySelector('main [data-message-group-id] .wrtn-markdown');
+    let fiber,store,chat;
+    for(let n=0;el&&n<12&&!fiber;n++,el=el.parentElement){
+      const raw=el.wrappedJSObject||el;
+      const name=Object.keys(raw).find(k=>k.startsWith('__reactFiber$')||k.startsWith('__reactInternalInstance$'));
+      if(name)fiber=raw[name];
+    }
+    if(!fiber)return null;
+    let root=fiber;
+    for(let n=0;root.return&&n<500;n++)root=root.return;
+    if(root.stateNode?.current&&root.stateNode.current!==root)fiber=fiber.alternate;
+    for(let n=0;fiber&&n<500;n++,fiber=fiber.return){
+      const value=fiber.memoizedProps?.value;
+      if(!value||typeof value!=='object')continue;
+      if('chatId' in value&&'selectedMessageId' in value&&typeof value.status==='string')chat=value;
+      if(!store&&typeof value.getState==='function'&&typeof value.subscribe==='function'&&
+         typeof value.getState()?.messages?.get==='function')store=value;
+    }
+    if(chat&&(String(chat.chatId)!==entry.room||chat.isEdit))return false;
+    if(!store)return null;
+    return store;
+  }
+  function syncCorrectionStore(entry){
+    const store=findCorrectionStore(entry);
+    if(store===false)return 'foreign';
+    if(!store)return 'absent';
+    const live=store.getState(),current=live.messages.get(entry.id);
+    if(!current)return 'absent';
+    if(typeof current.content!=='string'||String(current._id||current.id||current.messageId)!==entry.id||
+       [live.chatId,current.chatId,current.chatRoomId].some(v=>v!=null&&String(v)!==entry.room)||
+       current.isUserMessage||current.isDeleted||current.deleted||current.isSelected===false||
+       current.role&&current.role!=='assistant'||entry.branch&&reviewBranch(current)&&entry.branch!==reviewBranch(current))return 'foreign';
+    if(watchedCorrectionStore!==store){
+      stopCorrectionStore?.();
+      watchedCorrectionStore=store;
+      stopCorrectionStore=store.subscribe((next,prev)=>{
+        if(next?.messages===prev?.messages||!visibleCorrections.size)return;
+        for(const mid of visibleCorrections.keys()){
+          if(next?.messages?.get(mid)?.content!==prev?.messages?.get(mid)?.content)dirtyCorrections.add(mid);
+        }
+        if(dirtyCorrections.size&&!correctionFrame)correctionFrame=requestAnimationFrame(maintainCorrections);
+      });
+    }
+    if(typeof live.updateMessage!=='function')return 'absent';
+    const raw=normalizeCrackLinebreaks(current.content);
+    if(raw===entry.next||raw===entry.rawNext)return 'current';
+    for(let step=entry;step;step=step.prior){
+      let content;
+      if(raw===step.content)content=entry.next;
+      else if(raw===step.rawBefore&&step.rawBefore!==step.content&&
+              step.rawBefore.startsWith(step.content)&&entry.rawNext.startsWith(entry.next)&&
+              step.rawBefore.slice(step.content.length)===entry.rawNext.slice(entry.next.length))content=entry.rawNext;
+      else continue;
+      live.updateMessage(entry.id,{content});
+      return store.getState().messages.get(entry.id)?.content===content?'updated':'absent';
+    }
+    return 'foreign';
+  }
+
+
+  function paintCorrection(entry,domOnly=false){
+    if(!domOnly){
+      let state;
+      try{state=syncCorrectionStore(entry);}catch{}
+      if(state==='foreign')return false;
+      if(state==='updated')return true;
+      if(state==='current')return true;
+    }
+    const node=findVisibleMessageMarkdown(entry);
+    if(!node)return false;
+    const now=screenText(node);
+    if(now===entry.after)return true;
+    if(now!==entry.before){
+      if(!entry.prior||!paintCorrection(entry.prior,true)||screenText(node)!==entry.before)return false;
+    }
+    // Validate the complete visible result on a copy, including multi-line
+    // manual edits. Apply only text values, preserving React-owned elements.
+    const trial=node.cloneNode(true);
+    if(!patchVisibleMessage(entry,entry.next,entry.parsed,trial)||screenText(trial)!==entry.after){
+      const from=visiblePlain(entry.content).split('\n'),to=visiblePlain(entry.next).split('\n');
+      if(from.length!==to.length)return false;
+      const lines=from.flatMap((line,i)=>line!==to[i]?[{from:line,to:to[i]}]:[]);
+      if(!lines.length||!simulateSafeRenderedReplacements(node,lines))return false;
+      const copy=node.cloneNode(true);
+      if(!patchVisibleMessage(entry,entry.next,{replacements:lines},copy)||screenText(copy)!==entry.after)return false;
+      return patchVisibleMessage(entry,entry.next,{replacements:lines},node);
+    }
+    return patchVisibleMessage(entry,entry.next,entry.parsed,node);
+  }
+  function maintainCorrections(){
+    correctionFrame=0;
+    const now=Date.now(),room=getChatId(),busy=findOpenCrackEditDialog();
+    for(const [mid,row] of visibleCorrections){
+      if(row.room===room&&row.until>now&&!dirtyCorrections.has(mid))continue;
+      if(row.until<=now||row.room!==getChatId()||!WSUITE.host.reviewVisible(row.room,mid,row.next)){
+        visibleCorrections.delete(mid);continue;
+      }
+      if(!busy)try{paintCorrection(row);}catch{}
+    }
+    dirtyCorrections.clear();
+    if(!visibleCorrections.size){
+      correctionObserver?.disconnect();correctionObserver=null;
+      stopCorrectionStore?.();stopCorrectionStore=null;watchedCorrectionStore=null;
+      clearTimeout(correctionExpiry);
+    }
+  }
+  function keepCorrectionVisible(target,next,parsed,rawNext){
+    const mid=String(target.id),room=getChatId();
+    if(!WSUITE.host.reviewVisible(room,mid,next))return false;
+    const entry={id:mid,room,content:normalizeCrackLinebreaks(target.content),refinerHistorical:target.refinerHistorical,
+      branch:reviewBranch(target.raw),rawBefore:normalizeCrackLinebreaks(target.rawContent??target.content),rawNext:normalizeCrackLinebreaks(rawNext??next),
+      next,parsed:{replacements:parsed?.replacements||[]},before:compactScreen(visiblePlain(target.content)),
+      after:compactScreen(visiblePlain(next)),until:Date.now()+1800000};
+    const prior=visibleCorrections.get(mid);
+    if(prior?.room===room&&prior.next===target.content&&prior.until>Date.now()){
+      entry.prior=prior;
+      if(prior.prior?.prior)delete prior.prior.prior;
+    }
+    visibleCorrections.delete(mid);visibleCorrections.set(mid,entry);
+    if(visibleCorrections.size>12)visibleCorrections.delete(visibleCorrections.keys().next().value);
+    if(!correctionObserver){
+      correctionObserver=new MutationObserver(records=>{
+        const mark=el=>{
+          const host=el?.closest(correctionIds+', [data-message-group-id]');
+          const mid=host?.dataset.messageId||host?.dataset.loreRefinerMessageId||host?.dataset.messageGroupId;
+          if(mid){if(visibleCorrections.has(mid))dirtyCorrections.add(mid);}
+          else if(el?.closest('main .wrtn-markdown'))for(const key of visibleCorrections.keys())dirtyCorrections.add(key);
+        };
+        for(const r of records){
+          const el=r.target.nodeType===1?r.target:r.target.parentElement;
+          if(r.type==='attributes'||el?.closest(correctionMarkup))mark(el);
+          for(const n of r.addedNodes)if(n.nodeType===1){
+            if(n.matches(correctionMarkup))mark(n);
+            else for(const md of n.querySelectorAll(correctionMarkup))mark(md);
+          }
+        }
+        if(!correctionFrame&&(dirtyCorrections.size||visibleCorrections.values().next().value?.room!==getChatId()))
+          correctionFrame=requestAnimationFrame(maintainCorrections);
+      });
+      correctionObserver.observe(document.body,{subtree:true,childList:true,characterData:true,
+        attributeFilter:['data-message-id','data-message-group-id','data-lore-refiner-message-id']});
+    }
+    clearTimeout(correctionExpiry);
+    correctionExpiry=setTimeout(maintainCorrections,1800050);
+    return !findOpenCrackEditDialog()&&paintCorrection(entry);
+  }
+
 
   /*
    * 서버 원문은 PATCH로 수정하되, 화면의 .wrtn-markdown 전체를 innerHTML로 다시 만들지 않습니다.
@@ -90277,8 +90666,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
    * 필요한 경우에만 <br>로 표현합니다. 안전한 위치를 찾지 못하면 DOM을 억지로 재구성하지 않고
    * 서버 반영만 유지하여 Crack의 네이티브 렌더가 형식을 결정하도록 둡니다.
    */
-  function patchVisibleMessage(target, newText, parsed = null) {
-    const node = findVisibleMessageMarkdown(target);
+  function patchVisibleMessage(target, newText, parsed = null, node = findVisibleMessageMarkdown(target)) {
     if (!node) return false;
 
     const reps = Array.isArray(parsed?.replacements) ? parsed.replacements : [];
@@ -90327,7 +90715,11 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     return false;
   }
 
-  async function applyCorrection(target, correctedText, reason, parsed = null, options = {}) {
+  async function applyCorrection(...args) {
+    const end=WSUITE.host.reviewBegin();
+    try{return await applyCorrectionInRoom(...args);}finally{end();}
+  }
+  async function applyCorrectionInRoom(target, correctedText, reason, parsed = null, options = {}) {
     assertScope(target.suiteScope);
     const reviewScope=chatStateKey();
     const approved=options.approved===true,deadline=Date.now()+120000;
@@ -90384,6 +90776,10 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
     } catch(error) {
       if(error.readSaved){
         const read=error.readSaved;
+        error.resumeOnSend?.(async()=>{
+          if(confirmOverlay||!scopeIsCurrent(target.suiteScope))throw staleError();
+          return finishCorrection(await read(()=>!scopeIsCurrent(target.suiteScope)));
+        });
         if(approved)error.recheck=async cancelled=>finishCorrection(await read(cancelled));
         else{
           // Automatic application has no open dialog. Give it the same single
@@ -90428,33 +90824,18 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       if(!durable)warnings.add('검수 상태');
       if(result.refreshFailed)warnings.add('화면 갱신');
       if(result.pendingSaveError)warnings.add('주입 복구 정보');
-      let domOk=false;
-      try {
-        const node=findVisibleMessageMarkdown(target);
-        domOk=patchVisibleMessage(target,result.content,parsed);
-        if(domOk&&node){
-          const expected=node.textContent;
-          await sleep(180);
-          domOk=node.isConnected&&node.textContent===expected;
-        }
-      } catch (_) { domOk=false;warnings.add('화면 갱신'); }
-      if(!current())return moved();
-      archive(domOk?'서버 저장·화면 반영 확인':'서버 저장 확인 · 화면 새로고침 필요');
+      const domOk=attempt('화면 갱신',()=>keepCorrectionVisible(target,result.content,parsed,result.rawContent));
+      archive(domOk?'서버 저장·화면 반영 확인':'서버 저장 확인 · 화면 표시 대기');
       try {
         await window.__WISH_RP_MANAGER_AI_BRIDGE__?.sourceMutated(target.id,messageFingerprint(target),
           messageFingerprint({id:result.id,content:result.content}),getRoomScopeKey(getChatId()));
       } catch (_) { warnings.add('관련 초안 상태'); }
       if(!current())return saved;
       attempt('처리 기록',()=>addProcessHistory('교정 적용',reason,{target,corrected:{id:result.id,content:result.content},verdict:parsed?.verdict||''}));
-      const reload=options.reloadAfter!==false&&durable&&!target.refinerHistorical;
-      attempt('상태 표시',()=>setStatus(reload?'교정 완료 · 새로고침 준비':domOk?'교정 완료':'서버 저장 완료 · 화면 갱신 필요','ok'));
-      if(reload)attempt('새로고침',()=>scheduleRefinerReload(warnings.size?2200:domOk?650:350,saved));
-      else if(durable)attempt('완료 안내',()=>showReviewNotice(domOk?'교정 완료':'교정 저장 완료 · 화면 갱신 필요',
-        domOk?String(reason||'응답의 오류를 수정했습니다.'):'서버 저장을 확인했어요. 화면에 바로 보이지 않아도 다시 적용할 필요는 없어요.',
-        'ok',domOk?3400:5000));
+      attempt('상태 표시',()=>setStatus(domOk?'교정 완료':'교정 저장 완료 · 화면 표시 대기','ok'));
       if(warnings.size&&current()){
         const message='교정은 서버에 저장됐어요. '+[...warnings].join(' · ')+' 확인이 필요해요. 다시 적용할 필요는 없어요.'+
-          (!durable?' 자동 새로고침을 보류했어요. 저장 공간을 확인해 주세요.':'');
+          (!durable?' 저장 공간을 확인해 주세요.':'');
         try { window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue('warning',message,target.id,{screen:false}); } catch (_) {}
         try { toast(message,'info'); } catch (_) {}
       }
@@ -90765,7 +91146,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
           const objectiveResult={...parsed,verdict:'RESPONSE_ERROR',replacements:objectivePack.replacements,issues:objectivePack.issues};
           const objectiveSet=new Set(objectiveGroups.flatMap(group=>group.units)),remainingGroups=issueGroups.filter(group=>group.units.some(unit=>!objectiveSet.has(unit))),remainingPack=reindexCorrectionGroups(remainingGroups),remaining=remainingPack.replacements;
           let appliedTarget;
-          try{appliedTarget=await applyCorrection(target,applyCorrectionUnits(target.content,validateReviewUnits(target.content,objectiveResult)),reason,objectiveResult,{reloadAfter:!remaining.length});}
+          try{appliedTarget=await applyCorrection(target,applyCorrectionUnits(target.content,validateReviewUnits(target.content,objectiveResult)),reason,objectiveResult);}
           catch(error){
             if(!['WISH_APPROVAL_NEEDED','WISH_REFINER_BUSY'].includes(error.code))throw error;
             assertScope(requestScope);

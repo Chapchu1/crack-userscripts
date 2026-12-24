@@ -587,6 +587,118 @@ async function edgeStatus(b, edge) {
 }
 
 
+// The server can assign the next answer's ID in place. A childList-only
+// observer kept measuring the preceding message until a new room was opened.
+async function liveTurns(b, edge) {
+    const p = await chat(b, {reverse:true, edge});
+    try {
+        await p.evaluate(() => {
+            const write = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set;
+            window.endGap = (travel = null, target = '#answer button') => {
+                const port = document.getElementById('sc');
+                if (travel != null) {
+                    const limit = getComputedStyle(port).flexDirection === 'column-reverse' ? 0 :
+                        port.scrollHeight - port.clientHeight;
+                    write.call(port, limit - travel);
+                }
+                return Math.round(document.getElementById('igx-live-popup').getBoundingClientRect().top -
+                    document.querySelector(target).getBoundingClientRect().bottom);
+            };
+            freeScroll(0);
+            const past = document.getElementById('latest');
+            past.insertAdjacentHTML('beforebegin', '<div id="answer" style="min-height:1250px">' +
+                '<div class="wrtn-markdown"><pre style="height:300px">INFO</pre></div>' +
+                '<div><button>다시</button></div></div>');
+        });
+        const check = async (phase, target) => {
+            await p.waitForTimeout(300);
+            const gaps = await p.evaluate(async target => {
+                freeScroll(0);
+                const samples = [endGap(0, target)];
+                for (let i=0; i<5; ++i) {
+                    await new Promise(requestAnimationFrame);
+                    samples.push(endGap(null, target));
+                }
+                return samples;
+            }, target);
+            assert.ok(gaps.every(g => g >= 3 && g < 48 && Math.abs(g - gaps[0]) <= 1),
+                edge+' '+phase+' physical endpoint '+gaps);
+        };
+        await check('stream');
+        await p.evaluate(() => {
+            document.getElementById('answer').dataset.messageGroupId = 'bead123abcdefabcdefabcde';
+        });
+        await check('saved in place');
+        await p.addStyleTag({content:'#blank::after{display:block;content:"";height:1320px}'});
+        await p.evaluate(() => {
+            const row=document.getElementById('answer');
+            row.style.minHeight='';
+            row.insertAdjacentHTML('beforeend','<div id="blank"></div>');
+        });
+        await check('CSS-generated empty space');
+        await p.evaluate(() => {
+            const n=document.getElementById('blank');
+            n.textContent='실제 답변';
+            if (getComputedStyle(n,'::after').height!=='1320px') throw Error('the spacer now has real content');
+            n.remove();
+        });
+        await p.evaluate(() => {
+            const old = document.getElementById('answer');
+            old.style.minHeight = '';
+            old.insertAdjacentHTML('beforebegin', '<div id="waiting" data-message-group-id="baad123abcdefabcdefabcde" ' +
+                'style="min-height:1250px"><span> </span></div>');
+        });
+        await p.waitForTimeout(200);
+        await p.evaluate(() => { document.querySelector('#waiting span').firstChild.data = '생성 중'; });
+        await check('first token in an empty group', '#waiting span');
+        await p.evaluate(() => {
+            document.getElementById('waiting').remove();
+            const old = document.getElementById('answer');
+            old.removeAttribute('id');
+            old.insertAdjacentHTML('beforebegin', '<div id="answer" hidden data-message-group-id="feed123abcdefabcdefabcde">' +
+                '<div class="wrtn-markdown"><pre style="height:540px">INFO</pre></div>' +
+                '<div style="height:1300px"><button>수정</button></div>' +
+                '<span class="cmu-message-badge" data-placement="fallback">12:15</span></div>');
+        });
+        await p.waitForTimeout(180);
+        await p.evaluate(() => { document.getElementById('answer').hidden = false; });
+        await check('revealed answer and action bar');
+        await p.evaluate(() => {
+            const old = window.previousPort = document.getElementById('sc');
+            const next = document.createElement('div');
+            next.id = 'sc';
+            next.style.cssText = old.style.cssText;
+            next.style.removeProperty('--cmu-end-room');
+            old.replaceWith(next);
+            next.append(...old.childNodes);
+            document.querySelector('#answer pre').style.height = '980px';
+        });
+        await check('replaced viewport');
+        assert.ok(await p.evaluate(() => reader.chatPort() === document.getElementById('sc') &&
+            !previousPort.matches('[data-cmu-native-end],[data-cmu-end-room]')));
+        // A gesture beginning in history must hit the native end even though
+        // the touch guard only handles gestures that start at the bottom.
+        const touch = await p.context().newCDPSession(p);
+        await p.evaluate(() => { freeScroll(0); endGap(210); });
+        await p.waitForTimeout(150);
+        await p.evaluate(() => {
+            window.travel = [];
+            const sample = () => { travel.push(endGap()); window.travelFrame = requestAnimationFrame(sample); };
+            sample();
+        });
+        for (const [i,y] of [465,395,300,195,95,25].entries()) {
+            await touch.send('Input.dispatchTouchEvent', {type:i?'touchMove':'touchStart',touchPoints:[{x:140,y}]});
+            await p.waitForTimeout(22);
+        }
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await p.waitForTimeout(450);
+        const trace = await p.evaluate(() => { cancelAnimationFrame(travelFrame); return travel; });
+        assert.ok(trace[0] < -100 && trace.at(-1) >= 3 && Math.max(...trace) < 48, edge+' fling '+trace);
+        await touch.detach();
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
 // Final gaps alone miss repeated corrections during a single Edge fling.
 // Simulate successive native compositor positions plus a resizing loading row.
 async function edgeFling(b, edge) {
@@ -751,7 +863,10 @@ async function lateClose(b) {
 (async () => {
     const b = await browser();
     try {
-        for (const edge of ['nested','reverse']) await edgeStatus(b, edge);
+        for (const edge of ['nested','reverse']) {
+            await liveTurns(b, edge);
+            await edgeStatus(b, edge);
+        }
         await lateClose(b);
         const waits = await Promise.allSettled(['nested','reverse'].map(edge => edgeWait(b, edge)));
         for (const r of waits) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }

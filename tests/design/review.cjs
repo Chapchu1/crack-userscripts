@@ -15,7 +15,7 @@ const coordinator=[
  block('  function markProcessed(msg) {','  function gmRequest(url, options = {})'),
  block('  function reviewResponseParts(text) {','  async function fetchRecentMessages(limit = 20) {'),
  block('  function looksLikeUserCopy(candidate, recentMessages) {','  async function patchMessage(target,newText,approved=false){'),
- block('  async function applyCorrection(target, correctedText','  function refinerGenerationVisible()'),
+ block('  async function applyCorrection(...args)','  function refinerGenerationVisible()'),
  block('  let waitingReview=null;', '  async function runRefiner({'),
  block('  async function setAutoReviewEnabled(enabled){','  function makeToggle(label, desc'),
  'globalThis.getWait=()=>waitingReview;'
@@ -33,7 +33,7 @@ function scenario(opts={}){
  const ctx={
    enabled:true,settings:{enabled:true},autoPrimeEpoch:0,document:{hidden:false},workerBusy:false,confirmOverlay:null,
    window:{__WISH_RP_MANAGER_AI_BRIDGE__:bridge},WSUITE:{host:{
-     refinerBridgeReady:async()=>opts.ready||'ready',refinerCleanText:identity,
+     reviewBegin:()=>{calls.open=true;return ()=>{calls.open=false;};},refinerBridgeReady:async()=>opts.ready||'ready',refinerCleanText:identity,
      refinerContext:async(chatId,row,assertCurrent)=>{
        assertCurrent();assert.equal(chatId,ctx.getChatId());assert.equal(row.id,target.id);
        return {historical:false,context:[{...row,role:'assistant'},{id:'input',role:'human',message:opts.copy?'corrected':'question'}]};
@@ -63,9 +63,9 @@ function scenario(opts={}){
      return {id:t.id,content:text};
    },
    messageFingerprint:m=>m.id+'-'+m.content,
-   findVisibleMessageMarkdown:()=>null,patchVisibleMessage:()=>{if(opts.dom)throw Error('dom');return false;},
+   keepCorrectionVisible:()=>{if(opts.dom)throw Error('dom');return false;},
    addProcessHistory:()=>{if(opts.history)throw Error('history');},showReviewNotice:()=>{calls.notice++;},
-   scheduleRefinerReload:()=>{calls.reload++;if(opts.reload)throw Error('reload');}
+   scheduleRefinerReload:()=>{calls.reload++;}
  };
  vm.runInNewContext(coordinator,ctx);
  const tick=async()=>{const todo=[...clock.values()];clock.clear();for(const cb of todo)await cb();};
@@ -106,14 +106,15 @@ test('server error survives a diagnostic write failure',async()=>{
 });
 for(const [name,opts] of Object.entries({
   normal:{},archive:{archive:2},screen:{dom:true},history:{history:true},source:{source:true},
-  reporter:{archive:2,report:true},gate:{gate:true},reload:{reload:true}
+  reporter:{archive:2,report:true},gate:{gate:true},legacyReloadOption:{reload:true}
 })){
  test(name+' after verified save never repeats or reverses the correction',async()=>{
    const {apply,calls,ctx,warnings}=scenario(opts);const saved=await apply();
    assert.equal(saved.content,'corrected');assert.equal(calls.patch,1);
    assert.equal(ctx.reviewGateRows().source.status,'settled');
    assert.equal(calls.source,1);
-   if(name==='normal')assert.equal(warnings.length,0);
+   assert.equal(calls.open,false);assert.equal(calls.reload,0);assert.equal(calls.notice,0);
+   if(name==='normal'||name==='legacyReloadOption')assert.equal(warnings.length,0);
    else assert.ok(warnings.length>0);
  });
 }
@@ -155,7 +156,7 @@ test('host DOM failure after exact server verification does not reject saved tex
    block('function refinerRowInactive(row){','Object.assign(WSUITE.host, {'),
    '({'+block('  refinerPatch: async function(target,newText,assertScope){','\n  },\n});')+'\n  }})'
  ].join('\n'),{
-   window:{},crackAuthState:{epoch:1},refreshCrackAuthCookie:()=>{},state:{currentRoom:room},getRoomScopeKey:id=>id,apiChatIdOf:r=>r.chatId,
+   WishCorrections:{stage:()=>({entry:{}}),invalidate(){}},window:{},crackAuthState:{epoch:1},refreshCrackAuthCookie:()=>{},state:{currentRoom:room},getRoomScopeKey:id=>id,apiChatIdOf:r=>r.chatId,
    withCarrierOperation:(_r,work)=>work(),generationPending:()=>false,sendPreparationQueues:new Map(),
    messageRoleOf:m=>m.role,messageIdOf:m=>m.id,messageTextOf:m=>m.content,
    normalizeLineBreaks:t=>t,stripOurContextBlock:text=>({text,found:false}),messageOwnText:t=>t,
@@ -226,4 +227,87 @@ test('correction readback checks the whole message and rejects conflicting envel
  await assert.rejects(read(),{code:'RESPONSE_READBACK_UNVERIFIED'});
  detail={data:{...row,message:'conflict'}};
  await assert.rejects(read(),{code:'RESPONSE_READBACK_UNVERIFIED'});
+});
+
+// Model the transport separately from the page. Exercise the production
+// identity checks on multiple versions of the same message and a later edit.
+function correctionBook(){
+ const room={chatId:'c',pending:{},wishSuite:{sceneText:'stale'}};
+ const ctx={
+   location:{pathname:'/characters/x/chats/c'},state:{currentRoom:room,nameSceneByChatId:new Map()},
+   owner:'one',branch:'',localRestoreEpoch:0,
+   getRoomScopeKey:id=>id,getChatIdFromPath:()=>room.chatId,apiChatIdOf:r=>r.chatId,
+   messageRoleOf:m=>m.role,messageIdOf:m=>m.id,messageTextOf:m=>m.content,
+   normalizeLineBreaks:s=>s.replace(/\r\n/g,'\n'),stripOurContextBlock:text=>({text,found:false}),
+   messageOwnText:t=>t,rerollLeftOutIds:()=>new Set(),WSUITE:{host:{refinerCleanText:t=>t.split('[hidden]')[0]}},
+   WishLocal:{reviewOwner:()=>ctx.owner,reviewBranch:()=>ctx.branch,resetRecent(){}},
+   WishHistory:{changed(){}},RecallPrefetch:{drop(){}},crackAccessDenied:()=>false,
+   apiRequest:async(method,url)=>{
+     assert.equal(method,'GET');
+     return {data:url.includes('?')?{messages:ctx.list}:ctx.detail};
+   }
+ };
+ vm.runInNewContext([
+   block('  function carrierBodyStatus(row) {','  async function readCarrierSource('),
+   block('function refinerRowInactive(row){','Object.assign(WSUITE.host, {'),
+   block('  const WishCorrections=(()=>{','  async function fetchRecentMessages(chatId,limit=30,'),
+   'globalThis.guard=WishCorrections;'
+ ].join('\n'),ctx);
+ ctx.row=(content,extra={})=>({chatId:'c',role:'assistant',id:'a',branchId:'main',content,...extra});
+ ctx.saved=(before,after)=>{
+   ctx.guard.stage('c',{id:'a',raw:ctx.row(before),content:before},after).entry.verified=true;
+   ctx.detail=ctx.row(after);ctx.list=[ctx.detail];
+ };
+ ctx.saved('before','after');
+ return ctx;
+}
+test('read guard keeps correction chains and original server suffixes',async()=>{
+ const c=correctionBook();
+ c.saved('after','final');
+ c.detail=c.row('final[hidden]new');c.list=[c.detail];
+ for(const text of ['before','after']){
+   const list=[c.row(text+'[hidden]old')];
+   const copy=await c.guard.reconcile('c',list,{dispatch:true});
+   assert.equal(copy[0].content,'final[hidden]new');
+   assert.equal(list[0].content,text+'[hidden]old');
+ }
+ c.detail=c.row('before');c.list=[c.detail];
+ await assert.rejects(c.guard.reconcile('c',c.list,{dispatch:true}),{code:'WISH_CORRECTION_PENDING'});
+});
+test('read guard rejects a changed account, fork, parent or duplicate source',async()=>{
+ const c=correctionBook(),t=await c.guard.ticket('c');
+ for(const field of ['owner','branch']){
+   const old=c[field];c[field]='different';
+   assert.equal(c.guard.pending('c'),false);assert.throws(()=>t.check());
+   c[field]=old;
+ }
+ t.check();
+ for(const list of [[c.row('after',{branchId:'next'})],[c.row('after',{parentId:'new'})],[c.detail,c.detail],
+   [c.row('next input',{id:'u',role:'user',parentId:'unrelated'}),c.detail]]){
+   await assert.rejects(c.guard.reconcile('c',list,{dispatch:true}));
+ }
+ c.detail=c.row('after',{chatId:'other'});
+ await assert.rejects(c.guard.reconcile('c',c.list,{dispatch:true}));
+});
+test('later manual edits supersede a receipt only with independent server confirmation',async()=>{
+ const c=correctionBook(),prior=await c.guard.ticket('c'),manual=c.row('manual');
+ c.list=[manual];
+ await assert.rejects(c.guard.reconcile('c',c.list,{dispatch:true}));
+ prior.check();
+ c.detail=manual;
+ await assert.rejects(c.guard.reconcile('c',c.list,{dispatch:true}));
+ assert.throws(()=>prior.check());
+ const next=await c.guard.ticket('c');
+ assert.equal((await c.guard.reconcile('c',c.list,{dispatch:true}))[0].content,'manual');
+ next.check();next.sent();assert.equal(c.guard.pending('c'),false);
+});
+test('missing rows alone cannot retire the guard, confirmed deletion cancels the queued send',async()=>{
+ const c=correctionBook(),t=await c.guard.ticket('c');
+ c.list=[];
+ await assert.rejects(c.guard.reconcile('c',[],{dispatch:true}));
+ assert.equal(c.guard.pending('c'),true);
+ c.detail=c.row('',{deleted:true});
+ await assert.rejects(c.guard.reconcile('c',[],{dispatch:true}));
+ assert.throws(()=>t.check());
+ assert.equal(c.guard.pending('c'),false);
 });
