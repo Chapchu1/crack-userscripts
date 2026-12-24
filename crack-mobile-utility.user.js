@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.31
+// @version      4.18.32
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.31' || page.__CMU_41831_BOOT_PENDING__) return;
-    page.__CMU_41831_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.32' || page.__CMU_41832_BOOT_PENDING__) return;
+    page.__CMU_41832_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.31';
+    const VERSION = '4.18.32';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -27710,7 +27710,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             guard();
             if (!o.stable || (lift?.active && liftMoving(port))) return;
-            if (movingTouch || performance.now() < movingUntil || finger()) {
+            if (movingTouch || performance.now() < movingUntil || finger() || (pan && touchY != null)) {
                 // A reverse list can move the visible paragraph without
                 // firing scroll, even with a stationary finger on the screen.
                 if (pan) checkPan(false);
@@ -28037,6 +28037,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!movingUntil || movingTouch) return;
             clearTimeout(motionTimer); motionTimer = 0;
             movingUntil = 0;
+            // A scroll-first touch can rest before the first touchmove.
+            // Keep the paragraph, but do not leave an expired timer active.
+            if (pan && touchY != null) return;
             pan = null;
             // The spinner or last line may have resized inside a fixed row.
             // Measure before resuming the output anchor, even without scrollend.
@@ -28088,12 +28091,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!watching() || editing() || restoring()) return null;
             const snap = snapshot();
             if (!snap) return null;
-            return { snap, top: port.scrollTop, credit: 0, pending: 0, speed: 0, at: performance.now(), scale: box(port).scale };
+            return { snap, top: port.scrollTop, max: range(), credit: 0, pending: 0, speed: 0, at: performance.now(), scale: box(port).scale };
         }
         function advancePan(delta) {
             if (!pan) return;
             const now = performance.now(), dt = now - pan.at;
             const step = delta / pan.scale;
+            pan.drift = null;
             if (Math.sign(step) !== motionSign) pan.speed = pan.pending = pan.credit = 0;
             if (dt > 100) {
                 // A preceding native step may already have consumed the
@@ -28110,52 +28114,76 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             pan.speed = Math.abs(speed) > Math.abs(pan.speed) * .6 ? speed : pan.speed * .6;
             pan.at = now;
         }
+        function rememberPan(selected) {
+            if (pan && selected) {
+                pan.snap = selected;
+                pan.top = port.scrollTop;
+                pan.max = range();
+            }
+            bookmark = selected?.block && gap() > 6 ? selected : null;
+            if (selected && (selected.block || !output?.stable?.block) && holding()) output.stable = selected;
+        }
         function checkPan(scrolling) {
             if (!pan || pan.snap.port !== port || !current() || !watching() || editing() || restoring()) return false;
-            const y = outputTarget(pan.snap);
+            const step = port.scrollTop - pan.top, max = range();
+            // The compositor often moves first. A late touchmove, reversal
+            // or coalesced fling is never by itself a reason to scroll back.
+            // Re-measure the paragraph on reflow or a layout notification.
+            const y = max !== pan.max || !scrolling ? outputTarget(pan.snap) : pan.top;
             if (!Number.isFinite(y)) return false;
-            const target = clampReading(y);
+            const target = clampReading(y, max);
             let delta = port.scrollTop - target;
             if (Math.abs(delta) < 1) return scrolling; // includes our own correction event
             const now = performance.now(), dt = now - (pan.released || pan.at);
-            // Chrome can paint a fast drag before delivering the next input.
-            // Allow that lead only once, and retire it when the finger rests.
             const stopped = !pan.released && dt > 90;
-            let lead = pan.speed * Math.min(120, (dt + 24) * 1.7);
-            if (!pan.released && Math.abs(pan.step) > 20 && Math.abs(lead) < Math.abs(pan.step * 1.7))
-                lead = pan.step * 1.7;
-            const budget = stopped ? 0 : pan.credit + lead;
-            const exceeds = d => (d > 0 ? d - budget : budget - d) > (stopped ? 2 : 20);
-            if (exceeds(delta)) {
-                // On a reversed list a new line and a drag can land together.
-                // Preserve the native finger step, removing only the reflow.
-                const step = port.scrollTop - pan.top;
-                let keep = 0;
-                if (Math.abs(target - pan.top) >= 1 && !exceeds(step)) keep = step;
-                else if (!stopped && !pan.released && pan.pending * pan.credit > 0) {
-                    // The site's jump may have replaced a valid native step
-                    // before its scroll event. Use only unconsumed touch input.
-                    keep = Math.sign(pan.pending) * Math.min(Math.abs(pan.pending), Math.abs(pan.credit));
+            const reflow = Math.abs(target - pan.top) >= 1;
+            const atEnd = delta > 0 && gap() <= 6;
+            // A stationary touch can be followed by a series of small
+            // automatic downward steps. Keep an independent starting point
+            // until another touch sample confirms the movement or it persists.
+            if (scrolling && stopped && !reflow && step > 0) {
+                const drift = pan.drift ??= { from: pan.snap, at: now, count: 0 };
+                if (++drift.count >= 3 && now - drift.at >= 40) {
+                    const origin = outputTarget(drift.from, true);
+                    if (Number.isFinite(origin) && (drift.confirmed || port.scrollTop - origin > 24)) {
+                        drift.confirmed = true;
+                        write(port, clampReading(origin, max));
+                        rememberPan(drift.from);
+                        return true;
+                    }
                 }
-                write(port, clampReading(target + keep));
-                delta = port.scrollTop - target;
-                if (Math.abs(delta) < 1) {
-                    pan.top = port.scrollTop;
-                    return true;
+            } else if (scrolling) pan.drift = null;
+            // Consult finger travel only for an actual end jump or layout
+            // shift. In particular do not impose a speed limit mid-history.
+            if (atEnd || reflow) {
+                const coast = pan.released ? pan.lastStep || 0 : pan.step || 0;
+                const lead = Math.max(Math.abs(coast) * 1.7, Math.abs(pan.speed) * Math.min(120, (dt+24) * 1.7));
+                const budget = stopped ? 2 : Math.abs(pan.credit) + lead + 20;
+                if (Math.abs(delta) > budget) {
+                    let keep = 0;
+                    if (reflow && Math.abs(step) <= budget) keep = step;
+                    else if (!stopped && !pan.released && pan.pending * pan.credit > 0) {
+                        // A site jump can land in the same frame as a real drag.
+                        keep = Math.sign(pan.pending) * Math.min(Math.abs(pan.pending), Math.abs(pan.credit));
+                    }
+                    write(port, clampReading(target + keep, max));
+                    delta = port.scrollTop - target;
+                    if (Math.abs(delta) < 1) {
+                        pan.top = port.scrollTop;
+                        pan.max = range();
+                        return true;
+                    }
                 }
             }
             if (scrolling) {
-                // Android consumes a little of the initial movement before
-                // starting a scroll. It must not become future movement.
+                // Do not turn Android's initial touch slop into future travel.
                 if (!pan.started && pan.credit * delta > 0 && Math.abs(pan.credit - delta) <= 20 &&
                     Math.abs(pan.credit) > Math.abs(delta)) pan.credit = delta;
                 pan.started = true;
                 pan.pending = 0;
-                if (pan.released && pan.speed) {
-                    // Renew momentum from actual frames, never from a rejected
-                    // jump. A long, decelerating fling has no fixed distance cap.
-                    const speed = Math.abs(delta) / Math.max(8,dt);
-                    pan.speed = Math.sign(pan.speed) * Math.min(Math.abs(pan.speed), Math.max(speed * 1.5, .15));
+                pan.lastStep = delta;
+                if (pan.released) {
+                    pan.speed = delta / Math.max(8, dt);
                     pan.released = now;
                     pan.credit = 0;
                 } else pan.credit -= delta;
@@ -28208,8 +28236,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 bindPort();
                 if (!port || port !== prev) return;
             }
-            let user = movingTouch || performance.now() < movingUntil;
-            if (pan && (user || touchY != null) && checkPan(user)) return;
+            // A real scroll can precede even the first touchmove of a new
+            // swipe. Never let keepPlace restore the previous gesture here.
+            let user = movingTouch || performance.now() < movingUntil || (!!pan && touchY != null);
+            if (user && pan && checkPan(true)) return;
             // A site jump back down just after an upward swipe is not inertia.
             if (user && !pan && (holding() || bookmark) && motionSign && (port.scrollTop - motionTop) * motionSign < -1) {
                 user = false;
@@ -28220,12 +28250,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (user) {
                 motionTop = port.scrollTop;
                 movement();
-                if (watching() && !editing() && !restoring()) {
-                    const selected = snapshot();
-                    if (pan && selected) { pan.snap = selected; pan.top = port.scrollTop; }
-                    bookmark = selected?.block && gap() > 6 ? selected : null;
-                    if (selected && (selected.block || !output?.stable?.block) && holding()) output.stable = selected;
-                }
+                if (watching() && !editing() && !restoring()) rememberPan(snapshot());
             }
             // A late site restore may arrive with no viewport event. Give a
             // short retry window to this specific tap, never to ordinary reading.
@@ -28308,10 +28333,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function releaseTouch(e) {
             if (e.touches?.length) return;
             touchY = null;
-            if (movingTouch) {
+            if (movingTouch || (pan && movingUntil)) {
                 if (pan) {
+                    pan.drift = null;
                     pan.released = performance.now();
-                    if (e.type === 'touchcancel' || pan.released - pan.at > 90) pan.speed = pan.credit = 0;
+                    if (e.type === 'touchcancel' || pan.released - pan.at > 90)
+                        pan.lastStep = pan.speed = pan.credit = 0;
+                    // Momentum into history cannot explain a jump to the end.
+                    if (pan.lastStep < 0 && pan.speed <= 0) pan.lastStep = pan.speed = 0;
                     if (Math.abs(pan.speed) < .2) pan.speed = 0;
                 }
                 movingTouch = false;
@@ -28362,7 +28391,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(window, 'resize', schedule);
         listen(document, 'visibilitychange', () => {
             if (document.hidden) {
-                pan = null;
+                pan = touchY = null;
+                movingTouch = false;
+                clearTimeout(motionTimer); motionTimer = movingUntil = 0;
                 // Save the reading position without the temporary keyboard lift.
                 // Revalidate the same paragraph, and never reverse a user's scroll.
                 const l = lift;
@@ -42971,7 +43002,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41831_BOOT_PENDING__;
+        delete page.__CMU_41832_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

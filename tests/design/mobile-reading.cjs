@@ -75,6 +75,7 @@ async function chat(b, options = {}) {
         });
     }, options);
     await run(p, 'm', undefined, src => src
+        .replace('const prev = writing;', 'if (window.midWrites) window.midWrites.push(value); const prev = writing;')
         .replace('o.expire = setTimeout(() => {', 'o.expire = setTimeout(window.expireWait = () => {')
         .replace('log(`loaded ${VERSION}`);',
         'window.reader=CMU_READING; window.freeScroll=cmuScrollLockFree; log(`loaded ${VERSION}`);'));
@@ -860,6 +861,144 @@ async function lateClose(b) {
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
+// Edge can scroll the list before touchmove, especially after a pause,
+// a direction change or a coalesced frame. Every native step must survive.
+async function middleDrag(b, edge) {
+    const p = await chat(b, { reverse:true, edge });
+    try {
+        const result = await p.evaluate(async edge => {
+            const sc = document.getElementById('sc'), row = document.getElementById('latest');
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const native = Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set;
+            const touch = (type, y) => row.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),
+                { touches: y == null ? [] : [{clientY:y}] }));
+            const bottom = () => edge === 'reverse' ? 0 : sc.scrollHeight-sc.clientHeight;
+            freeScroll(0);
+            native.call(sc, bottom()-1860);
+            await wait(250);
+            const runs = [];
+            for (const hold of [false,true]) {
+                if (hold) reader.beginOutput();
+                const before = sc.scrollTop;
+                const errors = [], changes = [];
+                window.midWrites = changes;
+                let expected = before, y = 360;
+                const check = () => errors.push(Math.round(sc.scrollTop-expected));
+                const step = async (delta, ms=45) => {
+                    expected += delta;
+                    native.call(sc, expected);
+                    await wait(ms);
+                    check();
+                };
+                const move = d => touch('touchmove', y-=d);
+                touch('touchstart',y);
+                await step(24); move(24);
+                move(18); await step(18);
+                await wait(145);
+                await step(11); move(11);
+                await wait(140);
+                await step(-17); move(-17);
+                move(-45); await step(-45);
+                await step(40); move(40);
+                move(50); await step(50);
+                await step(-62); move(-62);
+                // A late native frame can be many times the last finger step.
+                move(-8); await step(-8);
+                touch('touchend');
+                for (const d of [-62,-55,-49,-40,-32,-23,-15,-9,-4]) await step(d,24);
+                await wait(300); check();
+                // Mirror the fling back towards the end with no touchmove
+                // during coasting. A new finger brakes and reverses it.
+                touch('touchstart',y);
+                move(9); await step(9);
+                touch('touchend');
+                for (const d of [65,58,50,37,31,22]) await step(d,24);
+                touch('touchstart',y);
+                await wait(125);
+                await step(-9); move(-9);
+                touch('touchend');
+                await wait(320); check();
+                window.midWrites = null;
+                const writes = changes.length;
+                jump(); await wait(200);
+                const jumpError = Math.round(sc.scrollTop-expected);
+                runs.push({ hold, writes, maxError: Math.max(...errors.map(Math.abs)), jumpError });
+                freeScroll(0);
+                native.call(sc, before);
+                await wait(250);
+            }
+            return runs;
+        },edge);
+        console.log(edge,'middle',result);
+        for (const run of result) {
+            assert.equal(run.writes,0,'do not write against the finger or inertia');
+            assert.ok(run.maxError<=1,'no mid-gesture kickback');
+            assert.ok(Math.abs(run.jumpError)<=1,'keep final position when the site jumps');
+        }
+        const released = await p.evaluate(async edge => {
+            const sc = document.getElementById('sc'), row = document.getElementById('latest');
+            const wait = ms => new Promise(r => setTimeout(r,ms));
+            const touch = (type,clientY) => row.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),
+                {touches:clientY == null ? [] : [{clientY}]}));
+            const gap = () => Math.round((edge==='reverse'?0:sc.scrollHeight-sc.clientHeight)-sc.scrollTop);
+            const native = Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set;
+            const positions = [];
+            for (const end of ['touchend','touchcancel']) {
+                freeScroll(0); jump();
+                await wait(240);
+                reader.beginOutput();
+                touch('touchstart',250); touch('touchmove',370);
+                native.call(sc,sc.scrollTop-120);
+                await wait(end==='touchend'?190:55);
+                positions.push(gap());
+                touch(end);
+                jump();
+                await wait(280);
+                positions.push(gap());
+            }
+            return positions;
+        },edge);
+        assert.deepEqual(released,[120,120,120,120],'do not grant momentum after pause or cancel');
+        // Native compositor gestures only. Exercise both directions with
+        // a stationary touch, a reversal and momentum away from either end.
+        const client = await p.context().newCDPSession(p);
+        await p.evaluate(() => {
+            const md = document.querySelector('#latest .wrtn-markdown');
+            md.innerHTML = Array.from({length:160},(_,i)=>'<p style="margin:0;height:50px">문단 '+i+'</p>').join('');
+            freeScroll(0);
+        });
+        await p.waitForTimeout(320);
+        const start = await p.evaluate(edge => {
+            const sc = document.getElementById('sc');
+            sc.scrollTop = (edge === 'reverse' ? 0 : sc.scrollHeight-sc.clientHeight)-4200;
+            return sc.scrollTop;
+        },edge);
+        await p.waitForTimeout(250);
+        await p.evaluate(() => { reader.beginOutput(); window.midWrites = []; });
+        const positions = [];
+        for (const [ys,delay] of [
+            [[410,373,340,320,320,350,394,415,435],65],
+            [[435,380,300,210,125],28],
+            [[140,220,302,390,457],28]
+        ]) {
+            for (const [i,y] of ys.entries()) {
+                await client.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[{x:125,y}]});
+                await p.waitForTimeout(ys[i-1]===y ? 165 : delay);
+                positions.push(await p.evaluate(()=>document.getElementById('sc').scrollTop)-start);
+            }
+            await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+            await p.waitForTimeout(620);
+        }
+        const writes = await p.evaluate(()=>window.midWrites);
+        console.log(edge,'compositor',positions,'writes',writes);
+        assert.ok(positions[3]>50 && positions[8]<positions[3]-65, 'reverse while touching');
+        assert.ok(positions[13]>positions[9]+200 && positions[18]<positions[14]-195, 'fling freely both ways');
+        assert.deepEqual(writes,[],'do not fight native scrolling');
+        await client.detach();
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
 // A cached scroll method bypasses an instance guard. Exercise it while
 // a user slowly reads the same answer, including the inertia window.
 async function slowReading(b, edge) {
@@ -1055,6 +1194,7 @@ async function touchReading(b, edge) {
     const b = await browser();
     try {
         for (const edge of ['nested','reverse']) {
+            await middleDrag(b, edge);
             await slowReading(b, edge);
             await touchReading(b, edge);
             await liveTurns(b, edge);
