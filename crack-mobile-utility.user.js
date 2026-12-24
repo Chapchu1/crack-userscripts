@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.32
+// @version      4.18.33
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.32' || page.__CMU_41832_BOOT_PENDING__) return;
-    page.__CMU_41832_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.33' || page.__CMU_41833_BOOT_PENDING__) return;
+    page.__CMU_41833_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.32';
+    const VERSION = '4.18.33';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -4359,6 +4359,11 @@ function cmuMain() {
        Let their contents grow at native size without clipping text or media. */
     html.cmu-enabled [data-cmu-native-end] [data-cmu-end-flow] {
       min-height:0!important; height:auto!important; flex-basis:auto!important;
+    }
+    /* A site-owned inline height can win over height:auto. Let the
+       browser cap that reservation at the growing content's own size. */
+    html.cmu-enabled [data-cmu-native-end] [data-cmu-end-flow="fit"] {
+      min-height:min-content!important; max-height:max-content!important;
     }
     html.cmu-enabled [data-cmu-native-end] [data-cmu-end-flow="space"]:empty::after {
       min-height:0!important; height:auto!important;
@@ -24378,8 +24383,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (!tail.contains(node) && node.querySelector('button,a,[role="button"]') && !node.matches('[role="status"],[aria-busy="true"]') &&
                 !node.querySelector('.wrtn-markdown,.markdown-body,[role="status"],[role="progressbar"],.animate-pulse')) return false;
             const css = getComputedStyle(node);
-            return !/absolute|fixed|sticky/.test(css.position) && !/auto|scroll/.test(css.overflowY) &&
-                css.display !== 'none' && css.display !== 'contents';
+            if (/absolute|fixed|sticky/.test(css.position) || css.display === 'none' || css.display === 'contents') return false;
+            if (!/auto|scroll|overlay/.test(css.overflowY)) return true;
+            // A loading shell may have overflow:auto even though it contains
+            // just a status line. Never collapse a scrollable card or editor.
+            const status = '[role="status"],[role="progressbar"],[aria-busy="true"],.animate-pulse,.animate-spin';
+            if (css.overflowY !== 'auto' || node.scrollHeight > node.clientHeight + 1 ||
+                node.closest('.wrtn-markdown,.markdown-body,pre,table,details') ||
+                node.querySelector('[data-message-group-id]')) return false;
+            // The shell may be reused in place. Verify its current children
+            // again on every transition, including assignment of the group ID.
+            const group = node.closest('[data-message-group-id]');
+            if (group && group !== tail) return false;
+            if (node.querySelector(':scope > .wrtn-markdown,:scope > .markdown-body')) return true;
+            return (node.matches(status) || !!node.querySelector(status)) &&
+                !node.querySelector('button,a,[role="button"],pre,table,img,video,canvas,details');
         }
         // Clearing one min-height at a time fails when two wrappers, or
         // height and min-height on one element, reserve the same space.
@@ -24415,7 +24433,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (reserve) setExtra(reserve);
             for (const node of candidates) {
                 const spacer = node.getBoundingClientRect().top >= end - 1 && emptyAfter(node);
-                node.setAttribute('data-cmu-end-flow', spacer ? 'space' : '');
+                const fixed = node.style.getPropertyPriority('height') === 'important' &&
+                    getComputedStyle(node).maxHeight === 'none';
+                node.setAttribute('data-cmu-end-flow', spacer ? 'space' : fixed ? 'fit' : '');
             }
             if (reserve) {
                 const need = measureRoom(port.scrollHeight - port.clientHeight);
@@ -27345,18 +27365,24 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (y < a || y >= b) continue;
                 for (const hit of document.elementsFromPoint(v.left + v.width / 2, y)) {
                     if (!port.contains(hit) || hit.closest(skip + ',' + composer)) continue;
-                    const group = hit.closest(groupSel), md = hit.closest('.wrtn-markdown');
-                    const root = md || group;
-                    if (!root || !port.contains(root)) continue;
+                    const group = hit.closest(groupSel), list = marker.parentElement;
                     const block = hit.closest(blockSel);
+                    let root = hit.closest('.wrtn-markdown,.markdown-body') || group;
+                    // An unassigned reply can paint paragraphs or an image
+                    // directly at the edge of the message list before Markdown.
+                    if (!root && output && block && !block.closest('button,[role="button"],[contenteditable]') &&
+                        (list.firstElementChild?.contains(block) || list.lastElementChild?.contains(block))) root = block;
+                    if (!root || !port.contains(root)) continue;
                     const node = block && root.contains(block) ? block : root;
-                    const list = marker.parentElement;
                     return { node, id: group?.getAttribute('data-message-group-id'), key: blockKey(node),
                         first: list.firstElementChild?.contains(node) || (!list.lastElementChild?.contains(node) &&
                             getComputedStyle(list).flexDirection === 'column-reverse'),
                         tag: node.tagName, y: node.getBoundingClientRect().top - v.top };
                 }
             }
+            // During a real swipe a missed hit is still a valid offset. Do
+            // not scan every previous message on every compositor frame.
+            if (edge == null && (movingTouch || movingUntil) && !editing()) return null;
             if (edge != null || output) {
                 // Disabled pointer events, a translucent toolbar or an illustrated
                 // card can hide all center-line hits. Use the actual painted boxes.
@@ -27862,8 +27888,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             } catch (_) {}
         }
         function saveSoon() {
-            if (!settings.restoreReading || saveTimer || pending || unresolved) return;
-            saveTimer = setTimeout(save, 120);
+            if (!settings.restoreReading || pending || unresolved) return;
+            // Keep live anchors in memory. Coalesce storage and hit-testing
+            // while scrolling; pagehide and visibilitychange still save now.
+            if (saveTimer) {
+                if (!movingTouch && !movingUntil) return;
+                clearTimeout(saveTimer);
+            }
+            saveTimer = setTimeout(save, movingTouch || movingUntil ? 200 : 120);
         }
         function load() {
             try {
@@ -28032,6 +28064,31 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             grace = Math.max(grace, performance.now() + ms);
             unguard(); saveSoon();
         }
+        // A streaming overlay may disable hit testing for an entire answer.
+        // Once motion stops, upgrade its trusted offset to a paragraph before
+        // a late image shifts the text. Only inspect the live edge of the list.
+        function refineStreamAnchor() {
+            const snap = output?.stable;
+            if (!snap || snap.block || snap.port !== port || !holding() || !current() ||
+                Math.abs(port.scrollTop - outputTarget(snap)) > 1) return;
+            const list = marker.parentElement;
+            const first = getComputedStyle(list).flexDirection === 'column-reverse';
+            const row = first ? list.firstElementChild : list.lastElementChild;
+            if (!row || row.closest(skip + ',' + composer) || row.querySelector(composer)) return;
+            const v = box(port), top = Math.max(0, v.top), end = Math.min(innerHeight, v.bottom);
+            const bounds = row.getBoundingClientRect();
+            if (bounds.bottom <= top || bounds.top >= end) return;
+            const blocks = row.querySelectorAll(blockSel);
+            for (let i = 0; i < Math.min(160, blocks.length); ++i) {
+                const node = blocks[i], r = node.getBoundingClientRect();
+                if (r.height < 2 || r.bottom <= top || r.top >= end || r.right <= v.left || r.left >= v.left + v.width ||
+                    node.closest(skip + ',button,[role="button"],[contenteditable]')) continue;
+                snap.block = { node, id: node.closest(groupSel)?.getAttribute('data-message-group-id'), first,
+                    key: blockKey(node), tag: node.tagName, y: r.top - v.top };
+                if (reading && gap() > 6) bookmark = snap;
+                break;
+            }
+        }
         let motionTimer = 0, motionSign = 0, motionTop = 0;
         function settleMotion() {
             if (!movingUntil || movingTouch) return;
@@ -28053,6 +28110,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (endMark?.block || !output.stable?.block) output.stable = endMark || output.stable;
                 }
             }
+            refineStreamAnchor();
             queueOutput();
         }
         // A cached native scrollTo or a descendant's scrollIntoView bypasses
@@ -28120,8 +28178,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 pan.top = port.scrollTop;
                 pan.max = range();
             }
-            bookmark = selected?.block && gap() > 6 ? selected : null;
-            if (selected && (selected.block || !output?.stable?.block) && holding()) output.stable = selected;
+            const remaining = gap();
+            bookmark = selected?.block && remaining > 6 ? selected : null;
+            // A verified manual scroll supersedes the old paragraph even
+            // when the new row cannot be hit-tested yet. fromTop survives
+            // reverse-list growth. Never bank a swipe into empty space.
+            if (selected && holding()) output.stable = remaining < -1
+                ? { port, fromTop: selected.fromTop + remaining, block: null } : selected;
         }
         function checkPan(scrolling) {
             if (!pan || pan.snap.port !== port || !current() || !watching() || editing() || restoring()) return false;
@@ -43002,7 +43065,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41832_BOOT_PENDING__;
+        delete page.__CMU_41833_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

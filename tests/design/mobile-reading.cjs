@@ -529,7 +529,9 @@ async function edgeStatus(b, edge) {
             lowPad: '<div style="height:900px">$</div>',
             noPad: '$<div style="height:900px"></div>',
             placeholder: '$<div data-message-group-id="ace123abcdefabcdefabcdef"><div style="min-height:930px"><span></span></div></div>',
-            locked: '<div style="height:940px!important">$</div>'
+            autoStatus: '<div style="height:100vh;overflow:auto">$</div>',
+            locked: '<div style="height:940px!important;overflow:hidden">$</div>',
+            guarded: '<div style="height:940px!important;max-height:940px!important">$</div>'
         };
         for (const [name, markup] of Object.entries(cases)) {
             await p.evaluate(({markup,name}) => {
@@ -543,16 +545,24 @@ async function edgeStatus(b, edge) {
                 freeScroll(0); jump();
             }, {markup,name});
             await p.waitForTimeout(320);
+            if (name === 'guarded') {
+                // Replacing a long reply can leave a reverse reader above
+                // the end. Never require auto-follow. Ask for the actual end
+                // once the new row exists, then test swipes beyond it.
+                assert.ok(await p.evaluate(() => readEnd(false)[0]) < 48, 'no blank area on replacement');
+                await p.evaluate(() => jump());
+                await p.waitForTimeout(230);
+            }
             const gaps = await p.evaluate(async force => {
-                // The first read bypasses scrollTo wrappers. Consecutive
-                // frames catch an observer that releases and reapplies a cut.
+                // The first read bypasses scrollTo wrappers except when the
+                // site locks both dimensions and only the gesture guard applies.
                 const values = [readEnd(force)[0]];
                 for (let i=0; i<5; ++i) {
                     await new Promise(requestAnimationFrame);
                     values.push(readEnd(false)[0]);
                 }
                 return values;
-            }, name !== 'locked');
+            }, name !== 'guarded');
             console.log({edge,name,gap:gaps[0]});
             assert.ok(gaps.every(gap => gap >= 3 && gap < 48 && Math.abs(gap - gaps[0]) <= 1),
                 edge+' '+name+' must stay at the actual line, gaps '+gaps);
@@ -560,7 +570,38 @@ async function edgeStatus(b, edge) {
                 const r = el.getBoundingClientRect();
                 return el.contains(document.elementFromPoint(r.left + 3, r.top + 3));
             }), 'cancel control is reachable');
-            if (name !== 'pending' && name !== 'locked') continue;
+            if (name === 'autoStatus') {
+                // Reuse that exact shell for the first token, controls
+                // and a server ID, all without a resize of its parent.
+                await p.evaluate(() => {
+                    const shell = document.querySelector('#line').parentElement;
+                    shell.innerHTML = '<div class="markdown-body"><p>새 답변</p></div><button>계속</button>';
+                });
+                for (const assigned of [false,true]) {
+                    if (assigned) await p.evaluate(() => {
+                        document.querySelector('#pending').dataset.messageGroupId = 'deed123abcdefabcdefabcde';
+                    });
+                    await p.waitForTimeout(260);
+                    const space = await p.locator('#pending button').evaluate(el => {
+                        jump();
+                        return document.querySelector('#igx-live-popup').getBoundingClientRect().top -
+                            el.getBoundingClientRect().bottom;
+                    });
+                    assert.ok(space >= 3 && space < 48,'no reservation after loading, gap '+space);
+                }
+                // A real nested scroller reusing the same shell still owns
+                // its height, touch handling and independent scroll range.
+                await p.evaluate(() => {
+                    document.querySelector('#pending button').parentElement.innerHTML = '<pre style="height:1300px">INFO</pre>';
+                });
+                await p.waitForTimeout(250);
+                assert.ok(await p.locator('#pending pre').evaluate(el => {
+                    const card = el.parentElement;
+                    card.scrollTop = 57;
+                    return !card.hasAttribute('data-cmu-end-flow') && card.scrollTop === 57;
+                }), 'return ownership to the scrollable INFO panel');
+            }
+            if (!['pending','locked','guarded'].includes(name)) continue;
             await p.waitForTimeout(300);
             await p.evaluate(() => {
                 window.framesAtEnd = [];
@@ -581,6 +622,18 @@ async function edgeStatus(b, edge) {
             // Let the deliberate fling back into history finish before
             // replacing its DOM with the next independent test case.
             await p.waitForFunction(() => !reader.moving(), null, {timeout:6000});
+            if (name === 'locked') {
+                await p.evaluate(() => {
+                    document.querySelector('#line').parentElement.innerHTML =
+                        '<div class="markdown-body"><p style="height:1200px;margin:0">답변</p><button>계속</button></div>';
+                });
+                await p.waitForTimeout(320);
+                const height = await p.locator('#pending button').evaluate(el => {
+                    const shell = el.parentElement.parentElement;
+                    return shell.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom;
+                });
+                assert.ok(height >= -1, 'a growing answer must not clip its actions');
+            }
         }
         await touch.detach();
         assert.deepEqual(p.errors, []);
@@ -999,6 +1052,74 @@ async function middleDrag(b, edge) {
     } finally { await p.close(); }
 }
 
+// A reply may spend several swipes without a group ID. Test the actual
+// last painted position, both before and after the motion timer expires.
+async function streamDrag(b, edge) {
+    const p = await chat(b, {reverse:true, edge});
+    try {
+        const results = await p.evaluate(async () => {
+            const sc = document.getElementById('sc'), old = document.getElementById('latest');
+            const wait = ms => new Promise(r => setTimeout(r,ms));
+            const native = Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set;
+            const probes = [];
+            for (const cls of ['markdown-body','unmarked','nohit']) {
+                freeScroll(0); jump(); await wait(205);
+                reader.beginOutput();
+                const row = document.createElement('div');
+                row.className = cls;
+                if (cls === 'nohit') row.style.pointerEvents = 'none';
+                row.innerHTML = '<p style="margin:0;height:100px">시작</p>' +
+                    '<img alt="장면" style="width:100%;height:538px;display:block">' +
+                    Array.from({length:38},(_,n)=>'<p style="margin:0;height:41px">문단 '+n+'</p>').join('');
+                old.before(row);
+                await wait(300);
+                const y = () => Math.round(row.getBoundingClientRect().top);
+                const fire = (type,clientY) => row.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),
+                    {touches:clientY == null ? [] : [{clientY}]}));
+                const drift = [];
+                const writes = window.midWrites = [];
+                for (const step of [47,43,39,35,27,-21,48]) {
+                    fire('touchstart',365);
+                    for (let j=1;j<=6;j++) {
+                        fire('touchmove',365-step*j);
+                        native.call(sc,sc.scrollTop+step);
+                        await wait(23);
+                    }
+                    fire('touchend');
+                    const released = y();
+                    await wait(295);
+                    drift.push(y()-released);
+                }
+                window.midWrites = null;
+                const chosen = y();
+                row.insertAdjacentHTML('beforeend','<p>추가된 문장</p>');
+                await wait(180);
+                const growth = y()-chosen;
+                jump(); await wait(190);
+                const forced = y()-chosen;
+                const paragraph = row.querySelectorAll('p')[13];
+                const before = paragraph.getBoundingClientRect().top;
+                row.querySelector('img').style.height = '680px';
+                await wait(210);
+                row.dataset.messageGroupId = 'bead123abcdefabcdefabcde';
+                reader.finishOutput(); await wait(270);
+                const settled = Math.round(paragraph.getBoundingClientRect().top-before);
+                probes.push({cls, drift, writes:writes.length, growth, forced, settled});
+                freeScroll(0); row.remove(); await wait(175);
+            }
+            return probes;
+        });
+        console.log(edge,'stream drag',JSON.stringify(results));
+        for (const test of results) {
+            assert.ok(test.drift.every(v=>Math.abs(v)<=1),test.cls+' returned to a previous swipe');
+            assert.equal(test.writes,0,'no unsolicited correction when the layout is stable');
+            assert.ok(Math.abs(test.growth)<=1 && Math.abs(test.forced)<=1,'keep the accepted stream position');
+            assert.ok(Math.abs(test.settled)<=1,'preserve the line during late image layout and group assignment');
+        }
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
 // A cached scroll method bypasses an instance guard. Exercise it while
 // a user slowly reads the same answer, including the inertia window.
 async function slowReading(b, edge) {
@@ -1194,6 +1315,7 @@ async function touchReading(b, edge) {
     const b = await browser();
     try {
         for (const edge of ['nested','reverse']) {
+            await streamDrag(b, edge);
             await middleDrag(b, edge);
             await slowReading(b, edge);
             await touchReading(b, edge);
