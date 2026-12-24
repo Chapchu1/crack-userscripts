@@ -11,6 +11,8 @@ node tests/design/behavior.cjs
 node tests/design/wish-notices.cjs
 node tests/design/wish-recovery.cjs
 node tests/design/mobile-review.cjs
+node tests/design/wish-review-save.cjs
+node tests/design/wish-review-topics.cjs
 node tests/design/mobile-room-button.cjs
 node tests/design/mobile-room-overlay.cjs
 node tests/design/mobile-keyboard.cjs
@@ -52,6 +54,13 @@ node --test tests/design/review.cjs
 Chromium을 이미 설치했다면 환경 변수 `AD_CHROME`에 실행 파일의 절대 경로를 지정해도 된다. 제공된 시험 결과는 Node.js 24와 Chromium 138 환경에서 얻었다.
 
 `wish-recovery.cjs`는 0.5.140에서 저장된 보류와 새 보류를 가상 방에서 재현한다. 실제 정리 진입점, 검증, 항목 복원, 반영 직전 결과를 확인한다. 외부 AI 응답, 대화 읽기와 최종 반영은 모의 처리한다. 두 작업이 같은 임시 정리를 동시에 여는 시험에는 Chromium의 실제 IndexedDB를 사용한다. 같은 문구가 여러 곳에 있을 때의 보호, 원문 변경, 날짜 선택값 보존, 재접속과 일시정지 시 중복 호출 방지도 검사한다.
+
+## 첫 전송과 응답 교정
+
+- `wish-local-send.cjs`는 전송 준비 중 자동 점검이 대기하는 상황, 목록 반영 지연과 지연 중 분기 변경을 재현한다. 실제 소켓 발송 수와 서버 쓰기 수, 입력 복원을 확인한다.
+- `wish-review-save.cjs`는 작은 터치 화면에서 서버 상세와 목록의 반영 시점을 다르게 설정한다. 연속 터치, 수정 응답 유실, 다른 수정본, 닫기, 이동 때 같은 교정본을 두 번 전송하는지 검사한다.
+- `wish-review-topics.cjs`는 기본·사용자 지침에서 USER 대필을 끄고 켠다. 다른 이름으로 반환된 대필 제안과 근거 있는 모순이 섞인 경우를 확인한다.
+- `mobile-reading.cjs`는 생성 중인 답변이 별도 요소일 때의 빈 공간과 버튼 클릭, 요소가 다른 용도로 바뀐 뒤 원래 스타일 복원을 함께 검사한다.
 
 ## 이전 버전과 비교
 

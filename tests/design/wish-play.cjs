@@ -146,7 +146,11 @@ async function send(p,story,id,turn,expected){
   assert.deepEqual(result.reads,before.reads,'optional reads reused');
   if(expected.length){
     assert.ok(carrier.startsWith(greeting+'\n'));
-    assert.deepEqual(result.events.slice(-4),['patch','detail','list','send']);
+    // A post-send recovery read may finish before Playwright polls the page.
+    // It must not change the last four events up to and including dispatch.
+    const sent=result.events.indexOf('send');
+    assert.deepEqual(result.events.slice(0,sent+1).slice(-4),['patch','detail','list','send']);
+    assert.ok(result.events.slice(sent+1).every(event=>event==='list'||event==='detail'));
   }else{
     assert.equal(carrier,greeting);
     assert.ok(!result.events.includes('patch'));

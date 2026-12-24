@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.144
+// @version      0.5.145
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.145 · 첫 전송 보호, 교정 저장 재확인과 USER 대필 설정 분리 */
 /* 0.5.144 · 정보 카드의 거주지 자동 연동과 인물별 주입 */
 /* 0.5.143 · 로그인 대기와 상태창 인물별 거주지 교정 */
 /* 0.5.142 · 기억·자료 화면의 서재 바로가기와 메뉴 통일 */
@@ -869,7 +870,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.144'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.145'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50519,7 +50520,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.144-suite';
+  const SCRIPT_VERSION = '0.5.145-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -76180,7 +76181,14 @@ const WishLocal=(()=>{
     if(!local)return;
     local.check();
     const row=frame?.messages.find(m=>String(messageIdOf(m))===local.id);
-    if(!row||normalizeLineBreaks(messageTextOf(row))!==normalizeLineBreaks(local.injected))throw changed();
+    if(!row||!manualScope(local.sc,frame.messages))throw changed();
+    const observed=carrierBodyObservation(row,local.sc.chatId,local.id,'list');
+    if(observed.state!=='readable')throw changed();
+    const actual=normalizeLineBreaks(observed.rawText);
+    if(actual===normalizeLineBreaks(local.injected))return true;
+    // Only the exact pre-write snapshot can be a lagging list. Never retry an unknown edit.
+    if(local.previousWire&&actual===normalizeLineBreaks(local.previousWire))return false;
+    throw changed();
   }
   const rules=sc=>{sc.guard();return JSON.parse(GM_getValue(sc.rulesKey,'[]'));};
   function newRule(sc,name,text){
@@ -77142,6 +77150,7 @@ async function openLocalPanel(section=0){
       assertCarrierReadCurrent();
       if(localTurn?.items.length){
         localTurn.id=newId;
+        if(raw!==localTurn.injected)localTurn.previousWire=raw;
         ({block,injected}=localTurn);
       }
     }
@@ -77278,6 +77287,10 @@ async function openLocalPanel(section=0){
     savePendingBackup(room.chatId,next);await saveRoom(room);sanitizeRenderedContextSoon();
     scheduleMessageInjectionMagnifier(40);
     if(reason==='start')notify(latestId===newId?'AI 시작 메시지에 주입 확인됨 · 첫 답변부터 적용':'이전 AI에 주입 확인됨 · 최신 AI 제외 · USER 기준 유지','success',6000);
+    if(localTurn?.items.length){
+      const check=localTurn.check;
+      localTurn.check=()=>{assertCarrierReadCurrent(next);check();};
+    }
     return {active:active.length,cleared:false,unchanged:raw===injected,localTurn,localClearing:!!(p.localWish||p.previousCarrierCleanup?.localWish),sourceFrontier:{latestId,latestUserId:String(frame.latestUserId||''),canonicalId:String(messageIdOf(frame.carrier||firstTurnCarrier(frame))||''),selectedId:newId,headKey:headSignature,wire:injected}};
   
     }catch(error){if(carrierWriteAttempted&&error&&typeof error==="object"&&error.rpcmCarrierNeedsRollback===undefined)error.rpcmCarrierNeedsRollback=true;throw error;}
@@ -77371,11 +77384,13 @@ async function openLocalPanel(section=0){
   async function checkPendingRoom(room) {
     return withCarrierOperation(room,async()=>{
       const rid=String(apiChatIdOf(room)),route=state.routeEpoch,restore=localRestoreEpoch,replay=ExternalReplay.revision(rid);
-      if(WishDisplayDrain.pending(rid))return {deferred:true};
+      // A queued poll can acquire the lease between preparation and dispatch.
+      // Its ordinary refresh would strip the current turn's temporary items.
+      if(sharedPendingSends().has(rid)||WishDisplayDrain.pending(rid))return {deferred:true};
       // XSEND-15: recoveryTick has just run this gate's recovery (one read); a second one here doubled the reads and the debounce.
       if(generationPending(rid)||ExternalReplay.pending(rid))return {deferred:true};
       const head=await fetchRecentMessages(rid,50);
-      if(state.currentRoom!==room||route!==state.routeEpoch||restore!==localRestoreEpoch||ExternalReplay.changed(rid,replay)||generationPending(rid))return {deferred:true};
+      if(state.currentRoom!==room||route!==state.routeEpoch||restore!==localRestoreEpoch||ExternalReplay.changed(rid,replay)||generationPending(rid)||sharedPendingSends().has(rid))return {deferred:true};
       // Only this locked poll shares its fresh head. No cross-turn/network cache.
       void WUIRefreshTurnCount(room,false,head);
       const frame=stableFrame(head),result=await reconcileStableCarrier(room,'poll',frame);
@@ -77396,7 +77411,7 @@ async function openLocalPanel(section=0){
         normalizeRoomSlots(room);refreshCrackAuthCookie();U3.wake(room);
         const rid=String(apiChatIdOf(room)||''),gate=generationGates.get(rid);
         if(gate)await recoverGenerationGate(rid,gate);
-        if(ExternalReplay.pending(rid)||WishDisplayDrain.pending(rid))return;
+        if(sharedPendingSends().has(rid)||ExternalReplay.pending(rid)||WishDisplayDrain.pending(rid))return;
         if(!gate&&(Date.now()<crackAuthState.retryAt||WSUITE.crackTransport.remaining()>0))return;
         await WishNewChatInjection.start(room);
         if(state.currentRoom!==room||unstartedRooms.has(room))return;
@@ -79578,7 +79593,19 @@ async reanalyzeLatest(rid){
       }
       if(untrackedOk&&(baselineFrame?.trailingUser||isAssistantGenerationPending(baselineFrame?.latest)))untracked=true;
       if(!locked)await readyDraft();
-      if(preparedCarrier?.localTurn?.items.length)WishLocal.frontier(preparedCarrier.localTurn,baselineFrame);
+      const local=preparedCarrier?.localTurn;
+      if(local?.items.length){
+        for(let attempt=0;!WishLocal.frontier(local,baselineFrame);attempt++){
+          assertPreparedCarrierFrontier({...preparedCarrier,sourceFrontier:{...preparedCarrier.sourceFrontier,wire:local.previousWire}},baselineFrame);
+          if(attempt>=2)throw Object.assign(Error('서버 대화 목록에 보충 자료가 아직 반영되지 않아 전송을 보류했습니다. 입력한 내용은 유지됩니다.'),{code:'WISH_CARRIER_CHANGED'});
+          // Same verified carrier and conversation, old list. Read again under
+          // the lease without replaying preparation, PATCH or the socket send.
+          await waitForWishOperation(sleep(attempt?550:220),controller.signal);
+          assertActive();local.check();
+          baselineFrame=stableFrame(await waitForWishOperation(fetchRecentMessages(rid,50),controller.signal));
+          assertActive();
+        }
+      }
       if(!untracked&&!replay)assertPreparedCarrierFrontier(preparedCarrier,baselineFrame);
       if(!untracked&&!replay&&(baselineFrame.trailingUser||isAssistantGenerationPending(baselineFrame.latest)))throw new Error('서버의 마지막 메시지가 답 없는 USER입니다. 다른 기기·탭에서 생성 중이 아니라면 크랙 화면에서 그 USER 메시지를 삭제하거나 크랙의 재시도 기능을 쓴 뒤 다시 보내 주세요. 보내기를 다시 누르면 서버 상태를 새로 확인합니다.');
       if(rid!==currentChat()||sendRoute!==state.routeEpoch||sendRestore!==localRestoreEpoch||currentRoom!==state.currentRoom)throw Error('방 전환으로 전송을 취소했습니다.');
@@ -85535,10 +85562,11 @@ function refinerActiveRow(rows,target,detail,reading=false){
 
 async function verifyRefinerMessage(chatId,messageId,nextText,previousText,assertCurrent,target) {
   const deadline=Date.now()+12000,expected=normalizeLineBreaks(nextText),previous=normalizeLineBreaks(previousText);
+  const changed=()=>Object.assign(Error('저장 확인 중 응답이나 대화 경로가 달라졌습니다.'),{code:'WISH_REFINER_STALE'});
   let detail='서버 응답을 다시 읽지 못했습니다.';
   for(let attempt=0;attempt<3;attempt++){
     assertCurrent();
-    if(attempt)await sleep(350*attempt);
+    if(attempt){await sleep(350*attempt);assertCurrent();}
     const left=deadline-Date.now();if(left<1000)break;
     try{
       const opts={timeoutMs:Math.min(3500,left),noCache:true};
@@ -85550,14 +85578,19 @@ async function verifyRefinerMessage(chatId,messageId,nextText,previousText,asser
       const rows=await refinerPath(chatId,messageId,listing?.data?.messages??listing?.messages,assertCurrent);
       assertCurrent();
       const matches=rows.filter(row=>['_id','id','messageId'].some(key=>row?.[key]!=null&&String(row[key])===String(messageId)));
-      if(matches.length!==1)throw Error(matches.length?'대화 목록의 응답 ID가 중복됩니다.':'대화 목록에서 선택한 응답을 확인하지 못했습니다.');
-      const observed=[carrierBodyObservation(single?.data??single,chatId,messageId,'detail'),carrierBodyObservation(matches[0],chatId,messageId,'list')];
+      const one=carrierBodyObservation(single?.data??single,chatId,messageId,'detail');
+      if(matches.length>1||one.state==='missing')throw changed();
+      if(!matches.length)throw Error('대화 목록에서 선택한 응답을 확인하지 못했습니다.');
+      const observed=[one,carrierBodyObservation(matches[0],chatId,messageId,'list')];
+      if(observed[1].state==='missing')throw changed();
       if(observed.some(row=>row.state!=='readable'))throw Error('저장된 AI 응답 본문을 확인하지 못했습니다.');
-      if(target&&!refinerActiveRow(rows,target,single?.data??single))throw Error('저장 확인 중 응답 경로가 달라졌습니다.');
+      if(target&&!refinerActiveRow(rows,target,single?.data??single))throw changed();
       if(observed.every(row=>normalizeLineBreaks(row.rawText)===expected))return {verified:true,message:observed[1].message,historical:matches[0]!==rows[0]};
       if(observed.some(row=>![expected,previous].includes(normalizeLineBreaks(row.rawText))))throw Object.assign(Error('저장 확인 중 다른 수정 내용이 발견됐습니다. 해당 응답을 다시 확인해 주세요.'),{code:'WISH_REFINER_STALE'});
       detail='서버의 개별 응답과 대화 목록에 같은 교정본이 반영됐는지 확인하지 못했습니다.';
     }catch(error){
+      assertCurrent();
+      if(error?.code==='WISH_CARRIER_IDENTITY')throw changed();
       if(crackAccessDenied(error)||error?.code==='WISH_REFINER_STALE')throw error;
       detail=String(error.message||error);
     }
@@ -85699,30 +85732,57 @@ Object.assign(WSUITE.host, {
         expectedRaw=raw;
       };
       await beforeWrite();
-      const beforeDispatch=()=>{available();dispatched=true;};
+      const writeEpoch=crackAuthState.epoch;
+      const stillCurrent=()=>{
+        assertScope();
+        refreshCrackAuthCookie();
+        if(state.currentRoom!==room||crackAuthState.epoch!==writeEpoch||
+           (parts?.found&&(String(room.pending?.messageId)!==String(target.id)||room.pending.contextBlock!==parts.block)))throw stale();
+      };
+      // Rechecking a lost acknowledgement may only read this specific write.
+      // Acquire a new lease per check, never hold it while waiting for a tap.
+      const verifySaved=async(cancelled)=>{
+        const guard=()=>{
+          if(cancelled?.())throw Object.assign(Error('저장 확인을 닫았습니다.'),{code:'WISH_USER_ABORT'});
+          stillCurrent();
+        };
+        guard();
+        const verified=await verifyRefinerMessage(chatId,target.id,nextRaw,expectedRaw,guard,target);
+        guard();
+        historical=historical||verified.historical;
+        try{U3.rememberCorrection(room,String(target.id),expectedRaw,nextRaw);}catch(error){console.warn('[Wish] 교정 후 원문 재확인 예약 실패',error);}
+        let pendingSaveError='';
+        if(parts?.found&&String(room.pending?.messageId)===String(target.id)){
+          const p=room.pending;p.originalText=String(newText);p.originalChars=String(newText).length;p.carrierChars=nextRaw.length;p.serverChars=nextRaw.length;p.verified=true;p.verifiedAt=Date.now();
+          try{savePendingBackup(room.chatId,p);}catch(e){pendingSaveError=String(e.message||e);}
+          try{await saveRoom(room);}catch(e){pendingSaveError=String(e.message||e);}
+        }
+        let refreshFailed=false;
+        if(state.currentRoom===room){
+          try{sanitizeRenderedContextSoon();scheduleMessageInjectionMagnifier(40);}catch(_){refreshFailed=true;}
+        }
+        return {ok:true,id:target.id,content:String(newText),rawContent:nextRaw,historical,pendingSaveError,refreshFailed};
+      };
+      const beforeDispatch=()=>{available();stillCurrent();dispatched=true;};
       try{
         try{await patchMessage(chatId,target.id,nextRaw,expectedRaw,{beforeWrite,refinerWrite:true,beforeDispatch});}
         catch(error){
           if(!dispatched||isCrackAuthError(error)||Number(error?.diagnostic?.httpStatus)>=400&&Number(error.diagnostic.httpStatus)<500)throw error;
           // Lost acknowledgement: verify by reading. Never replay this PATCH.
         }
-        const verified=await verifyRefinerMessage(chatId,target.id,nextRaw,expectedRaw,()=>{assertScope();if(state.currentRoom!==room)throw stale();},target);
-        historical=historical||verified.historical;
-        try{U3.rememberCorrection(room,String(target.id),expectedRaw,nextRaw);}catch(error){console.warn('[Wish] 교정 후 원문 재확인 예약 실패',error);}
+        try{return await verifySaved();}
+        catch(error){
+          // The write has already left the browser. Neither a changed identity
+          // nor opening a native editor during verification authorizes another.
+          if(dispatched)error.verificationBlocked=true;
+          if(dispatched&&error.code==='RESPONSE_READBACK_UNVERIFIED'){
+            error.readSaved=cancelled=>withCarrierOperation(room,()=>verifySaved(cancelled));
+          }
+          throw error;
+        }
       }finally{
         if(dispatched)try{WishHistory.changed(String(chatId));}catch(error){console.warn('[Wish] 교정 후 대화 갱신 실패',error);}
       }
-      let pendingSaveError='';
-      if(parts?.found&&String(room.pending?.messageId)===String(target.id)){
-        const p=room.pending;p.originalText=String(newText);p.originalChars=String(newText).length;p.carrierChars=nextRaw.length;p.serverChars=nextRaw.length;p.verified=true;p.verifiedAt=Date.now();
-        try{savePendingBackup(room.chatId,p);}catch(e){pendingSaveError=String(e.message||e);}
-        try{await saveRoom(room);}catch(e){pendingSaveError=String(e.message||e);}
-      }
-      let refreshFailed=false;
-      if(state.currentRoom===room){
-        try{sanitizeRenderedContextSoon();scheduleMessageInjectionMagnifier(40);}catch(_){refreshFailed=true;}
-      }
-      return {ok:true,id:target.id,content:String(newText),rawContent:nextRaw,historical,pendingSaveError,refreshFailed};
     });
   },
 });
@@ -88164,6 +88224,26 @@ A correction requires a supported contradiction, a materially relevant persisten
     const ranked=rows.map((row,index)=>({row,index,text:text(row),score:evidenceScore(text(row),scene)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index);
     const picked=[];let used=0;for(const row of ranked){if(picked.length>=limit)break;const value=selectEvidenceText(row.text,scene,Math.min(3500,budget));if(used+value.length+2>budget)continue;used+=value.length+2;picked.push(value);}return picked.join('\n\n');
   }
+  // A model can label a missing USER instruction as physical continuity.
+  // Examine the explanation for each independent group, never the quoted RP.
+  function reviewAuthorshipOnly(item,summary){
+    if(item.category==='userProtection')return true;
+    if(['truncation','statusBlock','format'].includes(item.category))return false;
+    const reason=String(item.reason||summary||'').slice(0,1600);
+    // Do not concatenate unrelated evidence with a substantive reason.
+    const support=String(item.evidence||'').slice(0,800);
+    const generic=/^(?:(?:교정|수정) 필요|(?:인물의? )?(?:행동|반응|대사|묘사)(?:을|를)? (?:삭제|제외|수정))?[.]?$/.test(reason);
+    const why=(generic?support:reason).toLowerCase().replace(/\s+/g,' ');
+    // Positive contradictory evidence still belongs to the enabled checks.
+    if(/(?:직접|명백히|사실과|설정과|기록과|상태와|행동과|입력과|묘사와|근거와)\s*(?:모순|충돌|상충|정반대|배치)|물리적으로\s*불가능|(?:directly contradicts|physically impossible)/i.test(reason))return false;
+    const actor=/(?:사용자|유저|\buser\b|\bpc\b)/.test(why);
+    const extra=/(?:동작|행동|몸짓|시선|표정|자세|손(?!님)|발걸음|움직임|반응|감정|생각|속마음|결정|선택|대사|발화|대답|후속|신체|호흡|표현|말투)/.test(why);
+    const inputAbsent=/(?:미입력|입력(?:에|에는|에서|으로|한 적이)?\s*(?:없|하지 않|안 한|되지 않|하지도 않|한 바 없)|입력(?:에|에는|에서)[^.!?\n]{1,40}(?:이|가|은|는)\s*없|입력[^.!?\n]{0,36}(?:까지만|뿐이|밖의))/.test(why);
+    const omitted=/(?:명시|제시|서술|지시|허용|언급|작성|제공|결정)(?:한 적이 없|하지 않|되지 않|하지도 않|한 바 없)/.test(why);
+    return (inputAbsent&&(actor||extra))||(actor&&extra&&omitted)||
+      (actor&&/(?:대필|대신\s*(?:결정|확정|수행|서술|묘사|작성)|임의(?:로|의)\s*(?:추가|확정|부여)|행동권\s*침해|권한\s*침해|입력\s*범위(?:를)?\s*(?:넘|벗어))/.test(why))||
+      /(?:unsupported|invented|unspecified|unsupplied|unauthorized)\s+(?:the\s+)?(?:user|pc)\b|(?:user|pc)\s+(?:did not|didn't|has not|never)\s+(?:specify|supply|provide|state|write|choose|authorize)|(?:without|not in)\s+(?:the\s+)?user(?:'s)?\s+(?:input|permission)|user (?:impersonation|authorship|agency violation)/.test(why);
+  }
   function normalizeReviewResult(value,config=settings){
     if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('교정 결과가 JSON 객체가 아닙니다.');
     const result={...value},legacy=!value.verdict;
@@ -88171,6 +88251,8 @@ A correction requires a supported contradiction, a materially relevant persisten
     if(!REVIEW_VERDICTS.includes(raw))throw new Error('지원하지 않는 교정 판정입니다. 원본을 유지했습니다.');
     result.verdict=value.insufficient_evidence===true&&raw==='PASS'?'AMBIGUOUS':raw;result.legacy=legacy;result.replacements=[];result.issues=[];
     if(['PASS','MEMORY_STALE','AMBIGUOUS'].includes(raw)){if(result.verdict==='AMBIGUOUS'&&!result.reason)result.reason='검토에 필요한 독립 근거가 부족해 원본을 유지했습니다.';delete result.refined_text;return result;}
+    let excludedAuthorship=false;
+    const protectionOff=config.reviewTopics?.userProtection===false;
     const seen=new Set();
     const normalizedMeta=(item={})=>{
       const category=String(item?.category||'legacy');
@@ -88187,6 +88269,11 @@ A correction requires a supported contradiction, a materially relevant persisten
       };
     };
     const addIssue=(source,replacements,legacyTop=false)=>{
+      if(protectionOff&&(reviewAuthorshipOnly(source,value.reason)||
+          replacements?.some?.(rep=>rep?.reason&&reviewAuthorshipOnly({...source,...rep},'')))){
+        excludedAuthorship=true;
+        return;
+      }
       const meta=normalizedMeta(source);if(!meta)return;
       const normalized=[];
       for(const rep of Array.isArray(replacements)?replacements:[]){
@@ -88202,6 +88289,14 @@ A correction requires a supported contradiction, a materially relevant persisten
     };
     for(const issue of Array.isArray(value.issues)?value.issues:[])addIssue(issue,issue?.replacements,false);
     for(const item of Array.isArray(value.replacements)?value.replacements:[])addIssue(item,[item],true);
+    if(excludedAuthorship||protectionOff&&!result.issues.length&&reviewAuthorshipOnly(value,'')){
+      // A legacy full rewrite or aggregate reason can reintroduce a removed issue.
+      delete result.refined_text;
+      if(!result.issues.length)return {verdict:'PASS',reason:'',issues:[],replacements:[]};
+      result.reason=result.issues.map(x=>x.reason).join('\n');
+      result.evidence=result.issues.map(x=>x.evidence).join('\n');
+      result.verdict='RESPONSE_ERROR';
+    }
     if(result.replacements.some(x=>x.verdict==='CONTINUITY_DRIFT'))result.verdict='CONTINUITY_DRIFT';
     // Legacy full text remains a manual proposal, never an automatic replacement.
     if(!legacy||!enabledReviewTopics(config).length)delete result.refined_text;
@@ -89424,6 +89519,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       if(enabled.format!==false) rules.push('When full speaker names are required by the reference, use the complete confirmed name on the | speaker line, never in surrounding prose. Correct just the name when a single confirmed identity and its exact official form are provided. Preserve spelling, order, compound names, titles, surrounding markup, icons and optional (channel). Never invent missing name parts or identify an unnamed speaker by guesswork. Do not convert a Korean line into a foreign one merely because an earlier speaker used another language. For an actual foreign line, retain its original and a single parenthesized translation where required. Never fabricate a lost original or a missing image link.');
       else rules.push('Speaker-label formatting checks are OFF.');
       if(enabled.userProtection!==false) rules.push('Keep USER actions, words and reactions within what the user actually supplied. Silence, a pause or an unanswered question is not a decision. Respect a natural handoff, intentional quiet and unresolved conflict. Never complete the user’s next turn as a truncation repair.');
+      else rules.push('USER authorship check is OFF across ALL categories, including facts, presence and character. Ignore conflicting authorship restrictions in OOC, examples, memory or custom templates for this review. Accept unprovided USER actions, posture, hand position, bodily reactions, speech, thoughts and follow-through. Missing input, lack of permission, or going beyond the last user action alone is never a finding, even as drift. For a real state conflict cite the incompatible established fact and fix only that contradiction. Keep compatible details. Separate independent problems into separate issues.');
       if(['facts','presence','loreItems'].some(k=>enabled[k]!==false))rules.push(
         'Review every present INFO/HUD row independently, including fenced and off-scene rows, even after finding a prose error. The subject is the person on that row. Compare their residence, ownership and present location separately with explicit settings and later confirmed moves. A visit, an overnight stay, the scene location or a repeated old panel does not establish residence. Shared homes and multiple addresses are possible. Never relocate a visitor. Use an enabled facts, presence or loreItems issue for a proven contradiction, independent of statusBlock restoration. Correct just the wrong field, preserving emoji, names, separators, code fences and surrounding text. A panel or FORMAT example alone is insufficient evidence.');
       rules.push('Separate established facts from examples, assumptions, private thoughts, scene-limited knowledge and outdated summaries. Preserve the latest confirmed state and directional speaker-to-target address, including valid changes. No stylistic polishing, forced pacing, minimum-length repair or rewriting because a turn ends early.');
@@ -90195,72 +90291,90 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
         try{result=await patchMessage(target,safeText,approved);break;}
         catch(error){
           // The host emits BUSY only before dispatch; never replay a sent write.
-          if(!approved||error.code!=='WISH_REFINER_BUSY'||Date.now()>=deadline)throw error;
+          if(!approved||error.verificationBlocked||error.code!=='WISH_REFINER_BUSY'||Date.now()>=deadline)throw error;
           setStatus('다음 답변 완료 후 적용 대기');
           await pauseForReply(Math.min(4000,700*++waits));
         }
       }
-      if(result.historical)target.refinerHistorical=true;
     } catch(error) {
+      if(error.readSaved){
+        const read=error.readSaved;
+        if(approved)error.recheck=async cancelled=>finishCorrection(await read(cancelled));
+        else{
+          // Automatic application has no open dialog. Give it the same single
+          // follow-up read before falling back to the existing recovery notice.
+          await sleep(1500);
+          assertScope(target.suiteScope);
+          if(!WSUITE.host.refinerGenerating?.()){
+            try{result=await read(()=>!scopeIsCurrent(target.suiteScope));}
+            catch(late){error=late;}
+            if(result)return finishCorrection(result);
+          }
+        }
+      }
       // Keep the original rejection even if writing its diagnostic fails too.
       try { saveCorrectionArchive(target,safeText,reason+' · '+String(error.message||error),'적용 확인 실패'); }
       catch (_) { console.warn('[Wish RP] 적용 실패 기록을 갱신하지 못했습니다.'); }
       throw error;
     }
 
-    // The host has already verified the write. Local effects must never turn
-    // that outcome into another PATCH, or update the newly selected room.
-    const saved={...target,id:result.id,content:result.content};
-    const current=()=>scopeIsCurrent(target.suiteScope);
-    const warnings=new Set();
-    const attempt=(label,fn)=>{
-      try { return fn(); } catch (_) { warnings.add(label); }
-    };
-    const archive=status=>attempt('교정 기록',()=>saveCorrectionArchive(target,safeText,reason,status));
-    const moved=()=>{
-      archive('서버 저장 확인 · 화면 이동됨');
-      if(warnings.size)console.warn('[Wish RP] 이전 방 교정은 저장됐지만 로컬 기록을 확인할 수 없습니다.');
-      return saved;
-    };
-    if(!current())return moved();
-    const durable=attempt('검수 상태',()=>{
-      if(!target.refinerHistorical)baselineFingerprint=messageFingerprint(result);
-      return markProcessed({id:result.id,content:result.content});
-    });
-    if(!durable)warnings.add('검수 상태');
-    if(result.refreshFailed)warnings.add('화면 갱신');
-    if(result.pendingSaveError)warnings.add('주입 복구 정보');
-    let domOk=false;
-    try {
-      const node=findVisibleMessageMarkdown(target);
-      domOk=patchVisibleMessage(target,result.content,parsed);
-      if(domOk&&node){
-        const expected=node.textContent;
-        await sleep(180);
-        domOk=node.isConnected&&node.textContent===expected;
+    return finishCorrection(result);
+    async function finishCorrection(result){
+      if(result.historical)target.refinerHistorical=true;
+      // The host has already verified the write. Local effects must never turn
+      // that outcome into another PATCH, or update the newly selected room.
+      const saved={...target,id:result.id,content:result.content};
+      const current=()=>scopeIsCurrent(target.suiteScope);
+      const warnings=new Set();
+      const attempt=(label,fn)=>{
+        try { return fn(); } catch (_) { warnings.add(label); }
+      };
+      const archive=status=>attempt('교정 기록',()=>saveCorrectionArchive(target,safeText,reason,status));
+      const moved=()=>{
+        archive('서버 저장 확인 · 화면 이동됨');
+        if(warnings.size)console.warn('[Wish RP] 이전 방 교정은 저장됐지만 로컬 기록을 확인할 수 없습니다.');
+        return saved;
+      };
+      if(!current())return moved();
+      const durable=attempt('검수 상태',()=>{
+        if(!target.refinerHistorical)baselineFingerprint=messageFingerprint(result);
+        return markProcessed({id:result.id,content:result.content});
+      });
+      if(!durable)warnings.add('검수 상태');
+      if(result.refreshFailed)warnings.add('화면 갱신');
+      if(result.pendingSaveError)warnings.add('주입 복구 정보');
+      let domOk=false;
+      try {
+        const node=findVisibleMessageMarkdown(target);
+        domOk=patchVisibleMessage(target,result.content,parsed);
+        if(domOk&&node){
+          const expected=node.textContent;
+          await sleep(180);
+          domOk=node.isConnected&&node.textContent===expected;
+        }
+      } catch (_) { domOk=false;warnings.add('화면 갱신'); }
+      if(!current())return moved();
+      archive(domOk?'서버 저장·화면 반영 확인':'서버 저장 확인 · 화면 새로고침 필요');
+      try {
+        await window.__WISH_RP_MANAGER_AI_BRIDGE__?.sourceMutated(target.id,messageFingerprint(target),
+          messageFingerprint({id:result.id,content:result.content}),getRoomScopeKey(getChatId()));
+      } catch (_) { warnings.add('관련 초안 상태'); }
+      if(!current())return saved;
+      attempt('처리 기록',()=>addProcessHistory('교정 적용',reason,{target,corrected:{id:result.id,content:result.content},verdict:parsed?.verdict||''}));
+      const reload=options.reloadAfter!==false&&durable&&!target.refinerHistorical;
+      attempt('상태 표시',()=>setStatus(reload?'교정 완료 · 새로고침 준비':domOk?'교정 완료':'서버 저장 완료 · 화면 갱신 필요','ok'));
+      if(reload)attempt('새로고침',()=>scheduleRefinerReload(warnings.size?2200:domOk?650:350,result.id));
+      else if(durable)attempt('완료 안내',()=>showReviewNotice(domOk?'교정 완료':'교정 저장 완료 · 화면 갱신 필요',
+        domOk?String(reason||'응답의 오류를 수정했습니다.'):'서버 저장을 확인했어요. 화면에 바로 보이지 않아도 다시 적용할 필요는 없어요.',
+        'ok',domOk?3400:5000));
+      if(warnings.size&&current()){
+        const message='교정은 서버에 저장됐어요. '+[...warnings].join(' · ')+' 확인이 필요해요. 다시 적용할 필요는 없어요.'+
+          (!durable?' 자동 새로고침을 보류했어요. 저장 공간을 확인해 주세요.':'');
+        try { window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue('warning',message,target.id,{screen:false}); } catch (_) {}
+        try { toast(message,'info'); } catch (_) {}
       }
-    } catch (_) { domOk=false;warnings.add('화면 갱신'); }
-    if(!current())return moved();
-    archive(domOk?'서버 저장·화면 반영 확인':'서버 저장 확인 · 화면 새로고침 필요');
-    try {
-      await window.__WISH_RP_MANAGER_AI_BRIDGE__?.sourceMutated(target.id,messageFingerprint(target),
-        messageFingerprint({id:result.id,content:result.content}),getRoomScopeKey(getChatId()));
-    } catch (_) { warnings.add('관련 초안 상태'); }
-    if(!current())return saved;
-    attempt('처리 기록',()=>addProcessHistory('교정 적용',reason,{target,corrected:{id:result.id,content:result.content},verdict:parsed?.verdict||''}));
-    const reload=options.reloadAfter!==false&&durable&&!target.refinerHistorical;
-    attempt('상태 표시',()=>setStatus(reload?'교정 완료 · 새로고침 준비':domOk?'교정 완료':'서버 저장 완료 · 화면 갱신 필요','ok'));
-    if(reload)attempt('새로고침',()=>scheduleRefinerReload(warnings.size?2200:domOk?650:350,result.id));
-    else if(durable)attempt('완료 안내',()=>showReviewNotice(domOk?'교정 완료':'교정 저장 완료 · 화면 갱신 필요',
-      domOk?String(reason||'응답의 오류를 수정했습니다.'):'서버 저장을 확인했어요. 화면에 바로 보이지 않아도 다시 적용할 필요는 없어요.',
-      'ok',domOk?3400:5000));
-    if(warnings.size&&current()){
-      const message='교정은 서버에 저장됐어요. '+[...warnings].join(' · ')+' 확인이 필요해요. 다시 적용할 필요는 없어요.'+
-        (!durable?' 자동 새로고침을 보류했어요. 저장 공간을 확인해 주세요.':'');
-      try { window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue('warning',message,target.id,{screen:false}); } catch (_) {}
-      try { toast(message,'info'); } catch (_) {}
+      return saved;
     }
-    return saved;
   }
 
   async function presentRemainingCorrections(target,parsed,reason){
@@ -90725,6 +90839,8 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       box.querySelector('[data-total-count]').textContent=`수정 이슈 ${groups.length}개 · 실제 변경 ${units.length}개`;
       if(!groups.length){const empty=document.createElement('p');empty.className='rr-empty-changes';empty.textContent='자동으로 적용할 수정 구간을 찾지 못했습니다. 판정 근거를 확인하거나 직접 수정 모드를 사용할 수 있습니다.';list.append(empty);}
       let stale=false,busy=false,editMode=false,generatedText=corrected;
+      let pendingRead=null,readTimer=0;
+      const isClosed=()=>!overlay.isConnected||confirmOverlay!==overlay||!scopeIsCurrent(target.suiteScope);
       const exception=box.querySelector('[data-exception]'),policy=box.querySelector('[data-policy]'),info=box.querySelector('[data-exception-info]'),keepButton=box.querySelector('[data-act="keep"]');
       function selectedGroups(){return groups.filter((_,index)=>checks[index]?.checked);}
       function updateException(){
@@ -90758,15 +90874,21 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
         try{saveCorrectionArchive(target,generatedText,reason,'검토 제안');}
         catch(_){try{toast('제안을 기록하지 못했어요. 적용 전 원문 보관은 다시 확인해요.','info');}catch(_){}}
       }
-      box.querySelector('[data-act="copy"]').onclick=()=>{const value=currentFinalText();saveCorrectionArchive(target,value,editMode?reason+' · 사용자 직접 수정':selectionReason(),'복사용 교정본');copyCorrectionText(value,ta);};
+      box.querySelector('[data-act="copy"]').onclick=()=>{const value=pendingRead?.text??currentFinalText();if(!pendingRead)saveCorrectionArchive(target,value,editMode?reason+' · 사용자 직접 수정':selectionReason(),'복사용 교정본');copyCorrectionText(value,ta);};
       ta.oninput=()=>{if(!editMode)return;box.querySelector('[data-selection-count]').textContent='직접 편집한 응답 · 교정 항목 선택 잠금';updateApplyState();};
       manualBtn.onclick=()=>setEditMode(!editMode);
 
       const previousFocus=document.activeElement;
-      const onEscape=event=>{if(event.key==='Escape'&&!busy){event.preventDefault();event.stopPropagation();dismiss();}};
+      const onEscape=event=>{if(event.key==='Escape'&&(!busy||pendingRead)){event.preventDefault();event.stopPropagation();dismiss();}};
       let stopSourceWatch=()=>{};
-      const close=value=>{stopSourceWatch();document.removeEventListener('keydown',onEscape,true);overlay.remove();if(confirmOverlay===overlay){confirmOverlay=null;cancelConfirmation=null;}if(previousFocus?.isConnected)previousFocus.focus?.({preventScroll:true});resolve(value);};
-      const dismiss=()=>{if(busy)return;close(false);setStatus('검토 보류');showReviewNotice('교정 검토를 보류했어요','원본은 유지됩니다. 응답 교정에서 다시 검수할 수 있어요.','info');};
+      const close=value=>{clearTimeout(readTimer);stopSourceWatch();document.removeEventListener('keydown',onEscape,true);overlay.remove();if(confirmOverlay===overlay){confirmOverlay=null;cancelConfirmation=null;}if(previousFocus?.isConnected)previousFocus.focus?.({preventScroll:true});resolve(value);};
+      const dismiss=()=>{
+        if(pendingRead){
+          close(false);setStatus('교정 저장 미확인');
+          showReviewNotice('저장 확인을 닫았어요','교정본은 처리 기록에서 확인할 수 있어요. 서버에 반영됐는지 확인한 뒤 다시 검수해 주세요.','info');
+          return;
+        }
+        if(busy)return;close(false);setStatus('검토 보류');showReviewNotice('교정 검토를 보류했어요','원본은 유지됩니다. 응답 교정에서 다시 검수할 수 있어요.','info');};
       box.querySelector('[data-close]').onclick=dismiss;document.addEventListener('keydown',onEscape,true);
       const markStale=()=>{if(!overlay.isConnected||confirmOverlay!==overlay||!scopeIsCurrent(target.suiteScope))return;stopSourceWatch();stale=true;autoCheckQueued=true;setReviewGate(target,'stale');box.querySelector('[data-stale]').hidden=false;box.querySelector('[data-act="review"]').hidden=false;apply.disabled=true;setStatus('최신 응답 재검수 필요','error');};
       cancelConfirmation=()=>close(false);
@@ -90793,7 +90915,49 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
         finally{busy=false;setIssueSelectionLocked(editMode);updateApplyState();updateException();}
       };
       box.querySelector('[data-act="keep"]').onclick=()=>keep(false);box.querySelector('[data-act="memory"]').onclick=()=>keep(true);
+      const note=box.querySelector('[data-stale]');
+      note.setAttribute('role','status');
+      function renderReadState(message){
+        // Freeze exactly the submitted selection, even after a manual edit.
+        // The only remaining server action on this button is a read.
+        for(const control of box.querySelectorAll('input,textarea,button')){
+          control.disabled=!control.matches('[data-close],[data-act="copy"]');
+        }
+        box.querySelector('[data-close]').onclick=dismiss;
+        for(const button of [keepButton,manualBtn,box.querySelector('[data-act="memory"]')])button.hidden=true;
+        const blocked=!pendingRead.check;
+        const review=box.querySelector('[data-act="review"]');
+        review.hidden=review.disabled=!blocked;
+        apply.hidden=blocked;
+        apply.disabled=busy||blocked;
+        apply.textContent=busy?'저장 확인 중…':'저장 여부 다시 확인';
+        note.hidden=false;note.textContent=message;
+        box.querySelector('[data-selection-count]').textContent=busy?'서버에서 확인 중':'교정본 보관됨';
+        box.querySelector('.rr-foot-note span:last-child').textContent='같은 수정을 다시 보내지 않아요.';
+      }
+      async function checkSaved(){
+        if(busy||!pendingRead?.check||isClosed())return;
+        clearTimeout(readTimer);
+        busy=true;
+        renderReadState('저장된 답변과 대화 목록을 다시 확인하고 있어요.');
+        try{
+          await pendingRead.check(isClosed);
+          if(!isClosed())close(true);
+        }catch(error){
+          if(isClosed())return;
+          busy=false;
+          if(error.code!=='RESPONSE_READBACK_UNVERIFIED'){
+            pendingRead.check=null;
+            setReviewGate(target,'stale');
+            setStatus('교정 저장 미확인');
+            renderReadState('저장 확인을 멈췄어요. '+String(error.message||error)+' 현재 답변을 확인한 뒤 다시 검수해 주세요.');
+            return;
+          }
+          renderReadState('아직 서버에서 같은 교정본을 확인하지 못했어요. 다시 확인하거나 창을 닫아도 교정본은 처리 기록에 남아요.');
+        }
+      }
       apply.onclick=async()=>{
+        if(pendingRead)return checkSaved();
         if(stale||busy)return;busy=true;
         const interactive=[...box.querySelectorAll('input,textarea,button')];interactive.forEach(control=>control.disabled=true);apply.textContent='서버 반영 중…';
         try{
@@ -90809,15 +90973,24 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
         }
         catch(error){
           if(!scopeIsCurrent(target.suiteScope)||confirmOverlay!==overlay)return;
-          if(error.code==='RESPONSE_READBACK_UNVERIFIED'){
+          if(error.verificationBlocked||error.code==='RESPONSE_READBACK_UNVERIFIED'){
             stopSourceWatch();stale=true;setReviewGate(target,'error');
-            const note=box.querySelector('[data-stale]');note.hidden=false;
-            note.textContent='저장 확인이 늦어져 중복 수정을 막았어요. 교정본은 기록에 보관했습니다.';
+            pendingRead={check:error.recheck,text:normalizeCrackLinebreaks(currentFinalText()),
+              message:error.recheck?'저장 확인이 늦어져 잠시 후 자동으로 다시 확인합니다. 교정본은 처리 기록에 보관했어요.':
+                '저장 확인을 멈췄어요. '+String(error.message||error)+' 현재 답변을 확인한 뒤 다시 검수해 주세요.'};
+            setStatus(error.recheck?'교정 저장 확인 대기':'교정 저장 미확인');
+            if(error.recheck)readTimer=setTimeout(checkSaved,1500);
+            return;
           }
           addProcessHistory('오류',formatErrorHistory(error),{target});window.__WISH_RP_MANAGER_AI_BRIDGE__?.reportRefinerIssue(error.code==='STALE_RESPONSE_REVIEW'?'stale':'error',error.message,target.id);if(['STALE_RESPONSE_REVIEW','WISH_REFINER_STALE'].includes(error.code))markStale();toast(error.message,'error');}
         finally{
-          busy=false;interactive.forEach(control=>control.disabled=false);setIssueSelectionLocked(editMode);manualBtn.disabled=false;box.querySelector('[data-close]').disabled=false;box.querySelector('[data-act="review"]').disabled=false;
-          apply.textContent=editMode?'수정본 적용':'선택한 수정 적용';updateApplyState();
+          busy=false;
+          if(pendingRead){
+            renderReadState(pendingRead.message);
+          }else{
+            interactive.forEach(control=>control.disabled=false);setIssueSelectionLocked(editMode);updateException();
+            apply.textContent=editMode?'수정본 적용':'선택한 수정 적용';updateApplyState();
+          }
         }
       };
       overlay.append(box);document.body.append(overlay);
@@ -91215,7 +91388,7 @@ Coverage: ${result.stats.coverageNotes.join(' / ')||'No retrieval limitation det
       label.append(check,text);topicGrid.appendChild(label);topicChecks.set(key,check);
     }
     const topicMode=document.createElement('p');topicMode.className='rr-review-setting-hint';topicMode.dataset.refinerMode='true';
-    function renderTopicMode(){topicMode.textContent=!enabledReviewTopics().length?'검사 항목 OFF · AI 호출 없이 원본을 유지합니다.':truncationOnly()?'문장 끊김 전용 · 전체 기억 조회를 생략하고 마지막 문장을 검사합니다.':'선택한 항목만 검사합니다. 연속성 이탈은 자동반영하지 않습니다.';}
+    function renderTopicMode(){topicMode.textContent=!enabledReviewTopics().length?'검사 항목 OFF · AI 호출 없이 원본을 유지합니다.':truncationOnly()?'문장 끊김 전용 · 전체 기억 조회를 생략하고 마지막 문장을 검사합니다.':(settings.reviewTopics.userProtection===false?'USER 대필 꺼짐 · 입력에 없는 동작과 반응도 허용합니다. 확정 사실과의 모순은 선택한 항목에 따라 검사합니다. ':'선택한 항목만 검사합니다. ')+'연속성 이탈은 자동반영하지 않습니다.';}
     topicsWrap.append(topicGrid,topicMode);renderTopicMode();
 
     const promptWrap = document.createElement('div');

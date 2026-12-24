@@ -36,6 +36,12 @@ async function check(b,mode){
         if(method==='GET'&&route===''){
           mock.events.push('list');
           result={messages,hasNext:false,nextCursor:null};
+          if(mode.startsWith('lag')&&carrier.content.includes(light)){
+            mock.reads=(mock.reads||0)+1;
+            if(mock.reads===1||mode==='lag-stuck')
+              result.messages=messages.map(m=>m===carrier?{...m,content:mock.before}:m);
+            else if(mode==='lag-move')history.replaceState(null,'',location.pathname+'?branchId=other');
+          }
           if(['change','server','branch'].includes(mode)&&carrier.content.includes(light)&&!mock.changed){
             // Race the final server read after the previous PATCH was verified.
             if(mode==='change'){
@@ -52,7 +58,13 @@ async function check(b,mode){
           const raw=data instanceof Blob?new TextDecoder('utf-16le').decode(await data.arrayBuffer()):data;
           const {message}=JSON.parse(raw);
           if(['413','500'].includes(mode)&&message.includes(light))status=Number(mode);
-          else carrier.content=message;
+          else {
+            mock.before=carrier.content;
+            carrier.content=message;
+            // A background tick queued while the real send owns the carrier lease.
+            if(mode==='tick'&&message.includes(light)&&!mock.tick)
+              mock.tick=sendTest.checkPendingRoom(rp.state.currentRoom);
+          }
           mock.events.push({status,message});
           result=carrier;
         }else if(method==='GET'&&['api.frankfurter.app','open.er-api.com','api.exchangerate-api.com'].includes(u.hostname)){
@@ -74,7 +86,7 @@ async function check(b,mode){
       };
     },{R,old,mode,light});
     await run(p,'rp',undefined,s=>s.replace('WUI=createWishUI(WUI_ADAPTER);',
-      '$& window.sendTest={L:WishLocal,armInjection,restorePending,withCarrierOperation,reconcileStableCarrier,sharedPendingSends,close:()=>WUI.close()};'));
+      '$& window.sendTest={L:WishLocal,checkPendingRoom,armInjection,restorePending,withCarrierOperation,reconcileStableCarrier,sharedPendingSends,close:()=>WUI.close()};'));
     await p.waitForFunction(()=>rp.state.routeReady);
     const r=await p.evaluate(async({mode,base,R,light,train})=>{
       const {L,armInjection,withCarrierOperation,reconcileStableCarrier,sharedPendingSends,close}=sendTest;
@@ -105,6 +117,7 @@ async function check(b,mode){
         const task=sharedPendingSends().get(R);
         if(!task)throw Error('Missing socket preparation');
         await task;
+        if(mock.tick)await mock.tick;
       }
       const pending=room.pending;
       return {frame,original,seeded,content:mock.carrier.content,events:mock.events,unexpected:mock.unexpected,sent:mock.sent,
@@ -127,8 +140,8 @@ async function check(b,mode){
     assert.equal(write.status,200);
     const after=r.events.slice(r.events.lastIndexOf(write)+1);
     assert.equal(after[0],'detail','verify the accepted message');
-    if(['change','server','branch'].includes(mode)){
-      assert.equal(r.changed,true);
+    if(['change','server','branch','lag-move','lag-stuck'].includes(mode)){
+      if(!mode.startsWith('lag'))assert.equal(r.changed,true);
       assert.deepEqual(r.sent,[],'no dispatch after a concurrent edit');
       assert.equal(r.log,undefined);
       assert.equal(r.draft,'등대로 가자.');
@@ -147,7 +160,7 @@ async function check(b,mode){
         assert.deepEqual(r.sent,[{frame:r.frame,content:r.content}],'send the original frame only once');
         assert.deepEqual(after.slice(-2),['list','send'],'check the latest messages before dispatch');
       }
-      if(mode==='normal'||mode==='reroll'){
+      if(['normal','reroll','lag','tick'].includes(mode)){
         const [selected,other]=story?[train,light]:[light,train];
         assert.equal(r.content.split(selected).length,2);
         assert(!r.content.includes(other));
@@ -168,6 +181,6 @@ async function check(b,mode){
 (async()=>{
   const b=await browser();
   try{
-    for(const mode of ['normal','413','500','reroll','disabled','poll','change','server','branch','missing'])await check(b,mode);
+    for(const mode of ['tick','lag','lag-move','lag-stuck','normal','413','500','reroll','disabled','poll','change','server','branch','missing'])await check(b,mode);
   }finally{await b.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

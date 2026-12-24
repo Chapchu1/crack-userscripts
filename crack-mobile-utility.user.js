@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.26
+// @version      4.18.27
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.26' || page.__CMU_41826_BOOT_PENDING__) return;
-    page.__CMU_41826_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.27' || page.__CMU_41827_BOOT_PENDING__) return;
+    page.__CMU_41827_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.26';
+    const VERSION = '4.18.27';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -24329,19 +24329,28 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return !/fixed|absolute|sticky/.test(css.position) && css.backgroundImage === 'none' &&
                 css.animationName === 'none' && ['::before','::after'].every(p=>/^(none|normal)$/.test(getComputedStyle(node,p).content));
         }
+        // Until the site assigns a group ID, the streaming reply can be a
+        // sibling of the last saved message. Never resize the Markdown itself.
+        function streamRow(node) {
+            return node.parentElement === stack && tailParts.has(node) && node.matches('div,section,article,li') &&
+                !node.matches('[role],[contenteditable],[data-index],.wrtn-markdown,.markdown-body') && !node.closest(virtualList + ',[data-message-group-id]') &&
+                !node.contains(box) && !!node.querySelector('.wrtn-markdown,.markdown-body');
+        }
         function rangeSources(end, scale) {
-            const sources = [];
+            const sources = [], reservations = [];
             const add = (node, prop, amount) => { if (amount >= 1) sources.push({node, prop, amount}); };
             // The same measured parts cover a spacer inside a message, a
             // nested sibling and a reversed list, without a second DOM walk.
             for (const part of tailParts) {
+                if (streamRow(part)) { reservations.push(part); continue; }
                 if (part.offsetHeight < 40 || !port.contains(part) || part.closest(virtualList) ||
                     part.getBoundingClientRect().top < end - 24 || !emptySpace(part)) continue;
                 const css = getComputedStyle(part);
                 if (css.minHeight.endsWith('px')) add(part, 'min-height', parseFloat(css.minHeight));
                 if (css.height.endsWith('px')) add(part, 'height', parseFloat(css.height));
             }
-            for (let n = tail, depth = 0; n && n !== port && depth++ < 12; n = n.parentElement) {
+            for (let n = tail, depth = 0; n && n !== port && depth++ < 12; n = n.parentElement) reservations.push(n);
+            for (const n of reservations) {
                 const rect = n.getBoundingClientRect(), css = getComputedStyle(n);
                 if (rect.bottom > end + 2 && !/absolute|fixed|sticky/.test(css.position)) {
                     const room = (rect.bottom - end) / scale;
@@ -24350,7 +24359,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         n.matches('div,section,article,li') && !n.matches('[role=button],[contenteditable]'))
                         add(n, 'min-height', Math.min(room, parseFloat(css.minHeight)));
                 }
-                add(n, 'margin-bottom', parseFloat(css.marginBottom));
+                if (!tailParts.has(n)) add(n, 'margin-bottom', parseFloat(css.marginBottom));
             }
             return sources;
         }
@@ -24368,7 +24377,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             c.value = c.node.style.getPropertyValue(c.prop);
         }
         function reduce(node,prop,base,cut,spinner=false) {
-            const c = {node,prop,cut,spinner,spacer:!spinner && tailParts.has(node),old:node.style.getPropertyValue(prop),priority:node.style.getPropertyPriority(prop)};
+            const valid = spinner ? spinnerOnly : !tailParts.has(node) ? null : streamRow(node) ? streamRow : emptySpace;
+            const c = {node,prop,cut,valid,old:node.style.getPropertyValue(prop),priority:node.style.getPropertyPriority(prop)};
             setCut(c,base-cut);
             return c;
         }
@@ -24385,8 +24395,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             for (let i = cuts.length - 1; i >= 0; --i) {
                 const c = cuts[i];
-                if (!owned(c) || !port.contains(c.node) ||
-                    (c.spinner ? !spinnerOnly(c.node) : c.spacer && !emptySpace(c.node))) {
+                if (!owned(c) || !port.contains(c.node) || (c.valid && !c.valid(c.node))) {
                     release(c); cuts.splice(i, 1);
                 }
             }
@@ -42436,7 +42445,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41826_BOOT_PENDING__;
+        delete page.__CMU_41827_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

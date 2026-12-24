@@ -8,8 +8,8 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.26 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.144 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.27 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.145 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -17,6 +17,13 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 24일 위시 RP 0.5.145 · 모바일 유틸 4.18.27
+
+- 위시 RP가 메시지를 준비하는 동안 같은 방의 자동 점검을 잠시 미룹니다. 서버 목록에 방금 바꾸기 전의 자료가 보일 때만 최대 두 번 더 읽습니다. 방이나 원문이 바뀌면 전송을 멈추고 입력을 보존합니다.
+- **응답 교정**에서 저장 확인이 늦으면 자동으로 다시 확인합니다. 계속 지연되면 **저장 여부 다시 확인**으로 조회하거나 교정본을 복사할 수 있습니다. 원문이 달라졌다면 현재 응답을 다시 검수할 수 있습니다.
+- **USER 대필**을 끄면 입력에 없다는 이유만으로 손 위치나 신체 반응, 자연스럽게 이어지는 행동을 교정하지 않도록 검사 지침과 결과 처리를 바꿨습니다. 확정한 사실과의 모순은 기존 선택에 따라 검사합니다.
+- 모바일 유틸은 답변이 생성 중이라 별도 줄에 표시될 때도 아래에 남는 빈 공간을 줄입니다. 답변이 길어지거나 버튼이 나타나면 끝 위치를 다시 확인합니다.
 
 ## 2026년 12월 24일 모바일 유틸 4.18.26 · 위시 RP 0.5.144
 

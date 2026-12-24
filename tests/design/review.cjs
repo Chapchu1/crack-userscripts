@@ -39,7 +39,7 @@ function scenario(opts={}){
        return {historical:false,context:[{...row,role:'assistant'},{id:'input',role:'human',message:opts.copy?'corrected':'question'}]};
      }
    }},
-   console,saveSettings:none,primeBaseline:async()=>{ctx.autoPrimeEpoch++;},setStatus:none,showReviewFailure:none,toast:none,
+   console,sleep:async()=>{if(opts.moveBeforeRead)ctx.left=true;},saveSettings:none,primeBaseline:async()=>{ctx.autoPrimeEpoch++;},setStatus:none,showReviewFailure:none,toast:none,
    getChatId:()=>1,chatStateKey:()=>'fixture',getRoomScopeKey:identity,scopeIsCurrent:s=>s===scope&&!ctx.left,
    assertScope:s=>assert.ok(ctx.scopeIsCurrent(s)),assertReviewSource:async()=>{if(opts.stale)throw Error('stale');},
    setTimeout:fn=>{clock.set(++counter,fn);return counter;},clearTimeout:id=>clock.delete(id),
@@ -53,6 +53,12 @@ function scenario(opts={}){
    localStorage:{getItem:k=>shelf.get(k),setItem:(k,v)=>{if(opts.noLocal)throw Error("quota");shelf.set(k,v);}},PROCESSED_PREFIX:'done:',
    patchMessage:async(t,text)=>{
      calls.patch++;if(opts.rejected)throw Error('server refused');
+     if(opts.pending)throw Object.assign(Error('pending'),{code:'RESPONSE_READBACK_UNVERIFIED',readSaved:async cancelled=>{
+       assert.equal(cancelled(),false);
+       calls.reads=(calls.reads||0)+1;
+       if(opts.unconfirmed)throw Error('still pending');
+       return {id:t.id,content:text};
+     }});
      if(opts.leave)ctx.left=true;
      return {id:t.id,content:text};
    },
@@ -149,7 +155,7 @@ test('host DOM failure after exact server verification does not reject saved tex
    block('function refinerRowInactive(row){','Object.assign(WSUITE.host, {'),
    '({'+block('  refinerPatch: async function(target,newText,assertScope){','\n  },\n});')+'\n  }})'
  ].join('\n'),{
-   window:{},state:{currentRoom:room},getRoomScopeKey:id=>id,apiChatIdOf:r=>r.chatId,
+   window:{},crackAuthState:{epoch:1},refreshCrackAuthCookie:()=>{},state:{currentRoom:room},getRoomScopeKey:id=>id,apiChatIdOf:r=>r.chatId,
    withCarrierOperation:(_r,work)=>work(),generationPending:()=>false,sendPreparationQueues:new Map(),
    messageRoleOf:m=>m.role,messageIdOf:m=>m.id,messageTextOf:m=>m.content,
    normalizeLineBreaks:t=>t,stripOurContextBlock:text=>({text,found:false}),messageOwnText:t=>t,
@@ -172,4 +178,17 @@ test('host DOM failure after exact server verification does not reject saved tex
  assert.equal(result.content,'changed');assert.equal(result.refreshFailed,true);
  assert.equal(writes,1);assert.equal(stored.content,'changed');
  assert.deepEqual(readback,['detail','list','screen']);
+});
+
+test('automatic application handles delayed visibility with one read, no rewrite',async()=>{
+ const {apply,calls}=scenario({pending:true});
+ assert.equal((await apply()).content,'corrected');
+ assert.equal(calls.patch,1);assert.equal(calls.reads,1);assert.equal(calls.source,1);
+});
+test('automatic application stops on a second unconfirmed read or a different room',async()=>{
+ for(const opts of [{unconfirmed:true},{moveBeforeRead:true}]){
+   const {apply,calls}=scenario({pending:true,...opts});
+   await assert.rejects(apply);
+   assert.equal(calls.patch,1);assert.equal(calls.reads||0,opts.moveBeforeRead?0:1);assert.equal(calls.source,0);
+ }
 });

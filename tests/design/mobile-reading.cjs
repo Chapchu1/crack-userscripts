@@ -442,6 +442,54 @@ async function edgeWait(b, edge) {
 }
 
 
+async function edgeStream(b, edge) {
+    const p = await chat(b, { reverse: true, edge });
+    try {
+        await p.evaluate(() => {
+            freeScroll(0);
+            // A pending reply is a sibling until the site adds a group ID.
+            const row = document.querySelector('#latest');
+            row.insertAdjacentHTML('beforebegin', '<div id="stream" style="min-height:900px">' +
+                '<div class="wrtn-markdown"><pre class="animate" style="margin:0;height:105px">생성 중</pre></div></div>');
+            jump();
+        });
+        await p.waitForTimeout(350);
+        const fling = () => p.evaluate(() => {
+            const sc = document.querySelector('#sc');
+            const md = document.querySelector('#stream .wrtn-markdown');
+            const last = document.querySelector('#stream button') || md;
+            const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+            native.set.call(sc, sc.scrollHeight);
+            return Math.round(document.querySelector('#igx-live-popup').getBoundingClientRect().top -
+                last.getBoundingClientRect().bottom);
+        });
+        const first = await fling();
+        const resized = await p.locator('#stream').evaluate(el => el.offsetHeight);
+        await p.evaluate(() => {
+            document.querySelector('#stream pre').style.height = '515px';
+            document.querySelector('#stream').insertAdjacentHTML('beforeend', '<button>계속</button>');
+        });
+        await p.waitForTimeout(250);
+        const grown = await fling();
+        await p.evaluate(() => { document.querySelector('#stream pre').style.height = '1110px'; });
+        await p.waitForTimeout(250);
+        const full = await fling();
+        const usable = await p.locator('#stream button').evaluate(button => {
+            const r = button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
+        });
+        await p.evaluate(() => { document.querySelector('#stream').innerHTML = '<button>추천</button>'; });
+        await p.waitForTimeout(250);
+        const restored = await p.locator('#stream').evaluate(el => el.style.minHeight);
+        console.log({edge, first, grown, full, resized, restored});
+        for (const gap of [first,grown,full]) assert.ok(gap >= 4 && gap < 48, 'native gap below streamed reply ' + gap);
+        assert.ok(resized < 900 && resized >= 105, 'remove only the unused height');
+        assert.equal(usable, true, 'streamed action stays reachable');
+        assert.equal(restored, '900px', 'restore a row reused for recommendations');
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
 // Final gaps alone miss repeated corrections during a single Edge fling.
 // Simulate successive native compositor positions plus a resizing loading row.
 async function edgeFling(b, edge) {
@@ -564,6 +612,8 @@ async function back(b) {
     try {
         const waits = await Promise.allSettled(['nested','reverse'].map(edge => edgeWait(b, edge)));
         for (const r of waits) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
+        const streams = await Promise.allSettled(['nested','reverse'].map(edge => edgeStream(b, edge)));
+        for (const r of streams) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
         const motion = await Promise.allSettled(['nested', 'reverse'].map(edge => edgeFling(b, edge)));
         for (const r of motion) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
         const results = await Promise.allSettled([tail(b, false), tail(b, true), jumps(b), back(b), cycles(b), toolbarBack(b)]);
