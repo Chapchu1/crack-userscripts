@@ -19,6 +19,7 @@ node tests/design/mobile-room-overlay.cjs
 node tests/design/mobile-keyboard.cjs
 node tests/design/mobile-scroll.cjs
 node tests/design/mobile-reading.cjs
+node tests/design/mobile-work-update.cjs
 node tests/design/mobile-draft.cjs
 node tests/design/mobile-session.cjs
 node tests/design/wish-keyboard.cjs
@@ -60,6 +61,8 @@ Chromium을 이미 설치했다면 환경 변수 `AD_CHROME`에 실행 파일의
 
 - `wish-local-send.cjs`는 전송 준비 중 자동 점검이 대기하는 상황, 목록 반영 지연과 지연 중 분기 변경을 재현한다. 실제 소켓 발송 수와 서버 쓰기 수, 입력 복원을 확인한다.
 - `wish-review-reload.cjs`는 오프라인 터치 화면에서 실제 새로고침 이벤트와 교정 요청 주소·횟수를 검사한다. 응답 조회 지연, 이미 반영된 수정안, 계정과 분기 변경, 창을 닫을 때 키보드와 입력 초점을 점검한다. 위시 RP 단독과 모바일 유틸 병용 사례를 포함한다.
+- `mobile-work-update.cjs`는 작품별 최초 저장, 새 버전 한 번 알림, 구버전 무시, 중첩된 다른 작품, 방 이동, 입력 포커스, 밝은 화면과 어두운 화면을 검사한다.
+- `mobile-reading.cjs`의 하단 시험은 대기 문구, 중첩된 높이, 빈 메시지, 입력창 여백을 바꾼다. 브라우저의 실제 끝과 연속 프레임을 측정하고, 높이가 강제로 고정된 경우에도 하단에서 두 번 더 민 뒤 위로 돌아갈 수 있는지 검사한다.
 - `mobile-reading.cjs`의 키보드 닫기 시험은 브라우저가 뒤늦게 스크롤 위치를 바꿨을 때 연속한 두 프레임의 위치와 이후 수동 스크롤을 확인한다.
 - `wish-review-save.cjs`는 작은 터치 화면에서 서버 상세와 목록의 반영 시점을 다르게 설정한다. 연속 터치, 수정 응답 유실, 다른 수정본, 닫기, 이동 때 같은 교정본을 두 번 전송하는지 검사한다.
 - `wish-review-topics.cjs`는 기본·사용자 지침에서 USER 대필을 끄고 켠다. 다른 이름으로 반환된 대필 제안과 근거 있는 모순이 섞인 경우를 확인한다.

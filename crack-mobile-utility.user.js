@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.28
+// @version      4.18.29
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.28' || page.__CMU_41828_BOOT_PENDING__) return;
-    page.__CMU_41828_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.29' || page.__CMU_41829_BOOT_PENDING__) return;
+    page.__CMU_41829_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.28';
+    const VERSION = '4.18.29';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -4337,9 +4337,32 @@ function cmuMain() {
       background-image:linear-gradient(to bottom,transparent, var(--cmu-floor-color,#121212) 6px) !important;
     }
     html.cmu-enabled body main [data-cmu-chat-floor="light"] { --cmu-floor-color:#fff; }
+    html #cmu-work-update {
+      position:fixed; z-index:2147483647; inset:auto auto auto 50%; top:calc(env(safe-area-inset-top,0px) + 14px);
+      transform:translateX(-50%); display:flex; align-items:center; justify-content:space-between; gap:12px;
+      width:min(380px,calc(100vw - 28px)); box-sizing:border-box; padding:14px 14px 14px 17px;
+      color:#282134; background:#fffafd; border:1px solid #edd6e5; border-radius:18px;
+      box-shadow:0 7px 32px #190d292b; font:500 13px/1.5 system-ui,sans-serif;
+      pointer-events:auto; text-align:left; word-break:keep-all;
+    }
+    html #cmu-work-update strong { display:block; font-size:16px; margin-bottom:3px; }
+    html #cmu-work-update button {
+      flex:none; background:#a32a62; color:white; font:600 14px system-ui,sans-serif; min-height:42px;
+      padding:0 16px; border:0; border-radius:13px; cursor:pointer; pointer-events:auto;
+    }
+    html[data-cmu-theme="dark"] #cmu-work-update {
+      background:#27232d; border-color:#544153; color:#fff6fb;
+    }
+    html[data-cmu-theme="dark"] #cmu-work-update button { background:#ffb6d8; color:#46102a; }
     html.cmu-enabled [data-cmu-native-end] { overscroll-behavior-y:none!important; }
-    html.cmu-enabled [data-cmu-end-room]::after {
-      content:""; display:block; height:var(--cmu-end-room); pointer-events:none;
+    /* A pending reply can reserve a full screen in several nested boxes.
+       Let their contents grow at native size without clipping text or media. */
+    html.cmu-enabled [data-cmu-native-end] [data-cmu-end-flow] {
+      min-height:0!important; height:auto!important; flex-basis:auto!important;
+    }
+    html.cmu-enabled [data-cmu-end-room="after"]::after,
+    html.cmu-enabled [data-cmu-end-room="before"]::before {
+      content:""; display:block; flex:none; height:var(--cmu-end-room); pointer-events:none;
     }
     .igx-inline-overlay-host.igx-inline-overlay-pad { padding-top: 28px !important; }
     /* 7px from the padding edge leaves a 6px visual gap above the box's 1px border. */
@@ -24310,7 +24333,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         // Reduce the list's *native* range. A scroll handler runs after Android
         // has already painted the fling. Only own verified empty space below
         // the last visible content, never a message's text or the composer.
-        const cuts = [];
+        const cuts = [], flow = new Set();
         const owned = c => c.node.style.getPropertyValue(c.prop) === c.value &&
             c.node.style.getPropertyPriority(c.prop) === 'important';
         function release(c) {
@@ -24319,7 +24342,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             else c.node.style.removeProperty(c.prop);
         }
         function restoreRange() {
+            guardEnd(false);
             while (cuts.length) release(cuts.pop());
+            for (const node of flow) node.removeAttribute('data-cmu-end-flow');
+            flow.clear();
             port?.removeAttribute('data-cmu-native-end');
         }
         function emptySpace(node) {
@@ -24336,13 +24362,63 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 !node.matches('[role],[contenteditable],[data-index],.wrtn-markdown,.markdown-body') && !node.closest(virtualList + ',[data-message-group-id]') &&
                 !node.contains(box) && !!node.querySelector('.wrtn-markdown,.markdown-body');
         }
+        // Text-only generation status, an unassigned reply, or a nested
+        // placeholder. Never impose a height on an editor or a media element.
+        function terminalBox(node) {
+            if (!(node === tail || tailParts.has(node)) || !port.contains(node) || node.contains(box) ||
+                !node.matches('div,section,article,li,span,p') || node.closest(virtualList + ',[data-index],' + tailOverlay) ||
+                node.matches('[contenteditable],[role="button"],[role="textbox"],[role="dialog"]')) return false;
+            if (node.querySelector('textarea,input,select,iframe,[contenteditable]')) return false;
+            if (node.querySelector('button,a,[role="button"]') && !node.matches('[role="status"],[aria-busy="true"]') &&
+                !node.querySelector('.wrtn-markdown,.markdown-body,[role="status"],[role="progressbar"],.animate-pulse')) return false;
+            const css = getComputedStyle(node);
+            return !/absolute|fixed|sticky/.test(css.position) && !/auto|scroll/.test(css.overflowY) &&
+                css.display !== 'none' && css.display !== 'contents';
+        }
+        // Clearing one min-height at a time fails when two wrappers, or
+        // height and min-height on one element, reserve the same space.
+        // Trial the constraints together and measure the browser's range.
+        function fitFlow(end, scale) {
+            const candidates = [];
+            for (const node of [tail, ...tailParts]) {
+                if (flow.has(node) || node.offsetHeight < 85 ||
+                    node.getBoundingClientRect().bottom < end + 44 * scale || !terminalBox(node)) continue;
+                candidates.push(node);
+            }
+            if (!candidates.length || candidates.length > 12) return;
+            const before = port.scrollHeight, height = port.clientHeight, excess = overrun;
+            // A layout read clamps scrollTop immediately. Reserve the part
+            // covered by the input bar before collapsing the boxes, then
+            // keep only the clearance still needed after natural reflow.
+            const reserve = !keyboardLayout() && padSide ? overlap(scale) : 0;
+            if (reserve) setExtra(reserve);
+            for (const node of candidates) node.setAttribute('data-cmu-end-flow','');
+            if (reserve) {
+                const need = measureRoom(port.scrollHeight - port.clientHeight);
+                setExtra(Math.max(0, Math.min(need, reserve)));
+            }
+            const room = measureRoom(port.scrollHeight - port.clientHeight) - extra;
+            if (lastFit.gap != null && room <= 1 && port.clientHeight === height &&
+                port.scrollHeight < before && overrun < excess &&
+                candidates.every(node => node.scrollHeight <= node.clientHeight + 2)) {
+                for (const node of candidates) flow.add(node);
+                // Finish the trim at the original measured end even if
+                // the remainder is smaller than the large-gap threshold.
+                overrun = Math.max(0, -room);
+            } else {
+                if (reserve) setExtra(0);
+                for (const node of candidates) node.removeAttribute('data-cmu-end-flow');
+                measureRoom(port.scrollHeight - port.clientHeight);
+            }
+        }
         function rangeSources(end, scale) {
             const sources = [], reservations = [];
             const add = (node, prop, amount) => { if (amount >= 1) sources.push({node, prop, amount}); };
             // The same measured parts cover a spacer inside a message, a
             // nested sibling and a reversed list, without a second DOM walk.
             for (const part of tailParts) {
-                if (streamRow(part)) { reservations.push(part); continue; }
+                if (streamRow(part) || (part.offsetHeight && part.getBoundingClientRect().bottom >= end - 24 &&
+                    terminalBox(part) && !emptySpace(part))) { reservations.push(part); continue; }
                 if (part.offsetHeight < 40 || !port.contains(part) || part.closest(virtualList) ||
                     part.getBoundingClientRect().top < end - 24 || !emptySpace(part)) continue;
                 const css = getComputedStyle(part);
@@ -24359,8 +24435,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         n.matches('div,section,article,li') && !n.matches('[role=button],[contenteditable]'))
                         add(n, 'min-height', Math.min(room, parseFloat(css.minHeight)));
                 }
-                if (!tailParts.has(n)) add(n, 'margin-bottom', parseFloat(css.marginBottom));
+                add(n, 'margin-bottom', parseFloat(css.marginBottom));
             }
+            if (!keyboardLayout()) add(port, 'padding-bottom', parseFloat(getComputedStyle(port).paddingBottom));
             return sources;
         }
         function spinnerOnly(node) {
@@ -24377,7 +24454,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             c.value = c.node.style.getPropertyValue(c.prop);
         }
         function reduce(node,prop,base,cut,spinner=false) {
-            const valid = spinner ? spinnerOnly : !tailParts.has(node) ? null : streamRow(node) ? streamRow : emptySpace;
+            const valid = spinner ? spinnerOnly : !tailParts.has(node) ? null :
+                streamRow(node) ? streamRow : emptySpace(node) ? emptySpace : terminalBox;
             const c = {node,prop,cut,valid,old:node.style.getPropertyValue(prop),priority:node.style.getPropertyPriority(prop)};
             setCut(c,base-cut);
             return c;
@@ -24392,6 +24470,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function fitNative(initialRoom) {
             if (!canMeasure(port) || CMU_READING.editing() || port === document.scrollingElement) {
                 restoreRange(); return;
+            }
+            for (const node of flow) if (!terminalBox(node)) {
+                node.removeAttribute('data-cmu-end-flow');
+                flow.delete(node);
+                measuredMax = -1;
             }
             for (let i = cuts.length - 1; i >= 0; --i) {
                 const c = cuts[i];
@@ -24443,17 +24526,18 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     } else rememberCut(c);
                     break;
                 }
-                const end = tail.getBoundingClientRect().bottom + endDelta;
                 const scale = port.getBoundingClientRect().height / port.offsetHeight || 1;
-                let left = Math.min(overrun, max);
-                for (const {node,prop,amount} of rangeSources(end,scale)) {
+                if (overrun) fitFlow(tail.getBoundingClientRect().bottom + endDelta, scale);
+                const end = tail.getBoundingClientRect().bottom + endDelta;
+                let left = Math.min(overrun, Math.max(0,port.scrollHeight-port.clientHeight));
+                for (const {node,prop,amount} of left >= 1 ? rangeSources(end,scale) : []) {
                     if (left < 1 || cuts.length >= 12) break;
                     const css = getComputedStyle(node), base = parseFloat(css.getPropertyValue(prop));
                     const cut = Math.min(base, amount, left);
                     if (!(cut >= 1)) continue;
-                    const before = port.scrollHeight, c = reduce(node,prop,base,cut);
+                    const height = port.clientHeight, before = port.scrollHeight, c = reduce(node,prop,base,cut);
                     const consumed = before - port.scrollHeight;
-                    if (consumed < 1 || consumed > left + 1) { release(c); continue; }
+                    if (port.clientHeight !== height || consumed < 1 || consumed > left + 1) { release(c); continue; }
                     rememberCut(c); left -= consumed;
                 }
             }
@@ -24490,11 +24574,23 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             '[role="button"],[role="switch"],[role="checkbox"],[role="alert"],[role="progressbar"]';
         const tailOverlay = 'style,script,template,[data-cmu-fold],[data-cmu-chat-jump],[data-cmu-jump-layer],#igx-live-popup';
         const virtualList = '[data-virtuoso-scroller],[data-testid="virtuoso-item-list"],[data-item-index],[aria-rowindex]';
+        function blankGroup(node) {
+            // The utility may attach its own timestamp before the site
+            // fills an otherwise empty group. It is not the next reply.
+            const text = node.textContent.trim();
+            if (text && text !== node.querySelector(':scope > .cmu-message-badge[data-placement="fallback"]')?.textContent.trim())
+                return false;
+            return !node.matches(virtualList) &&
+                !node.querySelector('button,a,input,textarea,select,img,video,canvas,svg,iframe,[contenteditable],[role="button"],' +
+                    '[role="progressbar"],.animate-pulse,.animate-spin,' + virtualList);
+        }
         function contentEnd(last) {
             const watch = new Set();
             let left = 80, uncertain = false;
             function bottom(node, depth) {
                 if (node.contains(box) || node.matches(tailOverlay)) return -Infinity;
+                if (node.matches('.cmu-message-badge[data-placement="fallback"]') && node.parentElement.offsetHeight > 84 &&
+                    node.parentElement.matches('[data-message-group-id]') && blankGroup(node.parentElement)) return -Infinity;
                 if (--left < 0) { uncertain = true; return -Infinity; }
                 if (node !== last) watch.add(node);
                 const css = getComputedStyle(node);
@@ -24514,7 +24610,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 // A focusable row can include hundreds of pixels of empty
                 // minimum height. Only leaf controls own their full bounds.
                 if (rect.height && (depth >= 12 || (node !== last && node.matches(visiblePart) &&
-                    !(rect.height > 84 && node.childElementCount && node.matches('[role="progressbar"]'))) ||
+                    !(rect.height > 84 && node.matches('[role="progressbar"],.wrtn-markdown,.markdown-body'))) ||
+                    (depth && node.matches('p,pre,blockquote,table,h1,h2,h3,h4,h5,h6') &&
+                        node.closest('.wrtn-markdown,.markdown-body') &&
+                        !(node.matches('p') && rect.height > 84 && (parseFloat(css.minHeight) > 84 ||
+                            node.matches('[role="status"],.animate-pulse')))) ||
                     (!node.childElementCount && (css.backgroundImage !== 'none' || node.tabIndex >= 0))))
                     return rect.bottom;
                 let end = -Infinity;
@@ -24547,7 +24647,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (n.contains(box) || n.matches(tailOverlay)) continue;
                     if (n.matches('[data-message-group-id]') || n.querySelector('[data-message-group-id]')) {
                         if (n.closest(cmuSkipMessage) || getComputedStyle(n).display === 'none') continue;
-                        return null;
+                        if (n.matches('[data-message-group-id]')) {
+                            if (!blankGroup(n)) return null;
+                        } else for (const group of n.querySelectorAll('[data-message-group-id]'))
+                            if (!blankGroup(group)) return null;
                     }
                     end = Math.max(end, bottom(n, 0));
                 }
@@ -24556,6 +24659,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (radio) watch.add(radio);
             // A late image can grow inside a fixed-height wrapper without
             // resizing the list. Reuse the same observer across measurements.
+            // Once a wrapper fits, the early exit above may skip its
+            // children. Keep observing the constraints we still depend on,
+            // or a collapsed child will grow back on every other frame.
+            for (const part of flow) {
+                if (part === last || watch.has(part) || !port.contains(part)) continue;
+                for (let n = part.parentElement; n && n !== port; n = n.parentElement)
+                    if (n === last || watch.has(n)) { watch.add(part); break; }
+            }
             for (const part of tailParts) if (!watch.has(part)) {
                 tailResize?.unobserve(part);
                 tailParts.delete(part);
@@ -24575,7 +24686,22 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return 8 + (radio?.classList.contains('inline') && !radio.hasAttribute('data-cmu-rs-away') &&
                 radio.offsetHeight ? radio.offsetHeight + 4 : 0);
         }
-        let endDelta = 0, padAllowed = false;
+        let endDelta = 0, padSide = '';
+        function overlap(scale) {
+            const r = port.getBoundingClientRect();
+            return Math.max(0, Math.min(port.clientHeight, Math.ceil((r.bottom - box.getBoundingClientRect().top +
+                toolbarGap()) / (scale || r.height / port.offsetHeight || 1))));
+        }
+        function setExtra(value) {
+            extra = value;
+            if (value) {
+                port.setAttribute('data-cmu-end-room', padSide);
+                port.style.setProperty('--cmu-end-room', value + 'px');
+            } else {
+                port.removeAttribute('data-cmu-end-room');
+                port.style.removeProperty('--cmu-end-room');
+            }
+        }
         function measureRoom(max) {
             const r = port.getBoundingClientRect(), b = box.getBoundingClientRect();
             const edge = Math.min(r.bottom, b.top - toolbarGap());
@@ -24604,6 +24730,46 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             if (measuredMax !== max) measureRoom(max);
             return upper - Math.min(max, overrun);
         }
+        // A site-owned !important height or a CSS pseudo-element may still
+        // leave scrollable space. Only in that case block a new gesture
+        // directed beyond the measured end. Never drag the viewport back
+        // on touchmove, interfere with pinch zoom, or claim a nested list.
+        let edgeGuard = null;
+        function guardEnd(enable) {
+            if (!enable) {
+                edgeGuard?.abort();
+                edgeGuard = null;
+                return;
+            }
+            if (edgeGuard) return;
+            edgeGuard = new AbortController();
+            const signal = edgeGuard.signal;
+            const atEnd = () => canMeasure(port) && !CMU_READING.editing() && !CMU_READING.liftMoving(port) &&
+                port.scrollTop >= endFor(port, port.scrollHeight - port.clientHeight) - 1 && overrun > 0;
+            function inChat(target) {
+                if (!target?.closest || box?.contains(target) || target.closest(cmuSkipMessage +
+                    ',input,textarea,select,[contenteditable],[role="menu"],[role="slider"],[data-cmu-addon-ui]')) return false;
+                for (let n = target; n && n !== port; n = n.parentElement)
+                    if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(n).overflowY)) return false;
+                return true;
+            }
+            let start;
+            port.addEventListener('touchstart', e => {
+                start = e.touches.length === 1 && atEnd() && inChat(e.target) ? e.touches[0] : null;
+            }, {passive:true,signal});
+            port.addEventListener('touchmove', e => {
+                if (!start) return;
+                const t = e.touches[0];
+                if (e.touches.length !== 1 || t.identifier !== start.identifier || !atEnd()) { start = null; return; }
+                const dy = start.clientY - t.clientY, dx = Math.abs(t.clientX - start.clientX);
+                if (dy < -3 || dx > Math.max(4,dy)) start = null;
+                else if (dy > dx && e.cancelable) e.preventDefault();
+            }, {passive:false,signal});
+            port.addEventListener('wheel', e => {
+                if (e.cancelable && !e.ctrlKey && !e.shiftKey && e.deltaY > Math.abs(e.deltaX) &&
+                    atEnd() && inChat(e.target)) e.preventDefault();
+            }, {passive:false,signal});
+        }
         function clearFloor() {
             trackTail(null);
             floor?.removeAttribute('data-cmu-chat-floor');
@@ -24612,7 +24778,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 port.removeAttribute('data-cmu-end-room');
                 port.style.removeProperty('--cmu-end-room');
             }
-            floor = port = lastFit = null; extra = 0; padAllowed = false; groupsDirty = true;
+            floor = port = lastFit = null; extra = 0; padSide = ''; groupsDirty = true;
         }
         function keyboardLayout() {
             return port?.matches('[data-cmu-keyboard-transcript],[data-cmu-reading-lift]') ||
@@ -24651,15 +24817,31 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 const theme = detectCmuTheme();
                 if (floor.getAttribute('data-cmu-chat-floor') !== theme) floor.setAttribute('data-cmu-chat-floor', theme);
             }
-            padAllowed = !!floor && getComputedStyle(port).display === 'block' &&
-                (!!extra || /^(none|normal)$/.test(getComputedStyle(port, '::after').content));
+            const css = getComputedStyle(port);
+            const side = css.display === 'block' || (css.display === 'flex' && css.flexDirection === 'column') ? 'after' :
+                css.display === 'flex' && css.flexDirection === 'column-reverse' ? 'before' : '';
+            if (extra && side !== padSide) setExtra(0);
+            padSide = side && (extra || /^(none|normal)$/.test(getComputedStyle(port, '::' + side).content)) ? side : '';
             syncTail();
         }
         function syncTail() {
             if (!groupsDirty && canMeasure(port) && tail.parentElement === stack && tail.getClientRects().length) return fitTail();
             groupsDirty = false;
             const rows = port.querySelectorAll('[data-message-group-id]');
-            trackTail(cmuLatestMessage(rows.length ? rows : port.querySelectorAll('.wrtn-markdown')));
+            let last = cmuLatestMessage(rows.length ? rows : port.querySelectorAll('.wrtn-markdown'));
+            // Some pending groups contain only an empty nested placeholder.
+            // Measure forward from the last real message through that group.
+            if (rows.length && last && blankGroup(last)) {
+                const skipped = new Set();
+                while (skipped.size < 3) {
+                    skipped.add(last);
+                    const next = cmuLatestMessage(Array.from(rows).filter(n => !skipped.has(n)));
+                    if (!next) break;
+                    last = next;
+                    if (!blankGroup(last)) break;
+                }
+            }
+            trackTail(last);
             fitTail();
         }
         function fitTail() {
@@ -24667,19 +24849,23 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const max = port.scrollHeight - port.clientHeight;
             const remaining = (CMU_READING.reversed(port) ? 0 : max) - port.scrollTop;
             const need = measureRoom(max);
-            if (!keyboardLayout()) {
-                const next = padAllowed ? Math.max(0, Math.min(need, floor.offsetHeight + 8)) : 0;
+            // Once the keyboard has shortened the transcript, the old
+            // composer clearance can itself become a scrollable blank area.
+            // Only give space back here. The keyboard owns the lift.
+            if (extra && overrun && port.hasAttribute('data-cmu-keyboard-transcript')) {
+                setExtra(Math.max(0, need));
+            } else if (!keyboardLayout()) {
+                const limit = padSide && need > 0 ? (floor ? floor.offsetHeight + 8 : flow.size ? overlap() : 0) : 0;
+                const next = Math.max(0, Math.min(need, limit));
                 if (Math.abs(next - extra) >= 2) {
-                    extra = next;
-                    port.toggleAttribute('data-cmu-end-room', extra > 0);
-                    if (extra) port.style.setProperty('--cmu-end-room', extra + 'px');
-                    else port.style.removeProperty('--cmu-end-room');
+                    setExtra(next);
                     if (extra && remaining < 2 && !CMU_READING.manual() && !CMU_READING.locked(port) &&
                         !CMU_READING.restoring() && !CMU_READING.editing())
                         CMU_READING.write(port, port.scrollHeight);
                 }
             }
             fitNative(need - extra);
+            guardEnd(overrun > 0 && port.hasAttribute('data-cmu-native-end'));
             if (overrun) CMU_READING.trimEnd(port);
         }
         function mark(bar) {
@@ -24738,7 +24924,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     dirty = true;
                 }
                 if (!dirty && record.target.closest?.('[data-message-group-id]')) dirty = true;
-                if (record.target === stack || (tail && !tail.isConnected)) {
+                if ((tailParts.has(record.target) && !tail?.contains(record.target) && record.target.closest?.('[data-message-group-id]')) ||
+                    record.target === stack || record.target === port || (stack && port?.contains(record.target) &&
+                    record.target.contains(stack)) || (tail && !tail.isConnected)) {
                     groupsDirty = rescan = true;
                     measuredMax = -1;
                 } else if (record.target === tail || tailParts.has(record.target) ||
@@ -25617,12 +25805,141 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     }
     const CMU_DELETE_REPAIR = cmuCreateDeleteRepair();
 
+    // Observe only the site's own work revision. A room, a message and
+    // the installed script can all have unrelated version numbers.
+    const CMU_WORK_UPDATE = (() => {
+        const panels = CMU_ROOM_PANEL_SELECTOR + ',aside,[data-vaul-drawer],[data-testid*="sidebar"],.bg-sidebar,[role="dialog"],[class*="drawer" i]';
+        const ignore = '[data-message-group-id],.wrtn-markdown,.markdown-body,textarea,[contenteditable],[data-cmu-addon-ui],#cmu-settings-panel,#wish-rp-root,#rpcm-overlay,.m3-ui';
+        const owners = new WeakMap(), seen = new Map();
+        let timer = 0, popup = null, pending = null, current = '';
+        const watch = new MutationObserver(schedule);
+        function work() {
+            if (!shouldRun() || settings.enabled === false) return '';
+            const m = location.pathname.match(/^\/(stories|characters)\/([\w-]+)\/(episodes|chats?)\/[^/]+/);
+            return m ? m[1] + ':' + m[2] : '';
+        }
+        function revision(value) {
+            const m = /^(?:v\s*)?([1-9]\d{0,8})$/i.exec(String(value ?? '').trim());
+            return m ? Number(m[1]) : 0;
+        }
+        function close() { popup?.remove(); popup = null; }
+        function reset() {
+            clearTimeout(timer); timer = 0;
+            watch.disconnect(); close();
+            pending = null; current = '';
+        }
+        function show(from, to) {
+            close();
+            const el = document.createElement('div');
+            el.id = 'cmu-work-update';
+            el.setAttribute('data-cmu-addon-ui','');
+            el.setAttribute('role','status');
+            el.setAttribute('aria-live','polite');
+            el.innerHTML = '<div><strong>작품 업데이트가 있습니다.</strong><div>V' + from +
+                ' → V' + to + ' · 방 설정에서 확인하세요.</div></div><button type="button">확인</button>';
+            const ok = el.querySelector('button');
+            ok.addEventListener('mousedown', e => e.preventDefault());
+            ok.addEventListener('click', close);
+            document.body.appendChild(el);
+            popup = el;
+        }
+        function observe(id, version) {
+            if (!id || !version || id !== work()) return;
+            if (document.hidden || !document.body) {
+                if (!pending || pending.id !== id || pending.version < version) pending = {id,version};
+                return;
+            }
+            const key = 'cmu:work-update:v1:' + id;
+            const old = Math.max(seen.get(id) || 0, revision(readLS(key)));
+            seen.set(id, Math.max(old, version));
+            if (version <= old) return;
+            try { localStorage.setItem(key, String(version)); } catch (_) { /* Keep the tab's watermark. */ }
+            if (old) show(old, version);
+        }
+        function panelVersion(label) {
+            // Only the immediately associated version row. Other work
+            // settings (including the starting scenario) can also say V12.
+            let n = label;
+            for (let i = 0; i < 3 && n && !n.matches(panels); ++i, n = n.parentElement) {
+                let row = n.nextElementSibling;
+                if (row && !row.textContent.trim() && !row.matches('button,a,[role="button"]')) row = row.nextElementSibling;
+                if (!row) continue;
+                if (row.matches(ignore) || row.querySelector(ignore)) return 0;
+                const text = row.textContent.trim();
+                const m = /^v\s*([1-9]\d{0,8})(?:\s*(?:new|업데이트))?$/i.exec(text);
+                if (m) return Number(m[1]);
+                if (text) return 0;
+            }
+            return 0;
+        }
+        function scan() {
+            timer = 0;
+            watch.disconnect();
+            const id = work();
+            if (!id || !document.body) return reset();
+            if (current && current !== id) close();
+            current = id;
+            if (document.hidden) return;
+            if (pending) { const next = pending; pending = null; observe(next.id,next.version); }
+            const values = new Set();
+            for (const panel of document.querySelectorAll(panels)) {
+                if (panel.closest(ignore) || panel.querySelector('[data-message-group-id]')) continue;
+                watch.observe(panel,{subtree:true,childList:true,characterData:true,attributes:true,
+                    attributeFilter:['data-story-id','data-character-id']});
+                for (const label of panel.querySelectorAll('p,span,h2,h3,h4,div')) {
+                    if (label.firstChild?.nodeType !== 3 || label.textContent.trim() !== '업데이트 정보' || label.closest(ignore)) continue;
+                    // Nested drawers can match multiple panel selectors. Use
+                    // the work owning this label, even across a panel boundary.
+                    const bound = label.closest('[data-story-id],[data-character-id]')?.dataset;
+                    if (bound && (bound.storyId ? 'stories:' + bound.storyId : 'characters:' + bound.characterId) !== id) continue;
+                    const v = panelVersion(label);
+                    if (!v) continue;
+                    const prior = owners.get(label);
+                    if (!bound && prior && prior.id !== id && prior.v === v) continue;
+                    owners.set(label,{id,v});
+                    values.add(v);
+                }
+            }
+            if (values.size === 1) observe(id, values.values().next().value);
+        }
+        function schedule() {
+            if (!timer && !document.hidden && work()) timer = setTimeout(scan, 100);
+        }
+        // A mounted menu is not required when a normal site request
+        // already supplies an explicit latest version of the same work.
+        function request(method,url) {
+            if (String(method).toUpperCase() !== 'GET' || !String(url).includes('/crack-gen/')) return null;
+            const id = work(), room = getChatId();
+            if (!id || !room) return null;
+            try {
+                const u = new URL(url,location.href);
+                const type = id.startsWith('stories:') ? 'v3/chats/' : 'character-chats/';
+                if (u.origin === 'https://crack-api.wrtn.ai' && u.pathname === '/crack-gen/' + type + room)
+                    return { id, room };
+            } catch (_) {}
+            return null;
+        }
+        function response(meta,json) {
+            if (!meta || meta.room !== getChatId() || meta.id !== work() || json?.success === false ||
+                (json?.result && json.result !== 'SUCCESS') || json?.data?._id !== meta.room) return;
+            const info = meta.id.startsWith('stories:') ? json.data.story : json.data.character;
+            if (info?._id !== meta.id.split(':')[1]) return;
+            observe(meta.id,revision(info.latestVersion));
+        }
+        cmuListen(document,'visibilitychange',schedule);
+        return {schedule, reset, request, response, panels};
+    })();
+
+
     function cmuSyncMessageTools() {
+        if (settings.enabled === false || !isChatRoomPath()) CMU_WORK_UPDATE.reset();
+        else CMU_WORK_UPDATE.schedule();
         if (!settings.failedDeleteRepair || settings.enabled === false || !isChatRoomPath()) CMU_DELETE_REPAIR.cancel();
         CMU_COVER.sync();
         CMU_QUICK.sync();
     }
     function cmuResetMessageTools() {
+        CMU_WORK_UPDATE.reset();
         CMU_DELETE_REPAIR.cancel();
         CMU_QUICK.reset(); CMU_COVER.reset();
     }
@@ -25630,6 +25947,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     cmuListen(window, 'pagehide', cmuResetMessageTools);
     cmuListen(window, 'pageshow', cmuSyncMessageTools);
     CMU_RESOURCES.cleanups.push(() => {
+        CMU_WORK_UPDATE.reset();
         CMU_DELETE_REPAIR.cancel(); CMU_QUICK.dispose(); CMU_COVER.reset(); CMU_READING.dispose();
         document.documentElement.classList.remove('cmu-wrap-messages');
     });
@@ -25638,10 +25956,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if (w.__CMU_MODEL_DELETE_HOOKED__) return;
         w.__CMU_MODEL_DELETE_HOOKED__ = true;
         CMU_RESOURCES.cleanups.push(() => { delete w.__CMU_MODEL_DELETE_HOOKED__; });
-        const consume = (messageMeta, modelMeta, response, body, revision, noteMeta, listMeta) => {
-            if ((!messageMeta && !modelMeta && !noteMeta && !listMeta) || !response?.ok || !shouldRun()) return;
+        const consume = (messageMeta, modelMeta, response, body, revision, noteMeta, listMeta, workMeta) => {
+            if ((!messageMeta && !modelMeta && !noteMeta && !listMeta && !workMeta) || !response?.ok || !shouldRun()) return;
             const parsed = response.status === 204 ? Promise.resolve({ result: 'SUCCESS' }) : response.clone().json();
             Promise.all([parsed, body]).then(([json, payload]) => {
+                if (workMeta) CMU_WORK_UPDATE.response(workMeta, json);
                 if (listMeta) cclResponse(listMeta, json, payload);
                 if (noteMeta) cmuNoteResponse(noteMeta, json);
                 if (messageMeta)
@@ -25660,6 +25979,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     const messageMeta = shouldRun() ? cmuMessageRequest(method, url) : null;
                     const modelMeta = shouldRun() ? cmuModelCatalogRequest(method, url) : null;
                     const noteMeta = cmuNoteRequestMeta(method, url);
+                    const workMeta = CMU_WORK_UPDATE.request(method,url);
                     const listMeta = init?.cmuListOwn ? null : cclRequestMeta(method, url);
                     const revision = messageMeta ? cmuRoomData(messageMeta.chatId).revision : 0;
                     let body = init?.body;
@@ -25672,8 +25992,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (repair) Promise.resolve(result).then(response => {
                         if (response?.ok) CMU_DELETE_REPAIR.deletionCompleted(repair);
                     }, () => {});
-                    if (messageMeta || modelMeta || noteMeta || listMeta)
-                        Promise.resolve(result).then(response => consume(messageMeta, modelMeta, response, body, revision, noteMeta, listMeta)).catch(() => {});
+                    if (messageMeta || modelMeta || noteMeta || listMeta || workMeta)
+                        Promise.resolve(result).then(response => consume(messageMeta, modelMeta, response, body, revision, noteMeta, listMeta, workMeta)).catch(() => {});
                     return result;
                 };
                 cmuOwnMethod(w, 'fetch', original);
@@ -25690,6 +26010,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         messageMeta: cmuMessageRequest(method, url),
                         modelMeta: cmuModelCatalogRequest(method, url),
                         noteMeta: cmuNoteRequestMeta(method, url),
+                        workMeta: CMU_WORK_UPDATE.request(method,url),
                         listMeta: cclRequestMeta(method, url),
                     } : null;
                     return originalOpen.apply(this, arguments);
@@ -25705,14 +26026,16 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     const messageMeta = hookMeta?.messageMeta || null;
                     const modelMeta = hookMeta?.modelMeta || null;
                     const noteMeta = hookMeta?.noteMeta || null;
+                    const workMeta = hookMeta?.workMeta || null;
                     const listMeta = hookMeta?.listMeta || null;
                     const revision = messageMeta ? cmuRoomData(messageMeta.chatId).revision : 0;
-                    if (repair || messageMeta || modelMeta || noteMeta || listMeta) this.addEventListener('loadend', () => {
+                    if (repair || messageMeta || modelMeta || noteMeta || listMeta || workMeta) this.addEventListener('loadend', () => {
                         if (this[CMI_DELETE_META] !== hookMeta || !shouldRun() || this.status < 200 || this.status >= 300) return;
                         if (repair) CMU_DELETE_REPAIR.deletionCompleted(repair);
                         try {
                             const json = this.status === 204 ? { result: 'SUCCESS' }
                                 : this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
+                            if (workMeta) CMU_WORK_UPDATE.response(workMeta, json);
                             if (listMeta) cclResponse(listMeta, json, body);
                             if (noteMeta) cmuNoteResponse(noteMeta, json);
                             if (messageMeta)
@@ -28848,6 +29171,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 return true;
             });
             if(roots.some(node=>!node.isConnected))cmuComposerTools.pruneJumps();
+            if (roots.some(node => node.isConnected && !node.closest('[data-message-group-id],.wrtn-markdown') &&
+                (node.matches(CMU_WORK_UPDATE.panels) || node.querySelector(CMU_WORK_UPDATE.panels)))) CMU_WORK_UPDATE.schedule();
             if ((cmuRoomPanelObservedRoot && !cmuRoomPanelObservedRoot.isConnected) ||
                 roots.some(node => node.matches(CMU_ROOM_PANEL_SELECTOR) || node.querySelector(CMU_ROOM_PANEL_SELECTOR))) {
                 scheduleCmuEdgeMenuSyncFrame();
@@ -42451,7 +42776,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41828_BOOT_PENDING__;
+        delete page.__CMU_41829_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

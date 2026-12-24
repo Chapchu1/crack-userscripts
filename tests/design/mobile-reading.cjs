@@ -490,6 +490,103 @@ async function edgeStream(b, edge) {
     } finally { await p.close(); }
 }
 
+// Replay both a held scroll and inertia. A correct settled screenshot alone
+// misses an entire screen of blank space during the swipe.
+async function edgeStatus(b, edge) {
+    const p = await chat(b, { reverse: true, edge });
+    try {
+        const touch = await p.context().newCDPSession(p);
+        const drag = async points => {
+            for (const [i, y] of points.entries()) {
+                await touch.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: [{x:150,y}] });
+                await p.waitForTimeout(22);
+            }
+            await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+        };
+        await p.evaluate(() => {
+            const sc = document.querySelector('#sc'), setter = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set;
+            window.readEnd = force => {
+                if (force) setter.call(sc, sc.scrollHeight);
+                const top = document.querySelector('#igx-live-popup').getBoundingClientRect().top;
+                const line = document.querySelector('#line');
+                const r = document.createRange();
+                r.selectNodeContents(line);
+                return [top-r.getBoundingClientRect().bottom, top, sc.scrollTop];
+            };
+            freeScroll(0); jump();
+        });
+        await p.waitForTimeout(300);
+        const cases = {
+            pending: '<div role="status" style="min-height:930px">$</div>',
+            bare: '<div style="height:940px" id="line">세계관이 사용자의 행동 반영 중…</div>',
+            nested: '<section style="min-height:920px"><div style="height:920px">$</div></section>',
+            markdown: '<div class="wrtn-markdown" style="min-height:940px">$</div>',
+            paragraph: '<div class="wrtn-markdown"><p style="min-height:940px;margin:0">$</p></div>',
+            control: '<div role="status" style="height:900px"><button>취소</button>$</div>',
+            spacing: '<div style="padding-bottom:940px;margin-bottom:95px">$</div>',
+            spacer: '$<div style="height:930px;min-height:930px"></div>',
+            lowPad: '<div style="height:900px">$</div>',
+            noPad: '$<div style="height:900px"></div>',
+            placeholder: '$<div data-message-group-id="ace123abcdefabcdefabcdef"><div style="min-height:930px"><span></span></div></div>',
+            locked: '<div style="height:940px!important">$</div>'
+        };
+        for (const [name, markup] of Object.entries(cases)) {
+            await p.evaluate(({markup,name}) => {
+                document.querySelector('#pending')?.remove();
+                if (['lowPad','noPad','placeholder'].includes(name)) {
+                    const padding = name === 'lowPad' ? 190 : name === 'noPad' ? 0 : 510;
+                    document.querySelector('#latest').parentElement.style.paddingBottom = padding + 'px';
+                }
+                const html = markup.replace('$','<span class="animate-pulse" style="display:block;line-height:24px" id="line">세계관이 사용자의 행동 반영 중…</span>');
+                document.querySelector('#latest').insertAdjacentHTML('beforebegin','<div id="pending">'+html+'</div>');
+                freeScroll(0); jump();
+            }, {markup,name});
+            await p.waitForTimeout(320);
+            const gaps = await p.evaluate(async force => {
+                // The first read bypasses scrollTo wrappers. Consecutive
+                // frames catch an observer that releases and reapplies a cut.
+                const values = [readEnd(force)[0]];
+                for (let i=0; i<5; ++i) {
+                    await new Promise(requestAnimationFrame);
+                    values.push(readEnd(false)[0]);
+                }
+                return values;
+            }, name !== 'locked');
+            console.log({edge,name,gap:gaps[0]});
+            assert.ok(gaps.every(gap => gap >= 3 && gap < 48 && Math.abs(gap - gaps[0]) <= 1),
+                edge+' '+name+' must stay at the actual line, gaps '+gaps);
+            if (name === 'control') assert.ok(await p.locator('#pending button').evaluate(el => {
+                const r = el.getBoundingClientRect();
+                return el.contains(document.elementFromPoint(r.left + 3, r.top + 3));
+            }), 'cancel control is reachable');
+            if (name !== 'pending' && name !== 'locked') continue;
+            await p.waitForTimeout(300);
+            await p.evaluate(() => {
+                window.framesAtEnd = [];
+                const sample = () => { framesAtEnd.push(readEnd(false)); window.endFrame = requestAnimationFrame(sample); };
+                sample();
+            });
+            await drag([465,385,260,145,45]);
+            await p.waitForTimeout(400);
+            await drag([455,365,265,155,65]);
+            await p.waitForTimeout(410);
+            const trace = await p.evaluate(() => { cancelAnimationFrame(endFrame); return framesAtEnd; });
+            assert.ok(trace.length >= 5);
+            assert.ok(trace.every(row => row.every((x,i)=>Math.abs(x-trace[0][i])<=1)),
+                edge+' no movement or bounce at the end '+JSON.stringify(trace.slice(0,15)));
+            await drag([120,180,240,310,385]);
+            await p.waitForTimeout(250);
+            assert.ok((await p.evaluate(() => readEnd(false)))[0] < -85, 'scroll back into history');
+            // Let the deliberate fling back into history finish before
+            // replacing its DOM with the next independent test case.
+            await p.waitForFunction(() => !reader.moving(), null, {timeout:6000});
+        }
+        await touch.detach();
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
+
 // Final gaps alone miss repeated corrections during a single Edge fling.
 // Simulate successive native compositor positions plus a resizing loading row.
 async function edgeFling(b, edge) {
@@ -654,6 +751,7 @@ async function lateClose(b) {
 (async () => {
     const b = await browser();
     try {
+        for (const edge of ['nested','reverse']) await edgeStatus(b, edge);
         await lateClose(b);
         const waits = await Promise.allSettled(['nested','reverse'].map(edge => edgeWait(b, edge)));
         for (const r of waits) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
