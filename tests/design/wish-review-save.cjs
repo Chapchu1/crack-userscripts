@@ -121,11 +121,16 @@ async function check(b,mode){
           await p.evaluate(()=>{mock.hold=false;mock.resume();});
           await p.waitForTimeout(450);
         }
-        const reads=await p.evaluate(()=>mock.reads);
-        assert(reads.includes('detail')&&reads.includes('list'),'check both representations');
       }
     }
     await box.waitFor({state:'detached'});
+    // A tap returns before the asynchronous lease and read may have started.
+    // Check the completed interaction, including the lost-acknowledgement path.
+    const reads=await p.evaluate(()=>mock.reads);
+    // This fixture changes the session synchronously inside the first GET.
+    // No list read under the replacement identity should follow.
+    if(mode==='auth')assert.deepEqual(reads,['detail']);
+    else assert(reads.includes('detail')&&reads.includes('list'),'check both representations');
     const after=await saved();
     assert.deepEqual(after.writes,once);
     if(terminal||['dismiss','route','changed'].includes(mode)){
