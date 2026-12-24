@@ -607,9 +607,54 @@ async function back(b) {
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
+// Edge may replay its keyboard-open scroll offset after the composer has
+// already returned. Record the paint frames, not only the final position.
+async function lateClose(b) {
+    const p = await chat(b, { reverse: true, edge: 'arrow' });
+    try {
+        await p.evaluate(() => { freeScroll(0); jump(); });
+        await p.waitForTimeout(420);
+        await p.locator('#compose textarea').tap();
+        const resize = h => p.evaluate(height => {
+            visualViewport.height = height;
+            visualViewport.dispatchEvent(new Event('resize'));
+        }, h);
+        await resize(405.33);
+        await p.waitForTimeout(900);
+        await resize(759);
+        await p.waitForFunction(() => reader.liftStatus()?.state === 'closing', null, { timeout: 2500 });
+        const gaps = await p.evaluate(async () => {
+            const sc = document.querySelector('#sc');
+            const frame = () => new Promise(r => requestAnimationFrame(r));
+            await new Promise(r => setTimeout(r, 130));
+            const before = reading().gap;
+            const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set;
+            native.call(sc, sc.scrollTop - 204);
+            const shifted = reading().gap;
+            await frame();
+            const first = reading().gap;
+            await frame();
+            const next = reading().gap;
+            // A genuine gesture during the same close must still take priority.
+            sc.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -130 }));
+            native.call(sc, sc.scrollTop - 130);
+            await frame();
+            return { before, shifted, first, next, manual: reading().gap };
+        });
+        console.log({ lateClose: gaps });
+        assert.ok(Math.abs(gaps.shifted - gaps.before) > 150, 'exercise a real late position change');
+        assert.ok(Math.abs(gaps.first - gaps.before) <= 2 && Math.abs(gaps.next - gaps.before) <= 2,
+            'no visible jump during dismissal');
+        assert.ok(Math.abs(gaps.manual - gaps.before) > 100, 'user wheel wins during close');
+        await p.waitForTimeout(500);
+        assert.equal(await p.locator('[data-cmu-reading-lift]').count(), 0);
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
 (async () => {
     const b = await browser();
     try {
+        await lateClose(b);
         const waits = await Promise.allSettled(['nested','reverse'].map(edge => edgeWait(b, edge)));
         for (const r of waits) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
         const streams = await Promise.allSettled(['nested','reverse'].map(edge => edgeStream(b, edge)));

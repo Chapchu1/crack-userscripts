@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.27
+// @version      4.18.28
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.27' || page.__CMU_41827_BOOT_PENDING__) return;
-    page.__CMU_41827_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.28' || page.__CMU_41828_BOOT_PENDING__) return;
+    page.__CMU_41828_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.27';
+    const VERSION = '4.18.28';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -27729,11 +27729,17 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             // A late site restore may arrive with no viewport event. Give a
             // short retry window to this specific tap, never to ordinary reading.
-            if (!user && lifting() && lift.active && !lift.typing && !lift.closing &&
+            if (!user && lifting() && lift.active && !lift.typing &&
+                (!lift.closing || (touchY == null && !editing() && !restoring() && !document.hidden &&
+                    lift.input.isConnected && lift.shell.contains(lift.input) && !lift.view(false).keyboard &&
+                    Math.abs(lift.shell.getBoundingClientRect().bottom - lift.lastBottom) < 2)) &&
                 Math.abs(port.scrollTop - lift.written) >= 2 && performance.now() <= lift.until + 720 &&
                 (lift.resets || 0) < 3) {
                 lift.resets = (lift.resets || 0) + 1;
                 lift.repair = true;
+                // Edge can restore a keyboard-open offset after Back, before the
+                // next resize. Keep the measured closing position for this paint.
+                if (lift.closing) write(port, clampReading(lift.written));
                 lift.scheduleLayout();
             }
             // Native scroll events run before paint. Repair a programmatic jump
@@ -42445,7 +42451,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41827_BOOT_PENDING__;
+        delete page.__CMU_41828_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

@@ -192,3 +192,38 @@ test('automatic application stops on a second unconfirmed read or a different ro
    assert.equal(calls.patch,1);assert.equal(calls.reads||0,opts.moveBeforeRead?0:1);assert.equal(calls.source,0);
  }
 });
+
+test('correction readback checks the whole message and rejects conflicting envelopes',async()=>{
+ const suffix='\n\n<!--RP_CONTEXT_MANAGER_START kept RP_CONTEXT_MANAGER_END-->';
+ const before='before'+suffix,after='fixed'+suffix;
+ const row={role:'assistant',id:'a',chatId:'c',turnId:'same',content:after};
+ let detail;
+ const verify=vm.runInNewContext([
+   block('  function carrierBodyStatus(row) {','  async function readCarrierSource('),
+   block('function refinerRowInactive(row){','Object.assign(WSUITE.host, {'),
+   'verifyRefinerMessage'
+ ].join('\n'),{
+   messageRoleOf:m=>m.role,messageIdOf:m=>m.id,normalizeLineBreaks:t=>t.replace(/\r\n/g,'\n'),
+   stripOurContextBlock:t=>({text:t.split('<!--')[0],found:t.includes('<!--')}),
+   messageOwnText:t=>t.split('<!--')[0],crackAccessDenied:()=>false,sleep:async()=>{},
+   apiRequest:async(method,url)=>{
+     assert.equal(method,'GET');
+     return url.includes('/messages?')?{data:{messages:[row]}}:detail;
+   }
+ });
+ const read=()=>verify('c','a',after,before,()=>{},{...row,raw:{...row,content:before},reviewScope:{chatId:'c'}});
+ detail={result:'SUCCESS',data:{message:{...row,content:after.replace(/\n/g,'\r\n')}}};
+ assert.equal((await read()).verified,true);
+ for(const mismatch of [{content:'fixed'},{content:after.replace('kept','different')},{turnId:'other'},{chatId:'d'},{deletedAt:1}]){
+   detail={data:{...row,...mismatch}};
+   await assert.rejects(read(),{code:'WISH_REFINER_STALE'});
+ }
+ for(const outer of [{turnId:'wrong'},{deletedAt:1},{isActive:false},{success:false},{parentMessageId:'wrong'},{forkId:'b'}]){
+   detail={data:{...outer,message:row}};
+   await assert.rejects(read(),{code:'RESPONSE_READBACK_UNVERIFIED'});
+ }
+ detail={data:{message:{id:'other',data:row}}};
+ await assert.rejects(read(),{code:'RESPONSE_READBACK_UNVERIFIED'});
+ detail={data:{...row,message:'conflict'}};
+ await assert.rejects(read(),{code:'RESPONSE_READBACK_UNVERIFIED'});
+});
