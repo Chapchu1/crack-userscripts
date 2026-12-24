@@ -860,10 +860,203 @@ async function lateClose(b) {
         assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
+// A cached scroll method bypasses an instance guard. Exercise it while
+// a user slowly reads the same answer, including the inertia window.
+async function slowReading(b, edge) {
+    const p = await chat(b, { reverse:true, edge });
+    try {
+        await p.evaluate(edge => {
+            const row = document.getElementById('latest'), sc = document.getElementById('sc');
+            row.querySelector('.wrtn-markdown').innerHTML = Array.from({length:48}, (_,i) =>
+                '<p id="line'+i+'" style="height:50px;margin:0">문단 '+i+'</p>').join('');
+            window.setOffset = value => Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set.call(sc, value);
+            window.endTop = () => edge === 'reverse' ? 0 : sc.scrollHeight-sc.clientHeight;
+            window.lineY = () => document.getElementById('line19').getBoundingClientRect().top;
+            window.drag = (type, clientY) => row.dispatchEvent(Object.assign(new Event(type, {bubbles:true}),
+                {touches: clientY == null ? [] : [{clientY}]}));
+            freeScroll(0);
+        }, edge);
+        await p.waitForTimeout(320);
+        await p.evaluate(() => setOffset(endTop()-1350));
+        await p.waitForTimeout(120);
+        const trace = await p.evaluate(async () => {
+            const sc = document.getElementById('sc'), row = document.getElementById('latest');
+            const wait = ms => new Promise(r => setTimeout(r,ms));
+            const trace = {}, start = lineY();
+            const mark = name => trace[name] = Math.round(start-lineY());
+            reader.beginOutput();
+            drag('touchstart',460);
+            for (let i=1; i<=4; i++) {
+                drag('touchmove',460-10*i);
+                setOffset(sc.scrollTop+10);
+                await wait(60);
+            }
+            mark('slow');
+            jump();
+            await wait(55); mark('dragJump');
+            drag('touchmove',410);
+            setOffset(sc.scrollTop+10);
+            await wait(100); mark('continued');
+            row.querySelector('#line47').style.height = '350px';
+            await wait(170); mark('growth');
+            drag('touchend');
+            jump();
+            await wait(100); mark('releaseJump');
+            await wait(350); mark('settled');
+            drag('touchstart',400);
+            drag('touchmove',393); setOffset(sc.scrollTop+7);
+            await wait(145);
+            for (let i=0;i<12;i++) {
+                setOffset(sc.scrollTop+12);
+                await wait(23);
+            }
+            mark('creep');
+            drag('touchend');
+            reader.finishOutput();
+            await wait(350); mark('finished');
+            return trace;
+        });
+        console.log(edge, trace);
+        assert.equal(trace.slow,40);
+        assert.ok(Math.abs(trace.dragJump-40)<=2, 'bottom jump while reading '+trace.dragJump);
+        for (const point of ['continued','growth','releaseJump','settled'])
+            assert.ok(Math.abs(trace[point]-50)<=2, point+' '+trace[point]);
+        for (const point of ['creep','finished']) assert.ok(Math.abs(trace[point]-57)<=2, point+' '+trace[point]);
+        const together = await p.evaluate(async () => {
+            const sc = document.getElementById('sc'), start = lineY();
+            const wait = ms => new Promise(r=>setTimeout(r,ms));
+            drag('touchstart',440);
+            drag('touchmove',430);
+            setOffset(sc.scrollTop+10);
+            document.getElementById('line47').style.height='650px';
+            await wait(160);
+            const step = Math.round(start-lineY());
+            drag('touchmove',355); drag('touchmove',280); drag('touchmove',205);
+            setOffset(sc.scrollTop+225);
+            await wait(140);
+            drag('touchend');
+            await wait(220);
+            return { step, total: Math.round(start-lineY()) };
+        });
+        assert.deepEqual(together,{step:10,total:235});
+        const pad = await p.evaluate(async () => {
+            const sc = document.getElementById('sc'), row = document.getElementById('latest');
+            const before = lineY(), max = sc.scrollHeight;
+            row.parentElement.style.paddingBottom = '750px';
+            await new Promise(r=>setTimeout(r,340));
+            return { change: sc.scrollHeight-max, drift: lineY()-before };
+        });
+        assert.ok(Math.abs(pad.change)<=2 && Math.abs(pad.drift)<=2, 'delayed padding '+JSON.stringify(pad));
+        const late = await p.evaluate(async () => {
+            expireWait();
+            const sc = document.getElementById('sc'), start = lineY();
+            const wait = ms => new Promise(r=>setTimeout(r,ms));
+            drag('touchstart',420);
+            drag('touchmove',410);
+            setOffset(sc.scrollTop+10);
+            jump();
+            await wait(150);
+            const coalesced = Math.round(start-lineY());
+            drag('touchmove',430);
+            setOffset(sc.scrollTop-20);
+            await wait(120);
+            jump();
+            await wait(110);
+            drag('touchend');
+            await wait(230);
+            return {coalesced,reverse:Math.round(start-lineY())};
+        });
+        assert.deepEqual(late,{coalesced:10,reverse:-10});
+        await p.evaluate(() => { freeScroll(); jump(); });
+        await p.waitForTimeout(250);
+        assert.ok(await p.evaluate(()=> Math.abs(document.getElementById('sc').scrollTop-endTop())<=2));
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
+// Mobile Chrome delivers scroll and touchmove in either order. Use real
+// compositor gestures as well as the exact offsets in the cases above.
+async function touchReading(b, edge) {
+    const p = await chat(b, { reverse:true, edge });
+    try {
+        const session = await p.context().newCDPSession(p);
+        const swipe = async (ys, ms, hold = 0) => {
+            for (const [i,y] of ys.entries()) {
+                await session.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[{x:120,y}]});
+                await p.waitForTimeout(ms);
+            }
+            if (hold) await p.waitForTimeout(hold);
+            await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        };
+        await p.evaluate(edge => {
+            const sc = document.getElementById('sc'), row = document.getElementById('latest');
+            row.querySelector('.wrtn-markdown').innerHTML = Array.from({length:64},(_,i)=>
+                '<p style="height:60px;margin:0">글 '+i+'</p>').join('')+
+                '<pre id="info" style="height:180px;overflow:auto;margin:0"><div style="height:900px">INFO</div></pre>';
+            window.remaining = () => Math.round((edge === 'reverse'?0:sc.scrollHeight-sc.clientHeight)-sc.scrollTop);
+            window.position = n => {
+                freeScroll(0);
+                Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set.call(sc, sc.scrollTop+remaining()-n);
+            };
+        },edge);
+        await p.waitForTimeout(360);
+        await p.evaluate(()=>position(1620));
+        await p.waitForTimeout(280);
+        await p.evaluate(()=>reader.beginOutput());
+        const measure = () => p.evaluate(()=>remaining());
+        const sequence = [await measure()];
+        for (const [i,y] of [420,390,380,370,360,350,340,330].entries()) {
+            await session.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[{x:120,y}]});
+            await p.waitForTimeout(65);
+            sequence.push(await measure());
+            if (i===4) {
+                await p.evaluate(()=>jump());
+                await p.waitForTimeout(160);
+                sequence.push(await measure());
+            }
+        }
+        await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await p.waitForTimeout(30);
+        await p.evaluate(()=>jump());
+        await p.waitForTimeout(340);
+        sequence.push(await measure());
+        console.log('native drag',edge,sequence);
+        assert.ok(sequence.every(n=>n>=1525 && n<=1622),'native jump during a slow swipe '+sequence);
+        assert.ok(sequence.at(-1)<1570 && Math.abs(sequence[6]-sequence[5])<2, 'keep position, continue reading '+sequence);
+        await swipe([480,424,351,273,173,74],23);
+        await p.waitForTimeout(1600);
+        const flick = await measure();
+        console.log(edge,'flick',flick);
+        assert.ok(flick<=1175,'keep fast finger movement '+flick);
+        await p.evaluate(()=> {
+            const info=document.getElementById('info');
+            info.scrollTop=0;
+            position(125);
+        });
+        await p.waitForTimeout(350);
+        await p.evaluate(()=>reader.beginOutput());
+        const preInfo = await p.evaluate(()=>[remaining(),document.getElementById('info').getBoundingClientRect().top, document.elementFromPoint(120,475).tagName]);
+        await swipe([475,435,365,285],40,170);
+        await p.waitForTimeout(300);
+        const mid = await measure();
+        console.log('info', edge, preInfo,mid,await p.evaluate(()=>document.getElementById('info').scrollTop));
+        assert.ok(Math.abs(mid-125)<2 && await p.evaluate(()=>document.getElementById('info').scrollTop>50),
+            'scroll inside INFO first '+mid);
+        await p.evaluate(()=>{const info=document.getElementById('info'); info.scrollTop=info.scrollHeight;});
+        await swipe([475,395,325,250,170,75],35);
+        await p.waitForTimeout(460);
+        assert.ok(await measure()<2,'continue into chat at end of INFO');
+        await session.detach();
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
 (async () => {
     const b = await browser();
     try {
         for (const edge of ['nested','reverse']) {
+            await slowReading(b, edge);
+            await touchReading(b, edge);
             await liveTurns(b, edge);
             await edgeStatus(b, edge);
         }
