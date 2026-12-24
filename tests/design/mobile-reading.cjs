@@ -930,7 +930,7 @@ async function middleDrag(b, edge) {
             native.call(sc, bottom()-1860);
             await wait(250);
             const runs = [];
-            for (const hold of [false,true]) {
+            for (const hold of [false,true,'busy']) {
                 if (hold) reader.beginOutput();
                 const before = sc.scrollTop;
                 const errors = [], changes = [];
@@ -940,6 +940,12 @@ async function middleDrag(b, edge) {
                 const step = async (delta, ms=45) => {
                     expected += delta;
                     native.call(sc, expected);
+                    if (hold === 'busy' && delta === -23) {
+                        // Hold JS across the inertia timeout after the native
+                        // offset has changed but before scroll is delivered.
+                        const until = performance.now() + 225;
+                        while (performance.now() < until) {}
+                    }
                     await wait(ms);
                     check();
                 };
@@ -1049,6 +1055,252 @@ async function middleDrag(b, edge) {
         assert.deepEqual(writes,[],'do not fight native scrolling');
         await client.detach();
         assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
+// Position is measured on the reading line, never at the newest reply.
+// New lines arrive while idle, while dragging, and after touchend.
+async function stayPut(b,edge) {
+    const p=await chat(b,{reverse:true,edge});
+    try {
+        const actual=await p.evaluate(async ()=>{
+            const sc=document.getElementById('sc'), last=document.getElementById('latest');
+            const wait=ms=>new Promise(r=>setTimeout(r,ms));
+            const frame=()=>new Promise(requestAnimationFrame);
+            const setter=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set;
+            const touch=(type,clientY)=>last.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),
+                {touches:clientY==null?[]:[{clientY}]}));
+            const md=last.querySelector('.wrtn-markdown');
+            md.innerHTML=Array.from({length:55},(_,i)=>'<p style="margin:0;height:50px">문단 '+i+'</p>').join('');
+            freeScroll(0);await wait(240);jump();await wait(160);
+            setter.call(sc,sc.scrollTop-530);await wait(220);
+            const line=md.children[38];
+            const top=()=>Math.round(line.getBoundingClientRect().top);
+            const base=top();
+            if (!reader.beginOutput()) throw Error('hold');
+            const stream=document.createElement('div');
+            stream.className='wrtn-markdown';
+            last.before(stream);
+            const grow=()=>stream.insertAdjacentHTML('beforeend','<p style="margin:0;height:18px">아래쪽 새 문장</p>');
+            const errors={};
+            let expected=base;
+            const check=name=>{errors[name]=Math.max(errors[name]||0,Math.abs(top()-expected));};
+            await wait(235);
+            for (let i=0;i<6;++i) {
+                await frame();grow();
+                await new Promise(r=>setTimeout(r,0));check('idlePaint');
+                await wait(65);check('idle');
+            }
+            touch('touchstart',420);
+            for (let i=0;i<7;++i) {
+                touch('touchmove',410-10*i);
+                grow();
+                setter.call(sc,sc.scrollTop+10);expected-=10;
+                await wait(66);check('drag');
+            }
+            for (let i=0;i<6;++i) {
+                grow();await wait(48);check('rest');
+            }
+            touch('touchend');
+            for (let i=0;i<3;++i) {
+                grow();await wait(46);check('release');
+            }
+            await wait(265);check('settle');
+            // While reading, the last item can turn into a short answer.
+            freeScroll(0);jump();await wait(235);
+            reader.beginOutput();
+            const prior=md.lastElementChild;
+            const before=prior.getBoundingClientRect().top;
+            if (before < 0 || before > document.getElementById('igx-live-popup').getBoundingClientRect().top)
+                throw Error('need a visible line at shrink');
+            stream.replaceChildren();
+            await wait(390);
+            errors.shrink=Math.abs(prior.getBoundingClientRect().top-before);
+            for (let i=0;i<24;++i) {
+                grow();
+                await frame();
+            }
+            await wait(180);
+            errors.regrow=Math.abs(prior.getBoundingClientRect().top-before);
+            if (sc.hasAttribute('data-cmu-reading-room')) throw Error('growth must release the temporary space');
+            reader.finishOutput();
+            await wait(200);
+            errors.finished=Math.abs(prior.getBoundingClientRect().top-before);
+            last.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
+            jump();
+            await wait(270);
+            errors.endKey=Math.abs((getComputedStyle(sc).flexDirection==='column-reverse' ? 0 :
+                sc.scrollHeight-sc.clientHeight)-sc.scrollTop);
+            // Android may scroll the final 10px before it delivers touchmove.
+            // An arriving line must not spend the same finger movement twice.
+            freeScroll(0);
+            setter.call(sc,sc.scrollTop-10);await wait(225);
+            reader.beginOutput();
+            const endLine=stream.lastElementChild, endY=endLine.getBoundingClientRect().top;
+            touch('touchstart',420);
+            setter.call(sc,sc.scrollTop+10);
+            await wait(65);
+            touch('touchmove',410);
+            grow();await wait(120);
+            touch('touchend');await wait(265);
+            errors.lateTouch=Math.abs(endLine.getBoundingClientRect().top-endY+10);
+            return errors;
+        });
+        console.log(edge,actual);
+        assert.ok(Object.values(actual).every(n=>n<=1),'keep selected line through streaming');
+        assert.deepEqual(p.errors,[]);
+    } finally {await p.close();}
+}
+
+
+// Crossing the ten-turn limit must not hide the line being read, even
+// briefly. On a reverse scrollport, the next scroll can unfold it again.
+async function foldTest(b, edge) {
+    const p = await page(b);
+    try {
+        await p.evaluate(edge => {
+            const sc = document.getElementById('sc'), list = sc.firstElementChild;
+            if (edge === 'reverse') {
+                sc.style.cssText = 'display:flex;flex-direction:column-reverse';
+                list.style.flexShrink = '0';
+            } else if (edge === 'nested') list.style.overflowY = 'auto';
+            list.replaceChildren();
+            window.addTurnRow = i => list.insertAdjacentHTML('afterbegin',
+                '<div data-message-group-id="' + i + '" style="height:34px">' +
+                '<div class="wrtn-markdown" style="padding:0!important;height:34px">' +
+                '<p style="height:30px;margin:0">대화 ' + i + '</p></div></div>');
+            for (let i = 0; i < 20; i++) addTurnRow(i);
+        }, edge);
+        await run(p, 'm');
+        await p.waitForTimeout(650);
+        await p.evaluate(() => {
+            const sc = document.getElementById('sc');
+            sc.scrollTop = -sc.scrollHeight;
+        });
+        await p.waitForTimeout(320);
+        const result = await p.evaluate(async () => {
+            const sc = document.getElementById('sc');
+            const row = sc.querySelector('[data-message-group-id="1"]');
+            const line = row.querySelector('p'), before = line.getBoundingClientRect().top;
+            const visible = before >= sc.getBoundingClientRect().top && before < sc.getBoundingClientRect().bottom;
+            let folded = false;
+            const watch = new MutationObserver(() => { folded = true; });
+            watch.observe(row, { attributes:true, attributeFilter:['data-cmu-fold'] });
+            window.dataLayer.push({event:'generate_open'});
+            addTurnRow(20);
+            addTurnRow(21);
+            const reply = sc.querySelector('[data-message-group-id="21"] p');
+            for (let i = 0; i < 8; i++) {
+                reply.textContent += ' 답';
+                await new Promise(resolve => setTimeout(resolve, 90));
+            }
+            watch.disconnect();
+            const drift = line.getBoundingClientRect().top - before;
+            const held = sc.hasAttribute('data-cmu-output-hold');
+            window.dataLayer.push({event:'generate_done'});
+            return { visible, folded, drift, held };
+        });
+        console.log(edge, 'fold', result);
+        assert.ok(result.visible && result.held, 'exercise a visible older line during generation');
+        assert.ok(!result.folded && Math.abs(result.drift) < 2, 'keep the visible old turn while a new reply streams');
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
+// Send native touch events to the browser while new paragraphs are still
+// arriving. Keep the same visible line after braking, release and completion.
+async function realLive(b, edge) {
+    const p = await chat(b, {reverse:true,edge});
+    try {
+        const client = await p.context().newCDPSession(p);
+        await p.evaluate(async()=>{
+            const last=document.querySelector('#latest'), wait=ms=>new Promise(r=>setTimeout(r,ms));
+            const md=last.querySelector('.wrtn-markdown');
+            md.innerHTML=Array.from({length:52},(_,i)=>'<p style="height:48px;margin:0">읽는 문장 '+i+'</p>').join('');
+            freeScroll(0);await wait(320);jump();await wait(140);
+            const sc=document.getElementById('sc');
+            sc.scrollTop-=700;await wait(210);
+            const row=document.createElement('div');
+            row.className='markdown-body';
+            window.pos=()=>Math.round(md.children[33].getBoundingClientRect().top);
+            window.base=pos();
+            window.dataLayer.push({event:'generate_open'});
+            last.before(row);
+            window.count=0;
+            window.timer=setInterval(()=>{
+                row.insertAdjacentHTML('beforeend','<p style="margin:0;height:18px">새 글 '+count+++'</p>');
+            },53);
+        });
+        const distance=()=>p.evaluate(()=>base-pos());
+        await p.waitForTimeout(420);
+        const r=[await distance()];
+        for(const y of [435,400,365,330,295,260,225,190]) {
+            await client.send('Input.dispatchTouchEvent',{type:y===435?'touchStart':'touchMove',touchPoints:[{x:138,y}]});
+            await p.waitForTimeout(85);r.push(await distance());
+        }
+        await p.waitForTimeout(235);r.push(await distance());
+        await p.waitForTimeout(325);r.push(await distance());
+        await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await p.waitForTimeout(490);r.push(await distance());
+        await p.evaluate(()=>{clearInterval(timer);window.dataLayer.push({event:'generate_done'})});
+        await p.waitForTimeout(400);r.push(await distance());
+        // The saved position must outlast the post-generation hold.
+        await p.waitForTimeout(3900);r.push(await distance());
+        await p.evaluate(()=>jump());
+        await p.waitForTimeout(350);r.push(await distance());
+        const count=await p.evaluate(()=>window.count);
+        console.log('live-CDP',edge,JSON.stringify(r),count);
+        assert.ok(Math.abs(r[0])<=1 && count>=8,'stream while reading without touching');
+        assert.ok(Math.abs(r[9]-230)<=8,'follow one 245px swipe after Chromium touch slop');
+        for(const n of r.slice(9)) assert.ok(Math.abs(n-r[9])<=1, 'stationary finger, release and completion');
+        await client.detach();
+        assert.deepEqual(p.errors,[]);
+    } finally {await p.close()}
+}
+
+
+// Correcting reverse-list growth fires a scroll event of its own. It must
+// never prolong the wheel gesture or authorize a later site jump.
+async function wheelLive(b, edge) {
+    const p = await chat(b, { reverse: true, edge });
+    try {
+        const result = await p.evaluate(async edge => {
+            const sc = document.getElementById('sc'), row = document.getElementById('latest');
+            const md = row.querySelector('.wrtn-markdown');
+            const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+            const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set;
+            const end = () => edge === 'reverse' ? 0 : sc.scrollHeight - sc.clientHeight;
+            freeScroll(0);
+            native.call(sc, end() - 880);
+            await wait(220);
+            const line = Array.from(sc.querySelectorAll('.wrtn-markdown p')).find(el => {
+                const rect = el.getBoundingClientRect();
+                return rect.top >= 100 && rect.bottom < 350;
+            });
+            if (!line || !reader.beginOutput()) throw Error('Expected a visible line during generation');
+            const top = () => Math.round(line.getBoundingClientRect().top);
+            const start = top();
+            line.dispatchEvent(new WheelEvent('wheel', { deltaY:31, bubbles:true }));
+            native.call(sc, sc.scrollTop + 31);
+            await wait(68);
+            const chosen = top();
+            // Each insertion is inside the inertia grace period. The whole
+            // series outlasts even the longer manual keyboard grace period.
+            for (let i = 0; i < 18; ++i) {
+                md.insertAdjacentHTML('beforeend', '<p style="margin:0;height:18px">새 문장</p>');
+                await wait(55);
+            }
+            const settled = top(), manual = reader.manual();
+            native.call(sc, end());
+            await wait(280);
+            return { start, chosen, settled, manual, after:top() };
+        }, edge);
+        console.log(edge, 'wheel during generation', result);
+        assert.ok(Math.abs(result.start - result.chosen - 31) <= 1, 'apply the real wheel movement');
+        assert.ok(Math.abs(result.chosen - result.settled) <= 1, 'hold the visible line during growth');
+        assert.ok(Math.abs(result.chosen - result.after) <= 1, 'ignore the late native bottom jump');
+        assert.equal(result.manual, false, 'layout corrections must not renew a wheel gesture');
+        assert.deepEqual(p.errors, []);
     } finally { await p.close(); }
 }
 
@@ -1315,6 +1567,10 @@ async function touchReading(b, edge) {
     const b = await browser();
     try {
         for (const edge of ['nested','reverse']) {
+            await stayPut(b, edge);
+            await realLive(b, edge);
+            await wheelLive(b, edge);
+            await foldTest(b, edge);
             await streamDrag(b, edge);
             await middleDrag(b, edge);
             await slowReading(b, edge);
