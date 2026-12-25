@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.148
+// @version      0.5.149
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.149 · 위치 확인을 마친 보류본 별도 보관과 원문 분할 복구 */
 /* 0.5.148 · 기존 정리 보류 복구와 실제 후보별 원문 대조 */
 /* 0.5.147 · 교정본 즉시 표시, 최신 답변 재확인 및 전송 보호 */
 /* 0.5.145 · 첫 전송 보호, 교정 저장 재확인과 USER 대필 설정 분리 */
@@ -872,7 +873,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.148'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.149'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50525,7 +50526,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.148-suite';
+  const SCRIPT_VERSION = '0.5.149-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -58839,7 +58840,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     for(const key of ['memoryCursor','observeCursor','memoryManifest','observeManifest','lastError','lastErrorCode','lastErrorNoAutoRetry','failedKind','retry','status','lastRunAt','reviewRulings']){
       if(Object.prototype.hasOwnProperty.call(generated.unified,key))unified[key]=generated.unified[key];
     }
-    for(const key of ['draft','catchup','partialFailure','batchRecovery','reviewExclusionCount']){
+    for(const key of ['draft','catchup','partialFailure','batchRecovery','reviewExclusionCount','heldReplay']){
       if(Object.prototype.hasOwnProperty.call(generated.unified,key))unified[key]=generated.unified[key];else delete unified[key];
     }
     const out={unified};
@@ -58953,11 +58954,100 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
   }
   function draftFinished(d){return Object.entries(d.goals).every(([kind,target])=>String(d.room.unified[kind+'Cursor']||'')===String(target.messageId));}
   function draftAllowed(room,d){const cfg=settings(room);return cfg.enabled&&Object.keys(d.goals).every(k=>cfg[k+'Enabled']);}
+  // Hand off an exhausted location check to the ordinary short-batch pipeline.
+  // Never promote or re-use the held AI output. The live cursors are the only
+  // authority for what has actually been saved.
+  const HELD_SOURCE_READY=Symbol('held source ready');
+  function replayableHold(d){
+    return d?.kind==='wish-unified-draft'&&d.phase==='review'&&d.reviewHold?.version===3&&
+      d.reviewHold.attempted===true&&!d.room?.unified?.heldReplay&&!d.deferredFailure&&
+      Array.isArray(d.sourceManifest)&&d.sourceManifest.length>0;
+  }
+  function heldSourcePlan(room,d,frame,list){
+    const bad=()=>draftChangedError(['보류된 정리의 원문 범위']);
+    if(!replayableHold(d)||d.id!==draftId(room)||String(d.chatId)!==String(room.chatId)||
+      !sourceStillPresent(d.sourceManifest,frame.stable)||!draftFinished(d))throw bad();
+    const u=room.unified,targets={},plan={memory:false,observe:false,mem:[],obs:[]};
+    for(const [kind,field] of [['memory','mem'],['observe','obs']]){
+      const target=d.goals[kind]?.messageId;
+      const old=d.packets.flatMap(packet=>packet[kind]?packet[field]:[]);
+      if(!target&&!old.length)continue;
+      const start=d.baseRoom.unified[kind+'Cursor']||'',cursor=u[kind+'Cursor']||'';
+      const first=start?turnAt(list,start)+1:0,end=turnAt(list,target);
+      if(!target||!old.length||start&&!first||end<first||list[end]?.key!==target||old.length!==end-first+1)throw bad();
+      // A manifest alone cannot detect inserted turns or a reroll that still
+      // leaves the old reply in the conversation. Check the ordered pairs too.
+      for(let i=0;i<old.length;i++){
+        const next=list[first+i],prior=old[i];
+        if(next.key!==prior.key||next.assistantId!==prior.assistantId||
+          next.userText!==prior.userText||next.assistantText!==prior.assistantText)throw bad();
+      }
+      const pos=cursor===start?first-1:turnAt(list,cursor);
+      if(cursor!==start&&(pos<first||pos>end||list[pos].key!==cursor))throw bad();
+      targets[kind]=target;
+      if(pos===end)continue;
+      plan[kind]=true;plan[field]=list.slice(pos+1,end+1);
+    }
+    if(!plan.memory&&!plan.observe)throw bad();
+    return {targets,plan};
+  }
+  function settleHeldSource(u){
+    const marker=u.heldReplay;
+    if(!marker)return;
+    const more={};
+    for(const [lane,key] of Object.entries(marker.goals))if(u[lane+'Cursor']!==key)more[lane]=key;
+    if(Object.keys(more).length){u.catchup=more;return;}
+    delete u.heldReplay;
+    delete u.catchup;
+    for(const [lane,key] of Object.entries(marker.after))if(key!==u[lane+'Cursor'])(u.catchup||={})[lane]=key;
+  }
+  function heldSourceDue(room){
+    const u=room?.unified,marker=u?.heldReplay;
+    if(!marker||u.userPaused||u.lastError&&!hasPartialFailure(u)||waitingForReview(room)||isManualAiProvider())return false;
+    const cfg=settings(room);
+    return cfg.enabled&&['memory','observe'].some(k=>cfg[k+'Enabled']&&u.partialFailure?.kind!==k&&
+      marker.goals?.[k]&&marker.goals[k]!==u[k+'Cursor']);
+  }
+  function detachHeldSource(u){
+    if(!u.heldReplay)return;
+    for(const k of ['memory','observe'])if(u.catchup?.[k]&&u.catchup[k]===u.heldReplay.goals?.[k])delete u.catchup[k];
+    if(!Object.keys(u.catchup||{}).length)delete u.catchup;
+    delete u.heldReplay;
+  }
+  async function heldSourceBatch(room,frame,list,force){
+    const u=room.unified,marker=u.heldReplay;
+    if(!marker)return null;
+    const archive=await getRuntimeRecord(marker.id);
+    // A corrected reply, inserted turn or reroll invalidates this replay,
+    // including one received during the request. Keep the archive and all
+    // committed positions. The regular history path must re-read the branch.
+    const stale=()=>Object.assign(historyReadChanged(),{staleReplay:marker.id});
+    const verify=(fr,rows)=>{
+      if(state.currentRoom!==room||room.unified!==u||u.heldReplay!==marker)throw historyReadChanged();
+      if(archive?.kind!=='wish-held-source'||archive.chatId!==String(room.chatId)||archive.id!==marker.id)throw stale();
+      let checkedSource;
+      try{checkedSource=heldSourcePlan(room,archive.draft,fr,rows);}
+      catch(error){if(error?.code==='WISH_DRAFT_CHANGED')throw stale();throw error;}
+      if(JSON.stringify(checkedSource.targets)!==JSON.stringify(marker.goals))throw stale();
+      return checkedSource;
+    };
+    const {targets,plan}=verify(frame,list);
+    const cfg=settings(room);
+    for(const [kind,field] of [['memory','mem'],['observe','obs']]){
+      if(!cfg[kind+'Enabled']||!force&&!cfg.enabled||u.partialFailure?.kind===kind&&!force){
+        plan[kind]=false;plan[field]=[];
+      }
+    }
+    // Keep later RP out of the recovery window, including from a lane
+    // which has already reached its own (possibly earlier) target.
+    if(!plan.memory&&!plan.observe)return false;
+    return {...limitLiveBatch(list,plan,{...u,catchup:targets},[],0,Math.min(5,tidyRecoveryWidth(room)||5)),verify};
+  }
   function pendingReviewLocation(d){
     const h=d?.reviewHold;
     // v2 used only a free-form location hint. A v3 checkpoint is written
     // before spending the new indexed check, including on a manual retry.
-    return !!h&&(h.version===1||h.version===2&&typeof h.attempted==='boolean'||h.version===3&&h.attempted===false)&&h.index===d.reviewIndex&&
+    return !!h&&(h.version===1||h.version===2&&typeof h.attempted==='boolean'||h.version===3&&h.attempted===false||replayableHold(d))&&h.index===d.reviewIndex&&
       d.phase==='review'&&Array.isArray(h.issues)&&h.issues.length>0&&h.issues.length<=12;
   }
   function canResumeReviewLocation(room,d){
@@ -58969,7 +59059,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
   }
   function draftSummary(d){
     const processed={memory:0,observe:0};for(const p of d.packets){processed.memory+=p.memory?p.mem.length:0;processed.observe+=p.observe?p.obs.length:0;}
-    return {id:d.id,rev:d.rev,phase:d.phase,...(pendingReviewLocation(d)?{locate:true}:{}),processed,remaining:{memory:Math.max(0,d.total.memory-processed.memory),observe:Math.max(0,d.total.observe-processed.observe)},reviewIndex:d.reviewIndex,totalReviews:d.packets.length};
+    return {id:d.id,rev:d.rev,phase:d.phase,...(pendingReviewLocation(d)?{locate:true}:{}),...(replayableHold(d)?{sourceRetry:true}:{}),processed,remaining:{memory:Math.max(0,d.total.memory-processed.memory),observe:Math.max(0,d.total.observe-processed.observe)},reviewIndex:d.reviewIndex,totalReviews:d.packets.length};
   }
   function draftGoalTotals(d,list){
     const total={memory:0,observe:0};
@@ -58993,6 +59083,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
   function draftStatus(room){
     const u=room.unified||{},d=u.draft;if(!d)return '';
     if(u.userPaused)return '사용자가 정리를 멈췄어요 · 이어서 정리·검증으로 재개';
+    if(u.lastErrorCode==='WISH_DRAFT_REVIEW_HELD'&&d.sourceRetry)return '임시본은 따로 보관하고 마지막으로 저장한 기억부터 원문을 나눠 다시 정리합니다.';
     if(u.lastErrorCode==='WISH_DRAFT_REVIEW_HELD')return d.locate&&canResumeReviewLocation(room)?
       '보류 항목을 원문과 자동 대조할 예정이에요. 기존 기억은 유지됩니다.':'기존 기억과 임시 정리를 보관했어요. 이어서 반영하면 보류된 원문과 실제 항목을 다시 대조합니다.';
     if(u.lastErrorCode==='WISH_DRAFT_CHANGED'||d.restartRequired)return '⚠️ '+(d.blockedBy||'기억·설정')+' 변경 · 임시 정리 다시 시작 필요 · 기존 기억 유지';
@@ -59013,7 +59104,11 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     if(draftResumes.has(room))return draftResumes.get(room);
     const job=(async()=>{
       const d=await readDraft(room);
-      if(!d||room!==state.currentRoom||!room.unified||!automationEnabled(room)||running.has(room.chatId))return false;
+      if(room!==state.currentRoom||!room.unified||!automationEnabled(room)||running.has(room.chatId))return false;
+      if(!d){
+        if(!heldSourceDue(room))return false;
+        checked.delete(room);schedule(room,100);return true;
+      }
       const u=room.unified;
       if(draftRuntimeSelectionRecovered(room,d)){
         u.draft=draftSummary(d);u.lastError='';u.lastErrorCode='';u.retry=null;u.failedKind='';
@@ -59054,7 +59149,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
   async function restartDraft(room){
     if(aiUpdateRunning||memoryImportRunning||localRestoreInProgress())throw Error('진행 중인 작업을 먼저 멈춰 주세요.');
     if(!confirm('임시 정리만 버리고 원문부터 다시 정리할까요? 현재 적용된 기억과 실제 대화는 유지합니다.'))return false;
-    await withRoomExclusive('ai:'+apiChatIdOf(room),async()=>{const d=await readDraft(room);if(d)await writeDraft(room,d,true);delete room.unified.draft;room.unified.lastError='';room.unified.lastErrorCode='';room.unified.lastErrorNoAutoRetry=false;room.unified.retry=null;room.unified.failedKind='';checked.delete(room);await saveRoom(room);});
+    await withRoomExclusive('ai:'+apiChatIdOf(room),async()=>{const d=await readDraft(room);if(d)await writeDraft(room,d,true);detachHeldSource(room.unified);delete room.unified.draft;room.unified.lastError='';room.unified.lastErrorCode='';room.unified.lastErrorNoAutoRetry=false;room.unified.retry=null;room.unified.failedKind='';checked.delete(room);await saveRoom(room);});
     return run(room,'all');
   }
   function createDraft(room,cog,packs,frame,batch){
@@ -59703,6 +59798,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     return changed?{...d,room:{...d.room,threads},reviewIndex:0,reviewSignature:'',reviewRulings:[],resolvedRulings:[],relationshipRejectionReviews:[],phase:'review'}:null;
   }
   async function runDraftCycle(room,cog,frame,list,d,force=''){
+    const wasHeld=room.unified.lastErrorCode==='WISH_DRAFT_REVIEW_HELD';
     if(d.reviewHold&&[d.chatId,d.room?.chatId,d.baseRoom?.chatId].some(id=>String(id)!==String(room.chatId)))throw draftChangedError(['보류된 검증의 대화방']);
     if(room.unified.userPaused)return false;
     const epoch=localRestoreEpoch,replay=ExternalReplay.revision(apiChatIdOf(room)),settingStamp=draftSettingsStamp();
@@ -59912,6 +60008,34 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const locationGroup=heldReviewGroup(d,reviewSignature);
     const locationPaused=()=>room.unified.userPaused||navigator.onLine===false||waitingForReview(room)||
       !force&&(!draftAllowed(room,d)||isManualAiProvider()||WSUITE.host?.automation(room)==='suite');
+    const restartFromSource=async()=>{
+      if(locationPaused()||room.unified.heldReplay||!replayableHold(d))return false;
+      const latest=stableFrame([...(await fetchAllRoomMessages(apiChatIdOf(room)))].reverse());
+      const live=await bridge().snapshotRaw(apiChatIdOf(room));
+      assertBasis(live,latest);
+      if(locationPaused())return false;
+      const {targets}=heldSourcePlan(room,d,latest,turns(latest));
+      const after={};
+      for(const [lane,id] of Object.entries(d.catchupAfter||{})){
+        if(!['memory','observe'].includes(lane)||!id||!d.sourceManifest.some(row=>row.id===id&&row.role==='user'))throw draftChangedError(['이후 정리 목표']);
+        if(id!==targets[lane])after[lane]=id;
+      }
+      const id='wish-held-source:'+room.chatId+':'+d.createdAt+':'+d.rev;
+      const next=copy(room),u=next.unified;
+      delete u.draft;
+      Object.assign(u,{lastError:'',lastErrorCode:'',lastErrorNoAutoRetry:false,failedKind:'',retry:null,
+        status:'보류된 임시본 별도 보관 · 확정 원문부터 다시 정리 중',catchup:{...targets},
+        heldReplay:{id,goals:targets,after}});
+      // One revision-checked transaction: retain the original paid candidate,
+      // remove only the active draft and arm replay. No cursor moves here.
+      const staged={room:next,cog:null,packs:[],memoryChanged:false,draftPromotion:true,
+        draftRecord:{id:d.id,rev:d.rev},heldSourceArchive:{id,kind:'wish-held-source',version:1,chatId:String(room.chatId),at:Date.now(),draft:d}};
+      publicationSources.set(staged,d.packets);
+      assertDraftPublishIdle(room,d.packets);
+      await atomicCommit(room,live,livePacks(),staged);
+      checked.delete(room);
+      return HELD_SOURCE_READY;
+    };
     const independent=!!locationGroup&&(d.reviewHold.attempted||d.reviewHold.independent===true);
     const restoreTargets=issues=>{
       const identified=resolveDraftReviewTargets(reviewedDraft,issues);
@@ -59937,6 +60061,9 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
         assertBasis(cog,frame);await persistDraft(room,restored);
         return runDraftCycle(room,cog,frame,list,restored,force);
       }
+      // Keep the existing explicit split for a multi-packet manual retry.
+      const splitRetry=force==='retry'&&locationGroup.count>1&&!d.reviewHold.tail;
+      if(wasHeld&&!splitRetry&&replayableHold(d)&&!room.unified.heldReplay)return restartFromSource();
       if(d.reviewHold.version===3&&d.reviewHold.attempted&&force!=='retry')throw heldError(issues.length);
       const hold=reviewLocationRecord(d,reviewSignature,locationGroup,issues,true);
       if(d.reviewHold.tail)hold.tail=true;
@@ -59955,7 +60082,10 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       if(recovered){await persistDraft(room,recovered);return runDraftCycle(room,cog,frame,list,recovered,force);}
       d={...d,reviewHold:reviewLocationRecord(d,reviewSignature,locationGroup||group,bound,!!locationGroup)};
       await persistDraft(room,d);
-      if(locationGroup)throw heldError(issues.length);
+      if(locationGroup){
+        if(replayableHold(d)&&!room.unified.heldReplay)return restartFromSource();
+        throw heldError(issues.length);
+      }
       return runDraftCycle(room,cog,frame,list,d,force);
     };
     const expandRepairHistory=async(issues=stateRepair?.issues||[])=>{
@@ -60174,7 +60304,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const latest=stableFrame([...(await fetchAllRoomMessages(apiChatIdOf(room)))].reverse()),liveCog=await bridge().snapshotRaw(apiChatIdOf(room));assertBasis(liveCog,latest);
     if(!sourceStillPresent(d.sourceManifest,latest.stable)){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
     assertDraftPublishIdle(room,d.packets);
-    const finalRoom=copy(candidate.room);delete finalRoom.unified.draft;delete finalRoom.unified.catchup;restoreDraftCatchup(finalRoom.unified,d);delete finalRoom.unified.partialFailure;delete finalRoom.unified.batchRecovery;
+    const finalRoom=copy(candidate.room);delete finalRoom.unified.draft;delete finalRoom.unified.catchup;restoreDraftCatchup(finalRoom.unified,d);settleHeldSource(finalRoom.unified);delete finalRoom.unified.partialFailure;delete finalRoom.unified.batchRecovery;
     Object.assign(finalRoom.unified,{lastError:'',lastErrorCode:'',lastErrorNoAutoRetry:false,failedKind:'',retry:null,status:'원문 대조 '+d.packets.length+'묶음 '+(d.reviewRulings?.length?'완료 · AI 판정 '+d.reviewRulings.length+'건 반영':'통과')+' · '+(d.memoryChanged?(d.observeChanged?'기억·인물':'기억'):'인물')+' 이번 목표 반영 완료',lastRunAt:Date.now()});
     if(d.reviewRulings?.length||d.resolvedRulings?.length){
       const closed=new Set(d.resolvedRulings||[]);
@@ -63263,6 +63393,7 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
         }
         if(staged.relationshipRejectionAudit)tx.objectStore(APP.runtimeStoreName).put(staged.relationshipRejectionAudit);
         if(staged.stateRepairAudit)tx.objectStore(APP.runtimeStoreName).put(staged.stateRepairAudit);
+        if(staged.heldSourceArchive)tx.objectStore(APP.runtimeStoreName).add(staged.heldSourceArchive);
         if(staged.draftReviewExclusionArchive)tx.objectStore(APP.runtimeStoreName).put(staged.draftReviewExclusionArchive);
         for(const archive of staged.trajectoryArchives||[])tx.objectStore(APP.runtimeStoreName).put(archive);
         if(staged.draftRecord)tx.objectStore(APP.runtimeStoreName).delete(staged.draftRecord.id);
@@ -63358,7 +63489,7 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     if(!room||room!==state.currentRoom||WSUITE.host?.automation(room)==='suite'||!automationEnabled(room)||room.unified?.userPaused||navigator.onLine===false||running.has(room.chatId))return;
     // An executing run owns its next timer; external wake events may enqueue.
     const queue=delay=>{if(enqueue)schedule(room,delay);};
-    const u=room.unified,migrated=migrateQueueWaitFailure(u);if(!u?.lastError){if(u?.draft&&draftCanContinue(room)){checked.delete(room);queue(100);}return;}
+    const u=room.unified,migrated=migrateQueueWaitFailure(u);if(!u?.lastError){if(u?.draft?draftCanContinue(room):heldSourceDue(room)){checked.delete(room);queue(100);}return;}
     const savedError={code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true};
     const repairedReference=hasLegacyReferenceError(u)&&settings(room).memoryEnabled;
     if(!repairedReference&&!transientError(savedError))return;
@@ -63415,7 +63546,7 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     const checkingLookup=lookupTimeout&&quietCheck&&running.has(room.chatId);
     const lookupStatus=checkingLookup?'대화를 다시 확인하고 있어요.':(navigator.onLine===false?'인터넷 연결 대기 · ':'')+'API 요청 시간 초과로 대화를 확인하지 못했어요. 기존 기억은 그대로예요.';
     return {lookupTimeout,checkingLookup,historyWaiting:!!u.lastError&&isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true}),temporaryError:!!u.lastError&&temporary,authWaiting,serverWaiting,retryAt,retryCount:Number(r.count)||0,
-      retryStatus:u.draft?draftStatus(room):lookupTimeout?lookupStatus:!on?'자동 정리 꺼짐':referenceRetry&&retryAt?'업데이트 적용 · 밀린 기억 정리 재개 대기':u.lastError?(isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true})?'대화 갱신 감지 · '+(retryAt?seconds+'초 후 최신 기준 확인':'최신 기준 확인 대기'):temporary?(navigator.onLine===false?'인터넷 연결 대기 · 연결되면 재개':authWaiting?'로그인 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'자동 재개 준비')+' · 미처리 대화 유지':serverWaiting?'크랙 서버 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'새 대화 또는 화면 복귀 시 다시 확인'):retryAt?'일시 오류 · '+seconds+'초 후 자동 재시도':'반복 오류 · 새 대화 또는 화면 복귀 시 자동 재개'):hasPartialFailure(u)?(u.partialFailure.kind==='memory'?'기억':'인물')+' 검증 보류 · 다른 묶음은 자동 정리 중':'확인 필요 · 실패 기록을 확인해 주세요.'):'자동 정리 켜짐 · 새 확정 대화 감지 중',
+      retryStatus:u.draft?draftStatus(room):!u.lastError&&heldSourceDue(room)?'보류본 별도 보관 · 원문을 최대 5턴씩 다시 정리합니다.':lookupTimeout?lookupStatus:!on?'자동 정리 꺼짐':referenceRetry&&retryAt?'업데이트 적용 · 밀린 기억 정리 재개 대기':u.lastError?(isHistoryReadChanged({code:u.lastErrorCode,message:u.lastError,noAutoRetry:u.lastErrorNoAutoRetry===true})?'대화 갱신 감지 · '+(retryAt?seconds+'초 후 최신 기준 확인':'최신 기준 확인 대기'):temporary?(navigator.onLine===false?'인터넷 연결 대기 · 연결되면 재개':authWaiting?'로그인 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'자동 재개 준비')+' · 미처리 대화 유지':serverWaiting?'크랙 서버 확인 대기 · '+(retryAt?seconds+'초 후 다시 확인':'새 대화 또는 화면 복귀 시 다시 확인'):retryAt?'일시 오류 · '+seconds+'초 후 자동 재시도':'반복 오류 · 새 대화 또는 화면 복귀 시 자동 재개'):hasPartialFailure(u)?(u.partialFailure.kind==='memory'?'기억':'인물')+' 검증 보류 · 다른 묶음은 자동 정리 중':'확인 필요 · 실패 기록을 확인해 주세요.'):'자동 정리 켜짐 · 새 확정 대화 감지 중',
       lastRunAt:Number(u.lastRunAt)||0};
   }
   const UNIFIED_CHUNK_CHARS=80000,UNIFIED_TIMEOUT_MS=240000;
@@ -63624,7 +63755,16 @@ async function run(room,force='') {
         updateCounts(room,frame);
         if(!force&&!retrying&&!locating&&u.lastError&&!hasPartialFailure(u))return false;
         if(room.relationshipBaseline?.manifest?.length&&!sourceStillPresent(room.relationshipBaseline.manifest,frame.messages))throw sourceError('관계 재구축에 사용한 원문이 수정·삭제되었습니다. 관계만 재구축에서 최신 분기를 확인해 주세요.','관계 재구축',room.relationshipBaseline.manifest,frame,frame.messages,history.wishRead);
-        if(savedDraft){const flags=u.draft?.restartRequired?{restartRequired:true,blockedBy:u.draft.blockedBy}:{};u.draft={...draftSummary(savedDraft),...flags};jobKind='all';return await runDraftCycle(room,cog,frame,list,savedDraft,force);}
+        if(savedDraft){
+          const flags=u.draft?.restartRequired?{restartRequired:true,blockedBy:u.draft.blockedBy}:{};
+          u.draft={...draftSummary(savedDraft),...flags};jobKind='all';
+          const result=await runDraftCycle(room,cog,frame,list,savedDraft,force);
+          if(result!==HELD_SOURCE_READY)return result;
+          if(state.currentRoom!==room||room.unified!==u||!u.heldReplay)return false;
+        }
+        const recovery=u.heldReplay?await heldSourceBatch(room,frame,list,force):null;
+        if(recovery===false||recovery&&(state.currentRoom!==room||epoch!==localRestoreEpoch||ExternalReplay.changed(apiChatIdOf(room),replayEpoch)||
+          u.userPaused||navigator.onLine===false||waitingForReview(room)))return false;
         const unconfirmed=turns({stable:frame.messages.slice(0,frame.messages.length-frame.stable.length)});
         let p=plan(list,{...u,settings:settings(room)},force==='retry'?(u.failedKind||''):force,unconfirmed);
         p=resumeBatchPlan(p,{...u,settings:settings(room)},force);
@@ -63632,6 +63772,7 @@ async function run(room,force='') {
         // A retry must honor switches changed since the failed request.
         if(!force){const cfg=settings(room);p.memory=p.memory&&cfg.enabled&&cfg.memoryEnabled;p.observe=p.observe&&cfg.enabled&&cfg.observeEnabled;}
         if(!force&&hasPartialFailure(u)&&!(retrying&&legacyReference&&p.memory))p[u.partialFailure.kind]=false;
+        if(recovery)p=recovery.plan;
         counts.set(room,{memory:p.mem.length,observe:p.obs.length});
         if(!force&&!retrying&&u.lastError&&!hasPartialFailure(u))return false;
         for(const [target,manifest] of [['기억 memory',u.memoryManifest],['인물 observe',u.observeManifest]])if(manifest?.length&&!sourceStillPresent(manifest,frame.messages))throw sourceError('기존 정리에 사용한 원문이 바뀌었습니다. 분기와 시작점을 확인해 주세요.',target,manifest,frame,frame.messages,history.wishRead);
@@ -63682,7 +63823,7 @@ async function run(room,force='') {
           }
           return false;
         }
-        const fullPlan=p,batch=limitLiveBatch(list,p,u,unconfirmed,0,tidyRecoveryWidth(room)),needsDraft=p.memory&&(p.mem.length>16||batch.plan.mem.length<p.mem.length)||p.observe&&(p.obs.length>16||batch.plan.obs.length<p.obs.length);p=batch.plan;
+        const fullPlan=p,batch=recovery||limitLiveBatch(list,p,u,unconfirmed,0,tidyRecoveryWidth(room)),needsDraft=p.memory&&(p.mem.length>16||batch.plan.mem.length<p.mem.length)||p.observe&&(p.obs.length>16||batch.plan.obs.length<p.obs.length);p=batch.plan;
         // 기억 묶음이 자료를 갱신하기 전에 방별 canonical 자동팩을 준비한다.
         // 이 과정에서 같은 방의 옛 임의-ID 자동팩도 삭제 없이 한 번 안전 병합된다.
         if(p.memory||needsDraft&&batch.targets.memory)await ensureAutoLorePack(room);
@@ -63696,8 +63837,11 @@ async function run(room,force='') {
         WishMemorySafety.wire(requestSystem,req.prompt);
         const aiSettings=loadAiSettings();if(!isAiProviderReady(aiSettings))throw Error('보조 AI 연결 설정이 필요합니다.');
         const batchLabel=[p.memory?'기억 '+p.mem.length+'턴':'',p.observe?'인물 '+p.obs.length+'턴':''].filter(Boolean).join(' · ');
-        quietCheck=false;unifiedStage=(p.memory&&p.observe?'기억·인물 통합 정리':p.memory?'기억 정리':'인물 정리')+' 요청 중 · 이번 묶음 '+batchLabel;active.add(room.chatId);renderModalIfIdle();
-        if(force)notify('순차 정리 · 이번 묶음 '+batchLabel,'success',3000);
+        quietCheck=false;
+        unifiedStage=recovery?'보류본 별도 보관 · 원문 다시 정리 중 · '+batchLabel:
+          (p.memory&&p.observe?'기억·인물 통합 정리':p.memory?'기억 정리':'인물 정리')+' 요청 중 · 이번 묶음 '+batchLabel;
+        active.add(room.chatId);renderModalIfIdle();
+        if(force)notify((recovery?'보류본 보관 · 원문 다시 정리 · ':'순차 정리 · ')+batchLabel,'success',3000);
         // JSON MIME + explicit contract avoids schema-rejection fallback making a second call.
         if(req.stateDelta)await WishEconomy.backup(room);
         const {result,data}=await callTidyBatch(room,p,aiSettings,requestSystem,req,{operationLabel:unifiedStage});
@@ -63728,9 +63872,9 @@ async function run(room,force='') {
         }
         const trajectoryOverflow=trajectoryOverflowFrom(stageError,staged);
         paidLiveCandidate={cog,packs,frame,batch,request:req,data:paidCandidate,repairAttempts:paidRepairs,repairByKind:paidRepairByKind,rejections:paidRejections,epoch,signature,settingsAtStart,guideStampAtStart};
-        if(!trajectoryOverflow){staged.liveTidyPromotion=true;staged.room.unified.retry=null;checkpointLiveBatch(staged,batch);}
+        if(!trajectoryOverflow){staged.liveTidyPromotion=true;staged.room.unified.retry=null;checkpointLiveBatch(staged,batch);settleHeldSource(staged.room.unified);}
         let sourceRecheck;
-        try{sourceRecheck=await recheckCleanupSource(room,frame,list,p,mutationMark,!!trajectoryOverflow);}
+        try{sourceRecheck=await recheckCleanupSource(room,frame,list,p,mutationMark,!!trajectoryOverflow||!!recovery);}
         catch(error){
           // Keep a paid answer when only the post-answer server read failed.
           // The existing draft path rechecks source/basis before any publication.
@@ -63748,6 +63892,7 @@ async function run(room,force='') {
         }
         const {latestHistory,latest,manifest,checkManifest}=sourceRecheck;
         if(ExternalReplay.changed(apiChatIdOf(room),replayEpoch))return false;
+        if(recovery)recovery.verify(latest,turns(latest));
         if(!sourceStillPresent(checkManifest,latest.stable))throw Object.assign(sourceError('요청 중 기준 대화가 수정·삭제되었습니다. 결과를 적용하지 않았습니다.','요청 중 재확인',manifest,latest,latest.stable,{path:'전체',host:String(latestHistory.wishReadHost||''),ageMs:0}),{wishEditedSource:{manifest,frame:latest}});
         const liveCog=await bridge().snapshotRaw(apiChatIdOf(room));
         if(state.currentRoom!==room)throw Error('정리 중 다른 방으로 이동하여 결과 적용을 보류했습니다. 원래 방에서 다시 확인해 주세요.');
@@ -63765,6 +63910,10 @@ async function run(room,force='') {
         }
         if(staged.completed.memory){const savedManifest=batchManifest(frame.stable,p.mem);staged.room.unified.memoryManifest=savedManifest;staged.room.aiSourceManifests={currentState:savedManifest,logSummary:savedManifest};}
         if(staged.completed.observe){const savedManifest=batchManifest(frame.stable,p.obs);staged.room.unified.observeManifest=savedManifest;staged.cog.sourceManifest=savedManifest;}
+        if(recovery){
+          if(u.userPaused||navigator.onLine===false||waitingForReview(room))return false;
+          staged.room.unified.status+=(staged.room.unified.heldReplay?' · 보류본 보관 후 원문 복구 중':' · 원문 복구 완료');
+        }
         const savedLabel=[staged.completed.memory?'기억 '+p.mem.length+'턴':'',staged.completed.observe?'인물 '+p.obs.length+'턴':''].filter(Boolean).join(' · ');
         const leftMemory=draftRemainingTurns(latest,staged.room.unified.memoryCursor),leftObserve=draftRemainingTurns(latest,staged.room.unified.observeCursor);
         staged.room.unified.status+=' · 이번 저장 '+savedLabel+' · 남은 기억 '+leftMemory+'턴·인물 '+leftObserve+'턴';
@@ -63794,6 +63943,10 @@ async function run(room,force='') {
         return true;
       }catch(e){
         if(state.currentRoom!==room)return false;
+        if(e?.staleReplay&&room.unified?.heldReplay?.id===e.staleReplay&&!room.unified.draft&&
+          !localRestoreInProgress()&&!ExternalReplay.changed(apiChatIdOf(room),replayEpoch)){
+          detachHeldSource(room.unified);checked.delete(room);WishHistory.invalidate(apiChatIdOf(room));
+        }
         await retainDeferredLiveCandidate(room,e,paidLiveCandidate,replayEpoch);
         if(e?.wishEditedSource){try{if(await offerEditedSourceRerun(room,force,e.wishEditedSource))return false;}catch(rerunError){e=rerunError;}}
         if(state.currentRoom!==room)return false;
@@ -63833,7 +63986,13 @@ async function run(room,force='') {
         const prior=timers.get(room.chatId);if(prior)clearTimeout(prior.timer);
         const entry={due:Date.now()+1000,timer:setTimeout(()=>{if(timers.get(room.chatId)!==entry)return;timers.delete(room.chatId);if(state.currentRoom===room&&state.routeEpoch===rerun.route&&localRestoreEpoch===rerun.epoch&&location.pathname===rerun.path)void run(room,rerun.force).catch(e=>notify(e.message,'error',7000));},1000)};timers.set(room.chatId,entry);
       }
-      if(!rerun&&!cancelledByUser&&state.currentRoom===room&&!waitingForReview(room)&&automationEnabled(room)&&(!room.unified?.lastError||hasPartialFailure(room.unified))){const n=counts.get(room)||{},cfg=settings(room),blocked=hasPartialFailure(room.unified)?room.unified.partialFailure.kind:'';if(room.unified?.draft?draftCanContinue(room):(blocked!=='memory'&&cfg.memoryEnabled&&(n.memory>=cfg.memoryEvery||n.memory>0&&hasCatchup(room.unified,'memory'))||blocked!=='observe'&&cfg.observeEnabled&&(n.observe>=cfg.observeEvery||n.observe>0&&hasCatchup(room.unified,'observe')))){checked.delete(room);schedule(room,room.unified?.draft?100:1200);}}
+      if(!rerun&&!cancelledByUser&&state.currentRoom===room&&!waitingForReview(room)&&automationEnabled(room)&&(!room.unified?.lastError||hasPartialFailure(room.unified))){
+        const u=room.unified,n=counts.get(room)||{},cfg=settings(room),blocked=hasPartialFailure(u)?u.partialFailure.kind:'';
+        const due=k=>blocked!==k&&cfg[k+'Enabled']&&(n[k]>=cfg[k+'Every']||n[k]>0&&hasCatchup(u,k));
+        if(u?.draft?draftCanContinue(room):u?.heldReplay?heldSourceDue(room):due('memory')||due('observe')){
+          checked.delete(room);schedule(room,u?.draft?100:1200);
+        }
+      }
     }
   }
   async function baseline(room) {
@@ -63884,7 +64043,7 @@ function view(room) {
   }
   function rebaseAfterImport(room,anchor,manifest=[]) {
     room.unified={...room.unified,version:VERSION,settings:settings(room),memoryCursor:String(anchor||''),observeCursor:String(anchor||''),memoryManifest:copy(manifest),observeManifest:copy(manifest),lastError:'',lastErrorCode:'',lastErrorNoAutoRetry:false,failedKind:'',retry:null,status:'가져온 기록으로 시작점 설정됨'};
-    delete room.unified.catchup;delete room.unified.partialFailure;delete room.unified.batchRecovery;
+    delete room.unified.catchup;delete room.unified.partialFailure;delete room.unified.batchRecovery;delete room.unified.heldReplay;
     counts.delete(room);checked.delete(room);observed.delete(room);
   }
   async function saveSettings(room,values,{quiet=false}={}) {

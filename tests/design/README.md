@@ -10,6 +10,7 @@ node tests/design/matrix.cjs
 node tests/design/behavior.cjs
 node tests/design/wish-notices.cjs
 node tests/design/wish-recovery.cjs
+node tests/design/wish-held-source.cjs
 node tests/design/mobile-review.cjs
 node tests/design/mobile-user-note.cjs
 NOTE_MIX=1 node tests/design/mobile-user-note.cjs
@@ -57,6 +58,8 @@ node --test tests/design/review.cjs
 ```
 
 Chromium을 이미 설치했다면 환경 변수 `AD_CHROME`에 실행 파일의 절대 경로를 지정해도 된다. 제공된 시험 결과는 Node.js 24와 Chromium 138 환경에서 얻었다.
+
+`wish-held-source.cjs`는 0.5.148의 위치 확인을 마친 보류 1건과 이후 대화 10턴을 재현한다. 사이트와 AI 통신은 모의 처리하며 Chromium의 실제 IndexedDB에서 기존 임시본의 별도 보관, 저장 중단 시 원상 유지, 기억·인물 처리 위치와 뒤에 쌓인 대화의 순서를 확인한다. 자동 재개 예약, 연속 클릭, 중간 실패 뒤 재시도, 원문 변경·삽입과 일시정지, 항목을 끈 경우, 새 보류도 검사한다.
 
 `wish-recovery.cjs`는 0.5.140의 보류, 0.5.146·147에서 위치 확인을 소진한 보류와 새 보류를 가상 방에서 재현한다. 실제 정리 진입점, 검증, 항목 복원, 반영 직전 결과를 확인한다. 외부 AI 응답, 대화 읽기와 최종 반영은 모의 처리한다. 두 작업이 같은 임시 정리를 동시에 여는 시험에는 Chromium의 실제 IndexedDB를 사용한다. 같은 문구가 여러 곳에 있을 때의 보호, 원문 변경, 날짜 선택값 보존, 재접속과 일시정지 시 중복 호출 방지도 검사한다. 기억 10턴과 인물 5턴이 묶인 경우, 앞부분만 검증된 뒤 재개하는 경우, 잘못된 항목 번호와 다른 영역의 인용, 대기열 거절도 확인한다.
 
