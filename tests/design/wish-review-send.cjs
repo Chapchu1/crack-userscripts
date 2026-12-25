@@ -41,7 +41,8 @@ async function setup(p,mode){
         result=hit||{};
       }else if(method==='GET'&&(hit||path==='')){
         let content=answer.content;
-        const newer=mode==='new-head'&&mock.phase==='send'&&!hit&&limit===20;
+        const newer=mock.phase==='send'&&!hit&&(mode==='new-head'&&limit===20||
+          mode==='lag-head'&&mock.staleDetail&&limit===50);
         if(content===corrected){
           // The verification can see a newer small window than the ordinary
           // 50-row list. Two identical reads of the old list are still stale.
@@ -49,6 +50,14 @@ async function setup(p,mode){
           if(['unverified','other-room','reroll'].includes(mode)||mode==='late'&&mock.phase==='review')content=original;
           if(mock.phase==='send'){
             if(mode==='rollback')content=original;
+            if(['lag','lag-head','lag-armed'].includes(mode)){
+              if(mode==='lag-armed'&&!hit&&limit===50&&!mock.staleDetail)content=original;
+              if(hit===answer&&!mock.staleDetail){mock.staleDetail=true;content=original;}
+            }
+            if(mode==='draft-conflict'){
+              content=original;
+              if(hit===answer)document.querySelector('#compose textarea').value='새로 입력한 내용';
+            }
             if(mode==='conflict'&&hit===answer)content='다른 사람이 고쳤다.';
             if(mode==='conflict'&&!hit)content=original;
           }
@@ -78,7 +87,7 @@ async function setup(p,mode){
     .replace('WSUITE.coreRefiner=',
       'window.review={normalizeMessage,normalizeReviewResult,showCorrectionConfirm,chatStateKey};$&'));
   await p.waitForFunction(()=>rp.state.routeReady);
-  const armed=['current','cache','rollback','new-head'].includes(mode);
+  const armed=['current','cache','lag-armed','rollback','new-head'].includes(mode);
   await p.evaluate(async({armed,priorCard,currentCard})=>{
     const {L,armInjection,close}=sendTest;
     close();
@@ -151,18 +160,24 @@ async function check(mode){
       return {sent:mock.sent,reads:mock.reads,writes:mock.writes,draft:document.querySelector('#compose textarea').value};
     },{frame,rid,reroll,draft});
     assert.deepEqual(state.writes.filter(w=>w.id===id),[{id,message:corrected,phase:'review'}]);
-    const blocked=['rollback','unverified','conflict','reroll','new-head'].includes(mode);
+    const blocked=['lag-head','draft-conflict','rollback','unverified','conflict','reroll','new-head'].includes(mode);
     if(blocked){
       assert.equal(state.sent.length,0,'never dispatch from unconfirmed or conflicting history');
-      assert.equal(state.draft,draft,'recover the unsent text');
+      assert.equal(state.draft,mode==='draft-conflict'?'새로 입력한 내용':draft,'recover unsent text without overwriting new input');
     }else{
       assert.deepEqual(state.sent.map(s=>s.frame),[frame]);
-      if(['current','cache'].includes(mode)){
+      if(['current','cache','lag-armed'].includes(mode)){
         assert(state.sent[0].carrier.includes(currentCard),'the new scene must select the corrected supplement');
         assert(!state.sent[0].carrier.includes(priorCard));
         assert.equal(state.writes.filter(w=>w.phase==='send').length,1,'one supplement update');
       }
     }
+    if(['lag','lag-armed'].includes(mode)){
+      const sentReads=state.reads.filter(r=>r.phase==='send'&&r.limit==='detail');
+      assert(sentReads.some(r=>r.content===original)&&sentReads.some(r=>r.content===corrected),'fresh proof after stale detail');
+      assert(sentReads.length<=4,'bounded verification');
+    }
+    if(mode==='lag-head')assert(state.reads.some(r=>r.newer),'new head detected on recheck');
     if(mode==='cache'){
       assert(state.reads.some(r=>r.limit===50&&r.content===original));
       assert(state.reads.some(r=>r.phase==='send'&&r.content===corrected),'reconfirm the correction for this send');
@@ -182,6 +197,6 @@ async function check(mode){
   }finally{await p.close();}
 }
 
-for(const mode of ['current','cache','rollback','unverified','conflict','other-room','in-flight','reroll','late','new-head']){
+for(const mode of ['lag','lag-armed','lag-head','draft-conflict','current','cache','rollback','unverified','conflict','other-room','in-flight','reroll','late','new-head']){
   test('next send after response correction · '+mode,()=>check(mode));
 }

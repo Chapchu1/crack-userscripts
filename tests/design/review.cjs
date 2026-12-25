@@ -235,7 +235,8 @@ function correctionBook(){
  const room={chatId:'c',pending:{},wishSuite:{sceneText:'stale'}};
  const ctx={
    location:{pathname:'/characters/x/chats/c'},state:{currentRoom:room,nameSceneByChatId:new Map()},
-   owner:'one',branch:'',localRestoreEpoch:0,
+   owner:'one',branch:'',localRestoreEpoch:0,sleep:async()=>{},
+   fetchAllRoomMessages:async()=>[...ctx.full].reverse(),
    getRoomScopeKey:id=>id,getChatIdFromPath:()=>room.chatId,apiChatIdOf:r=>r.chatId,
    messageRoleOf:m=>m.role,messageIdOf:m=>m.id,messageTextOf:m=>m.content,
    normalizeLineBreaks:s=>s.replace(/\r\n/g,'\n'),stripOurContextBlock:text=>({text,found:false}),
@@ -273,6 +274,33 @@ test('read guard keeps correction chains and original server suffixes',async()=>
  }
  c.detail=c.row('before');c.list=[c.detail];
  await assert.rejects(c.guard.reconcile('c',c.list,{dispatch:true}),{code:'WISH_CORRECTION_PENDING'});
+});
+test('an older corrected answer just past 50 rows with system notices stays verifiable',async()=>{
+ const c=correctionBook();
+ const recent=Array.from({length:48},(_,i)=>c.row('scene '+i,{id:'m'+i,role:i%2?'user':'assistant'}));
+ c.list=[c.row('notice',{role:'system',id:'sys'}),...recent,c.row('notice',{role:'system',id:'sys2'})];
+ c.full=[...c.list,c.detail];
+ assert.equal(await c.guard.reconcile('c',c.list,{dispatch:true}),c.list);
+ c.detail=c.row('before');
+ let retries=0;
+ c.sleep=async()=>{c.detail=c.row('after');retries++;};
+ assert.deepEqual(await c.guard.reconcile('c',c.list,{dispatch:true}),c.list);
+ assert.equal(retries,1);
+ c.full[1]={...c.full[1],id:'different'};
+ await assert.rejects(c.guard.reconcile('c',c.list,{dispatch:true}),{code:'WISH_CORRECTION_PENDING'});
+});
+test('correction read retry is bounded and cannot cross accounts or edits',async()=>{
+ const c=correctionBook();
+ c.list=[c.row('before')];
+ let waits=0;
+ c.sleep=async()=>{waits++;};
+ await assert.rejects(c.guard.reconcile('c',c.list,{dispatch:true}),{code:'WISH_CORRECTION_PENDING'});
+ assert.equal(waits,2);
+ c.sleep=async()=>{c.owner='other';};
+ await assert.rejects(c.guard.reconcile('c',c.list,{latest:true}),{code:'WISH_CORRECTION_PENDING'});
+ c.owner='one';
+ c.sleep=async()=>c.saved('after','newer');
+ await assert.rejects(c.guard.reconcile('c',c.list,{latest:true}),{code:'WISH_CORRECTION_PENDING'});
 });
 test('read guard rejects a changed account, fork, parent or duplicate source',async()=>{
  const c=correctionBook(),t=await c.guard.ticket('c');
