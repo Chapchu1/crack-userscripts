@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.35
+// @version      4.18.36
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.35' || page.__CMU_41835_BOOT_PENDING__) return;
-    page.__CMU_41835_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.36' || page.__CMU_41836_BOOT_PENDING__) return;
+    page.__CMU_41836_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.35';
+    const VERSION = '4.18.36';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -26022,22 +26022,47 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const panels = CMU_ROOM_PANEL_SELECTOR + ',aside,[data-vaul-drawer],[data-testid*="sidebar"],.bg-sidebar,[role="dialog"],[class*="drawer" i]';
         const ignore = '[data-message-group-id],.wrtn-markdown,.markdown-body,textarea,[contenteditable],[data-cmu-addon-ui],#cmu-settings-panel,#wish-rp-root,#rpcm-overlay,.m3-ui';
         const owners = new WeakMap(), seen = new Map();
-        let timer = 0, popup = null, pending = null, current = '';
+        const origin = 'https://crack-api.wrtn.ai';
+        const interval = 120000, resumeGap = 30000;
+        let timer = 0, popup = null, current = null, suspended = false;
         const watch = new MutationObserver(schedule);
         function work() {
-            if (!shouldRun() || settings.enabled === false) return '';
-            const m = location.pathname.match(/^\/(stories|characters)\/([\w-]+)\/(episodes|chats?)\/[^/]+/);
-            return m ? m[1] + ':' + m[2] : '';
+            if (!shouldRun() || suspended || settings.enabled === false) return '';
+            const m = location.pathname.match(/^\/(stories|characters)\/([\w-]+)\/(episodes|chats?)\/[\w-]+(?:\/|$)/);
+            return m && (m[1] === 'stories') === (m[3] === 'episodes') ? m[1] + ':' + m[2] : '';
         }
         function revision(value) {
-            const m = /^(?:v\s*)?([1-9]\d{0,8})$/i.exec(String(value ?? '').trim());
+            if (!['number','string'].includes(typeof value)) return 0;
+            const m = /^(?:v\s*)?([1-9]\d{0,8})$/i.exec(String(value).trim());
             return m ? Number(m[1]) : 0;
         }
+        // Snapshot IDs identify an edition. Their order and V numbers cannot be inferred.
+        const tag = value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value) ? value : '';
+        const active = s => !!s && current === s && s.id === work() && s.room === getChatId();
         function close() { popup?.remove(); popup = null; }
         function reset() {
             clearTimeout(timer); timer = 0;
             watch.disconnect(); close();
-            pending = null; current = '';
+            if (current) {
+                clearTimeout(current.wake);
+                current.controller?.abort();
+                current = null;
+            }
+        }
+        function session() {
+            if (active(current)) return current;
+            reset();
+            const id = work(), room = getChatId();
+            if (!id || !room) return null;
+            const [kind, code] = id.split(':');
+            const story = kind === 'stories';
+            return current = {
+                id, room, code, story, detail: '/crack-api/' + kind + '/' + code,
+                chat: '/crack-gen/' + (story ? 'v3/chats/' : 'character-chats/') + encodeURIComponent(room),
+                menu: 0, applied: null, latest: 0, serial: 0, snapshotSerial: 0, roomSerial: 0,
+                wake: 0, checked: 0, started: 0, failures: 0, busy: false,
+                emptyDetail: false, readRoom: false, roomLatest: false
+            };
         }
         function show(from, to) {
             close();
@@ -26046,26 +26071,73 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             el.setAttribute('data-cmu-addon-ui','');
             el.setAttribute('role','status');
             el.setAttribute('aria-live','polite');
-            el.innerHTML = '<div><strong>작품 업데이트가 있습니다.</strong><div>V' + from +
-                ' → V' + to + ' · 방 설정에서 확인하세요.</div></div><button type="button">확인</button>';
+            const numeric = from && to;
+            const title = numeric ? '작품 업데이트가 있습니다.' : '작품 버전을 확인해 주세요.';
+            const text = numeric ? 'V' + from + ' → V' + to : '공개된 작품과 이 방의 버전이 달라요';
+            el.innerHTML = '<div><strong>' + title + '</strong><div>' + text +
+                ' · 방 설정에서 확인하세요.</div></div><button type="button">확인</button>';
             const ok = el.querySelector('button');
             ok.addEventListener('mousedown', e => e.preventDefault());
             ok.addEventListener('click', close);
             document.body.appendChild(el);
             popup = el;
         }
-        function observe(id, version) {
-            if (!id || !version || id !== work()) return;
-            if (document.hidden || !document.body) {
-                if (!pending || pending.id !== id || pending.version < version) pending = {id,version};
-                return;
+        function watermark(s) {
+            const key = 'cmu:work-update:v1:' + s.id;
+            const ref = 'cmu:work-edition:v1:' + s.id;
+            const last = seen.get(s.id);
+            let saved;
+            try { saved = JSON.parse(readLS(ref)); } catch (_) {}
+            const number = Math.max(last?.number || 0,revision(readLS(key)));
+            const memo = (last?.local ? last : saved) || last;
+            return { key, ref, number, snapshot:tag(memo?.snapshot), notified:!!memo?.notified,
+                pending:!!memo?.pending, unpaired:number > 0 && memo?.unpaired === number ? number : 0 };
+        }
+        function report(s) {
+            if (!active(s) || document.hidden || !document.body) return;
+            const old = watermark(s);
+            const latest = s.latest || 0, snapshot = s.snapshot || '';
+            const applied = s.applied?.number || s.menu;
+            const number = Math.max(latest, s.menu);
+            const different = snapshot && s.applied?.snapshot && snapshot !== s.applied.snapshot;
+            const changed = !!snapshot && snapshot !== old.snapshot;
+            let notified = changed ? false : old.notified;
+            let pending = old.pending;
+            // A first public value can precede a room read by a whole page
+            // reload. Keep this provisional baseline until the pair arrives.
+            const joining = !!latest && old.unpaired === latest && number === latest;
+            let unpaired = number > old.number ? 0 : old.unpaired;
+            if (!old.number && latest && !s.applied && !s.menu) unpaired = latest;
+            if (joining && (s.applied || s.menu)) unpaired = 0;
+            const from = joining || !old.number ? applied : old.number;
+            if ((number > old.number || joining) && from && from < number) {
+                if (!pending || changed) show(from,number);
+                // A second response may supply the same edition's missing ID.
+                // With detail before room, the first ID is already stored
+                // when both revision numbers finally become available.
+                s.awaitingTag = !changed && !(joining && snapshot);
+                notified = true;
+            } else if (changed && s.awaitingTag) {
+                notified = true;
+                s.awaitingTag = false;
+            } else if (different && !notified && (!latest || (!applied && (!old.number || joining)))) {
+                // Opaque IDs can prove a difference but cannot establish order.
+                show(0,0);
+                notified = true;
+                pending = !latest;
             }
-            const key = 'cmu:work-update:v1:' + id;
-            const old = Math.max(seen.get(id) || 0, revision(readLS(key)));
-            seen.set(id, Math.max(old, version));
-            if (version <= old) return;
-            try { localStorage.setItem(key, String(version)); } catch (_) { /* Keep the tab's watermark. */ }
-            if (old) show(old, version);
+            // If a snapshot notice preceded the first numeric baseline, only
+            // the matching menu update may be silent, never the next revision.
+            if (number > old.number && (!different || latest || old.pending)) pending = false;
+            const updated = {number:Math.max(old.number,number),snapshot:snapshot || old.snapshot,
+                pending,notified,unpaired};
+            if (updated.number === old.number && !changed && pending === old.pending &&
+                notified === old.notified && unpaired === old.unpaired) return;
+            seen.set(s.id,updated);
+            try {
+                if (number > old.number) localStorage.setItem(old.key,String(number));
+                localStorage.setItem(old.ref,JSON.stringify(updated));
+            } catch (_) { updated.local = true; }
         }
         function panelVersion(label) {
             // Only the immediately associated version row. Other work
@@ -26086,12 +26158,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function scan() {
             timer = 0;
             watch.disconnect();
-            const id = work();
-            if (!id || !document.body) return reset();
-            if (current && current !== id) close();
-            current = id;
-            if (document.hidden) return;
-            if (pending) { const next = pending; pending = null; observe(next.id,next.version); }
+            const s = session();
+            if (!s || !document.body || document.hidden) return;
+            const id = s.id;
             const values = new Set();
             for (const panel of document.querySelectorAll(panels)) {
                 if (panel.closest(ignore) || panel.querySelector('[data-message-group-id]')) continue;
@@ -26111,36 +26180,131 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     values.add(v);
                 }
             }
-            if (values.size === 1) observe(id, values.values().next().value);
+            if (values.size === 1) s.menu = Math.max(s.menu,values.values().next().value);
+            report(s);
         }
         function schedule() {
-            if (!timer && !document.hidden && work()) timer = setTimeout(scan, 100);
+            const s = session();
+            if (!s || document.hidden) return;
+            if (!timer) timer = setTimeout(scan,100);
+            if (!s.wake && !s.busy) arm(s,850);
         }
-        // A mounted menu is not required when a normal site request
-        // already supplies an explicit latest version of the same work.
+        // Observing the native requests often avoids another read. Only the
+        // public work itself can supply a top-level version, never a room.
         function request(method,url) {
-            if (String(method).toUpperCase() !== 'GET' || !String(url).includes('/crack-gen/')) return null;
-            const id = work(), room = getChatId();
-            if (!id || !room) return null;
+            if (String(method).toUpperCase() !== 'GET' || !/\/crack-(?:gen|api)\//.test(url)) return null;
             try {
                 const u = new URL(url,location.href);
-                const type = id.startsWith('stories:') ? 'v3/chats/' : 'character-chats/';
-                if (u.origin === 'https://crack-api.wrtn.ai' && u.pathname === '/crack-gen/' + type + room)
-                    return { id, room };
+                if (u.origin !== origin) return null;
+                const s = session();
+                if (!s) return null;
+                const detail = u.pathname === s.detail && !u.search;
+                if (detail || u.pathname === s.chat) return {s,detail,order:++s.serial};
             } catch (_) {}
             return null;
         }
         function response(meta,json) {
-            if (!meta || meta.room !== getChatId() || meta.id !== work() || json?.success === false ||
-                (json?.result && json.result !== 'SUCCESS') || json?.data?._id !== meta.room) return;
-            const info = meta.id.startsWith('stories:') ? json.data.story : json.data.character;
-            if (info?._id !== meta.id.split(':')[1]) return;
-            observe(meta.id,revision(info.latestVersion));
+            const {s, detail, order} = meta;
+            if (!active(s) || json?.success === false || (json?.result !== undefined && json.result !== 'SUCCESS')) return false;
+            const data = json?.data;
+            if (!detail && data?._id !== s.room) return false;
+            const info = detail ? data : (s.story ? data.story : data.character);
+            if (info?._id !== s.code) return false;
+            const snapshot = tag(info.snapshotId);
+            const number = revision(info.version);
+            const latest = revision(info.latestVersion);
+            if (!detail && order > s.roomSerial && (number || snapshot)) {
+                s.roomSerial = order;
+                s.applied = {number,snapshot};
+            }
+            const published = latest || (detail ? number : 0);
+            const edition = tag(info.latestSnapshotId) || (detail ? snapshot : '');
+            // Numeric revisions can only rise. Opaque IDs instead follow
+            // request order, independent of responses carrying only a number.
+            const recent = !published || published >= s.latest;
+            if (edition && recent && order > s.snapshotSerial) {
+                if (s.snapshot && edition !== s.snapshot && !published && !s.awaitingTag) s.latest = 0;
+                s.snapshotSerial = order;
+                s.snapshot = edition;
+            }
+            if (published && recent) s.latest = published;
+            if (published || edition) s.checked = Date.now();
+            if (detail) s.emptyDetail = !published && !edition;
+            else if (published || edition) s.roomLatest = true;
+            report(s);
+            return true;
         }
-        cmuListen(document,'visibilitychange',schedule);
+        function arm(s,delay) {
+            clearTimeout(s.wake); s.wake = 0;
+            if (!active(s) || document.hidden || navigator.onLine === false) return;
+            s.wake = setTimeout(() => { s.wake = 0; check(s); }, delay);
+        }
+        // Read only the site's two fixed endpoints. Keep failures local to
+        // notifications: an unavailable work must not block chat/session reads.
+        async function read(s,detail,token) {
+            const meta = {s,detail,order:++s.serial};
+            const controller = s.controller = new AbortController();
+            const timeout = setTimeout(()=>controller.abort(),8500);
+            try {
+                const res = await fetch(origin + (detail ? s.detail : s.chat), {
+                    method:'GET', credentials:'include', cache:'no-store', redirect:'error',
+                    headers:apiHeaders(token), signal:controller.signal, cmuWorkOwn:true
+                });
+                if (!res.ok) return false;
+                const json = await res.json();
+                return !controller.signal.aborted && token === cmuAccessToken() && response(meta,json);
+            } finally {
+                clearTimeout(timeout);
+                s.controller = null;
+            }
+        }
+        async function check(s) {
+            if (!active(s) || s.busy || document.hidden || navigator.onLine === false) return;
+            const token = cmuAccessToken();
+            if (!token || Date.now() < CMU_READ_AUTH.retryAt) {
+                arm(s,Math.min(30000,1500 * (2 ** Math.min(5,s.failures++))));
+                return;
+            }
+            s.busy = true;
+            s.started = Date.now();
+            let ok = false;
+            try {
+                // If work detail lacks edition fields, a verified room may
+                // still expose latestVersion. Otherwise only pair once.
+                const fresh = Date.now() - s.checked < resumeGap;
+                ok = fresh || await read(s,true,token);
+                const pair = !s.applied && !s.readRoom && (watermark(s).unpaired || (!s.latest && s.snapshot));
+                const fallback = !fresh && s.emptyDetail && (!s.readRoom || s.roomLatest);
+                if (active(s) && ok && !document.hidden && token === cmuAccessToken() && (pair || fallback)) {
+                    ok = await read(s,false,token);
+                    if (ok) s.readRoom = true;
+                }
+            } catch (_) { ok = false; }
+            finally {
+                s.busy = false;
+                if (ok) s.failures = 0;
+                arm(s,ok ? interval : Math.min(interval,15000 * (2 ** Math.min(3,s.failures++))));
+            }
+        }
+        function resume() {
+            const s = session();
+            if (!s) return;
+            if (document.hidden || navigator.onLine === false) {
+                clearTimeout(s.wake); s.wake = 0;
+                s.controller?.abort();
+                return;
+            }
+            schedule();
+            if (!s.busy) arm(s,Math.max(250,Math.max(s.checked,s.started) + resumeGap - Date.now()));
+        }
+        cmuListen(document,'visibilitychange',resume);
+        cmuListen(window,'online',resume);
+        cmuListen(window,'offline',resume);
+        cmuListen(window,'focus',resume);
+        cmuListen(window,'pagehide',()=>{ suspended = true; reset(); });
+        cmuListen(window,'pageshow',()=>{ suspended = false; schedule(); });
         return {schedule, reset, request, response, panels};
     })();
-
 
     function cmuSyncMessageTools() {
         if (settings.enabled === false || !isChatRoomPath()) CMU_WORK_UPDATE.reset();
@@ -26149,8 +26313,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         CMU_COVER.sync();
         CMU_QUICK.sync();
     }
-    function cmuResetMessageTools() {
-        CMU_WORK_UPDATE.reset();
+    function cmuResetMessageTools(navigating = false) {
+        // The next room's response can precede the debounced history callback.
+        // schedule() validates the new session and discards only stale work.
+        if (navigating !== true) CMU_WORK_UPDATE.reset();
         CMU_DELETE_REPAIR.cancel();
         CMU_QUICK.reset(); CMU_COVER.reset();
     }
@@ -26190,7 +26356,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     const messageMeta = shouldRun() ? cmuMessageRequest(method, url) : null;
                     const modelMeta = shouldRun() ? cmuModelCatalogRequest(method, url) : null;
                     const noteMeta = cmuNoteRequestMeta(method, url);
-                    const workMeta = CMU_WORK_UPDATE.request(method,url);
+                    const workMeta = init?.cmuWorkOwn ? null : CMU_WORK_UPDATE.request(method,url);
                     const listMeta = init?.cmuListOwn ? null : cclRequestMeta(method, url);
                     const revision = messageMeta ? cmuRoomData(messageMeta.chatId).revision : 0;
                     let body = init?.body;
@@ -30616,7 +30782,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const changedRoom = new URL(routeKey || location.href, location.href).pathname !== location.pathname;
         routeKey = location.href;
         if (changedRoom) {
-            cmuResetMessageTools(); CMU_READING.reset(); cmuScrollLockDetach();
+            cmuResetMessageTools(true); CMU_READING.reset(); cmuScrollLockDetach();
             cmuSyncMessageTools(); CMU_READING.sync();
         }
         cmuComposerTools.reset();
@@ -43298,7 +43464,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41835_BOOT_PENDING__;
+        delete page.__CMU_41836_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

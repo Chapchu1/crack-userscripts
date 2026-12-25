@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.35 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.36 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.147 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,12 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 25일 모바일 유틸 4.18.36
+
+- **방 설정을 열기 전에도 작품 업데이트를 확인합니다.** 로그인한 방에 들어올 때, 앱으로 돌아올 때, 대화 화면을 보고 있는 동안 약 2분마다 확인합니다. 같은 작품의 같은 버전은 한 번만 안내하고, 알림의 확인 버튼은 창만 닫습니다. 작품 적용은 직접 선택할 수 있습니다.
+- 번호를 확인하면 이전 버전과 새 버전을 표시합니다. 번호 없이 공개본과 방의 판본이 다르다는 사실만 확인되면 차이만 알립니다. 비교할 자료가 부족하면 기존 방 설정의 ‘업데이트 정보’ 표시도 참고합니다.
+- 크랙이 이미 보낸 정보를 우선 사용합니다. 필요하면 크랙에 현재 작품 정보와 비교용 방 정보를 읽기 전용으로 요청합니다. 최근 30초 안에 확인했다면 복귀 직후의 중복 조회를 줄입니다. 숨긴 탭과 오프라인에서는 주기 조회를 쉽니다. 별도 AI 키나 설정은 필요 없습니다.
 
 ## 2026년 12월 24일 모바일 유틸 4.18.35
 
@@ -57,7 +63,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 ## 2026년 12월 24일 모바일 유틸 4.18.29
 
-- **작품 업데이트 알림**을 추가했습니다. 처음 확인한 버전을 이 브라우저에 저장하고, 같은 작품에서 버전이 올라가면 화면 위에 이전 버전과 새 버전을 한 번 보여 줍니다. 크랙이 방 정보에 최신 버전을 제공하지 않으면 방 설정의 ‘업데이트 정보’가 화면에 로드될 때 확인합니다. 별도 조회 요청을 보내지 않습니다.
+- **작품 업데이트 알림**을 추가했습니다. 처음 확인한 버전을 이 브라우저에 저장하고, 같은 작품에서 버전이 올라가면 화면 위에 이전 버전과 새 버전을 한 번 보여 줍니다. 크랙이 방 정보에 최신 버전을 제공하지 않으면 방 설정의 ‘업데이트 정보’가 화면에 로드될 때 확인합니다. 이 버전은 별도 조회 요청을 보내지 않았습니다. 4.18.36부터는 필요할 때 직접 확인합니다.
 - 답변을 기다리는 동안 안내문 아래로 빈 화면이 길게 이어지던 문제를 수정했습니다. 입력창과 상태 표시줄에 필요한 공간을 남기고, 실제 내용보다 크게 잡힌 대기 영역을 줄입니다.
 - 사이트가 높이를 고정해 여백이 남을 때는 끝에서 빈칸 쪽으로 다시 미는 동작만 막습니다. 위쪽 대화를 읽거나 새 답변이 길어질 때는 계속 스크롤할 수 있습니다. 별도 설정은 필요 없습니다.
 
