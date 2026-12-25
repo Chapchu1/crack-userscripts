@@ -189,6 +189,144 @@ async function check(b){
       check(t.calls.length===1&&!t.published&&t.saved.reviewIndex===1,'pause after request retains paid work');
       room.unified.userPaused=false;await cycle(t.saved,'retry');
       check(t.published&&t.calls.length===1,'resume after late pause avoids duplicate cost');
+      // v0.5.146/147 persisted an exhausted version 2 hold after the second
+      // location check. Reuse the real grouped key, including all source rows.
+      const legacy=(d,issues=[uncertain,{...uncertain,message:'두 번째 위치 미확인'}])=>{
+        const g=t.groupDraftReviewPackets(d.packets,0);
+        d.reviewHold={version:2,index:0,count:g.count,attempted:true,candidateSignature:sig(d),packetKey:JSON.stringify(g.packet),issues};
+        t.saved=d;
+        Object.assign(room.unified,{draft:t.draftSummary(d),lastError:'추가 확인 후에도 2건의 위치가 불분명',lastErrorCode:'WISH_DRAFT_REVIEW_HELD',lastErrorNoAutoRetry:true});
+        return d;
+      };
+      const current=ref=>({...uncertain,kind:'current_state',ref});
+      d=legacy(fresh([pass]),[current('state_0'),current('state_1')]);
+      slot(d.room).content=slot(d.room).content.replace(example,'기존 기록');
+      d.reviewHold.candidateSignature=sig(d);
+      await t.resumeDraft(room);
+      check(t.scheduled===1,'exhausted legacy hold is eligible for the new strategy');
+      await t.run(room);
+      check(t.calls.length===1&&t.published?.draftReviewExclusionArchive?.projection.targets.length===1&&
+        slot(t.published.room).content===slot(d.baseRoom).content,'unchanged entry no longer blocks another exact target');
+      d=legacy(fresh([blocked(issue({kind:'current_state',ref:'@2'})),pass]));
+      await t.run(room,'retry');
+      check(t.calls.length===2&&t.calls[0].prior_decision.locate_issues.length===0&&
+        slot(t.published.room).content.includes(example)&&!slot(t.published.room).content.includes('확인한 내용'),
+        'retry reads actual row number independently of old hints and checks restored draft');
+      check(!t.published.room.unified.reviewRulings?.length,'no unverified notes after numbered recovery');
+      d=legacy(fresh([blocked(issue(),issue({message:'두 번째 미상'}))]));
+      await rejects(()=>cycle(d),'WISH_DRAFT_REVIEW_HELD');
+      check(t.saved.reviewHold.version===3&&t.saved.reviewHold.attempted&&!t.draftSummary(t.saved).locate&&!t.published,
+        'spent migration is durable when even the independent check cannot locate two issues');
+      await rejects(()=>cycle(clone(t.saved)),'WISH_DRAFT_REVIEW_HELD');
+      check(t.calls.length===1,'no second charge on re-entry');
+      d=legacy(fresh([blocked(issue({kind:'promise',ref:'missing'}))]));
+      await rejects(()=>cycle(d),'WISH_DRAFT_REVIEW_HELD');
+      check(!t.published,'unknown ID never passes as unchanged');
+      d=legacy(fresh([pass]));
+      d.packets[0].mem[0].userText='변경된 원문';
+      await rejects(()=>cycle(d,'retry'),'WISH_DRAFT_CHANGED');
+      check(!t.published&&!t.calls.length,'stale prior version stays guarded');
+      const tenFive=(replies,split=true)=>{
+        const d=fresh(replies);
+        const rows=Array.from({length:10},(_,i)=>({key:'t'+(i+1),assistantId:'a'+(i+1),userText:'오늘 '+i,assistantText:'확인 '+i}));
+        const a={memory:true,observe:true,mem:split?rows.slice(0,5):rows,obs:rows.slice(0,5)};
+        d.packets=split?[a,{memory:true,observe:false,mem:rows.slice(5),obs:[]}]:[a];
+        d.observeChanged=true;d.goals={memory:{messageId:'a10'},observe:{messageId:'a5'}};
+        d.room.unified.memoryCursor='a10';d.room.unified.observeCursor='a5';
+        d.total={memory:10,observe:5};
+        return legacy(d);
+      };
+      d=tenFive([pass,pass]);
+      await t.run(room,'retry');
+      check(t.calls.length===2&&t.calls[0].scope.memory.length===5&&t.calls[0].scope.observe.length===5&&
+        t.calls[1].scope.memory.join() ==='t6,t7,t8,t9,t10'&&!t.calls[1].scope.observe.length,'legacy 10/5 covered once in two independent source groups');
+      check(t.published?.room.unified.memoryCursor==='a10'&&t.published.room.unified.observeCursor==='a5'&&t.saved.reviewIndex===2&&!t.saved.reviewHold,
+        '10/5 publishes both cursors only after both halves pass');
+      d=tenFive([pass,blocked(issue())]);
+      await rejects(()=>cycle(d,'retry'),'WISH_DRAFT_REVIEW_HELD');
+      check(t.saved.reviewIndex===1&&t.saved.reviewHold.index===1&&t.saved.reviewHold.attempted&&
+        !t.published&&!t.saved.reviewRulings.length,'second half remains strict and no cursor commits early');
+      t.replies.push(pass);
+      await cycle(clone(t.saved),'retry');
+      check(t.published&&t.calls.length===3&&t.calls[2].scope.memory[0]==='t6','retry after a partial pass reads only the remaining group');
+      d=tenFive([pass,pass]);
+      t.onCall=()=>{room.unified.userPaused=true;};
+      await cycle(d,'retry');
+      check(!t.published&&t.calls.length===1&&t.saved.reviewIndex===1&&t.saved.reviewHold.tail,'pause between halves keeps second half');
+      t.onCall=null;room.unified.userPaused=false;
+      await cycle(clone(t.saved),'retry');
+      check(t.published&&t.calls.length===2,'resume after first half does not repeat it');
+      d=tenFive([pass]);
+      d.packets[1].mem[0].assistantText='수정';
+      await rejects(()=>cycle(d,'retry'),'WISH_DRAFT_CHANGED');
+      check(!t.calls.length&&!t.published,'entire old held span checked before splitting');
+      d=tenFive([pass],false);
+      await t.resumeDraft(room);await t.run(room);
+      check(t.published&&t.calls.length===1&&t.calls[0].scope.memory.length===10&&t.calls[0].scope.observe.length===5,
+        'legacy one-packet 10/5 can recover on automatic wake');
+      d=tenFive([blocked(issue({kind:'knowledge',ref:'unknown-fact'}))],false);
+      await rejects(()=>cycle(d,'retry'),'WISH_DRAFT_REVIEW_HELD');
+      check(!t.published,'no phantom unchanged fact');
+      d=legacy(fresh([pass]),[{...uncertain,candidate_quote:'확인한 내용'}]);
+      await cycle(d,'retry');
+      check(t.published?.draftReviewExclusionArchive?.projection.targets[0]?.ref==='state_1'&&t.calls.length===1,
+        'short, unique complete field restored without guessing a substring');
+      d=legacy(fresh([blocked(issue({kind:'event',ref:'@2'}))]));
+      await rejects(()=>cycle(d,'retry'),'WISH_REVIEW_PROVIDER_OUTPUT');
+      check(!t.published&&t.saved.reviewHold.attempted,'alias for a different kind not accepted');
+      d=fresh([pass]);
+      slot(d.room).content+='\n\n## 3. 계획\n불확실한 계획';
+      d=t.checkpointDraftReviewProjection(d,[current('state_0')]);
+      d=t.checkpointDraftReviewProjection(d,[current('state_1')]);
+      legacy(d,[current('state_2')]);
+      d.reviewHold.candidateSignature=d.reviewProjection.to;
+      await cycle(d,'retry');
+      check(t.published?.draftReviewExclusionArchive?.projection.targets.length===3&&
+        !slot(t.published.room).content.includes('불확실한 계획')&&t.calls.length===1,
+        'old two-round cap cannot leave a newly identified third target in live content');
+      const broken=clone(t.saved);broken.reviewProjection.rounds++;
+      await rejects(()=>t.activeDraftReviewProjection(broken),'WISH_DRAFT_CHANGED');
+      d=tenFive([blocked(issue({kind:'current_state',ref:'@1'}),issue({kind:'current_state',ref:'@2'})),pass],false);
+      await cycle(d,'retry');
+      check(t.published?.draftReviewExclusionArchive?.projection.targets.length===2&&
+        slot(t.published.room).content===slot(d.baseRoom).content&&!t.published.room.unified.reviewRulings?.length&&t.calls.length===2,
+        'two unresolved changes resolved by actual IDs, full review passes and old values survive');
+      for(const candidate_quote of [example,'@2']){
+        d=legacy(fresh([blocked(issue({kind:'current_state',ref:'@2',candidate_quote,source_turn_key:'t1',source_quote:'좋아.'}))]));
+        await rejects(()=>cycle(d,'retry'),'WISH_DRAFT_REVIEW_HELD');
+        check(!t.published&&!t.saved.reviewProjection&&!t.saved.reviewRulings.length,
+          'matching source alone cannot bind a quote from another row or a generated label');
+      }
+      d=fresh([blocked(issue({kind:'event',ref:'event_raw'}))]);
+      slot(d.room,'logSummary').content='바뀐 날짜 기록';
+      d.packets[0].areas={memory:{events:false}};
+      legacy(d,[{...uncertain,kind:'event',ref:'event_raw'}]);
+      await rejects(()=>cycle(d,'retry'),'WISH_REVIEW_PROVIDER_OUTPUT');
+      check(!t.published&&!t.saved.reviewProjection&&!t.calls[0].final_candidate.memory_events,
+        'old or newly invented target in disabled area cannot remove that area');
+      d=legacy(fresh([pass]));
+      t.onCall=()=>{const err=Error('대기열 가득 참');err.code='AI_QUEUE_FULL';throw err;};
+      await rejects(()=>cycle(d),'AI_QUEUE_FULL');
+      check(t.saved.reviewHold.attempted===false&&t.draftSummary(t.saved).locate,'queue rejection before dispatch leaves indexed check available');
+      t.onCall=null;
+      await cycle(clone(t.saved));
+      check(t.published&&t.calls.length===2,'automatic resume after queue rejection');
+      d=tenFive([pass,blocked(issue(),issue({message:'두 번째 대상 미확인'}))]);
+      d.id=t.draftId(room);d.rev=0;t.durable=true;
+      await t.writeDraft(room,d);
+      const awaited=await t.readDraft(room);
+      await rejects(()=>cycle(awaited,'retry'),'WISH_DRAFT_REVIEW_HELD');
+      const left=await t.readDraft(room);
+      check(left.reviewIndex===1&&left.reviewHold.attempted&&left.reviewHold.version===3&&left.reviewHold.issues.length===2&&
+        left.total.memory===10&&left.total.observe===5&&!t.published,'IndexedDB stores the remaining part and both goals after a late hold');
+      await rejects(()=>cycle(left),'WISH_DRAFT_REVIEW_HELD');
+      check(t.calls.length===2,'IndexedDB reload does not spend the location budget again');
+      t.replies.push(pass);
+      await cycle(await t.readDraft(room),'retry');
+      const complete=await t.readDraft(room);
+      check(complete.reviewIndex===2&&!complete.reviewHold&&t.published&&t.calls.length===3,
+        'IndexedDB durable retry resumes only the unresolved half');
+      await t.writeDraft(room,complete,true);t.durable=false;
       // Model two tabs that read the same revision before either has written.
       d=oldHold(fresh([pass]));d.id=t.draftId(room);d.rev=0;t.durable=true;
       await t.writeDraft(room,d);
@@ -200,7 +338,7 @@ async function check(b){
       await t.writeDraft(room,saved,true);t.durable=false;
       return done;
     });
-    assert.ok(results.length>=48);
+    assert.ok(results.length>=92);
     console.log('PASS',results.length,results);
     assert.deepEqual(p.errors,[]);
   }finally{await p.close()}

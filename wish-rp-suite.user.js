@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.147
+// @version      0.5.148
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.148 · 기존 정리 보류 복구와 실제 후보별 원문 대조 */
 /* 0.5.147 · 교정본 즉시 표시, 최신 답변 재확인 및 전송 보호 */
 /* 0.5.145 · 첫 전송 보호, 교정 저장 재확인과 USER 대필 설정 분리 */
 /* 0.5.144 · 정보 카드의 거주지 자동 연동과 인물별 주입 */
@@ -871,7 +872,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.147'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.148'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50524,7 +50525,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.147-suite';
+  const SCRIPT_VERSION = '0.5.148-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -58954,7 +58955,9 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
   function draftAllowed(room,d){const cfg=settings(room);return cfg.enabled&&Object.keys(d.goals).every(k=>cfg[k+'Enabled']);}
   function pendingReviewLocation(d){
     const h=d?.reviewHold;
-    return !!h&&(h.version===1||h.version===2&&h.attempted===false)&&h.index===d.reviewIndex&&
+    // v2 used only a free-form location hint. A v3 checkpoint is written
+    // before spending the new indexed check, including on a manual retry.
+    return !!h&&(h.version===1||h.version===2&&typeof h.attempted==='boolean'||h.version===3&&h.attempted===false)&&h.index===d.reviewIndex&&
       d.phase==='review'&&Array.isArray(h.issues)&&h.issues.length>0&&h.issues.length<=12;
   }
   function canResumeReviewLocation(room,d){
@@ -58991,7 +58994,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const u=room.unified||{},d=u.draft;if(!d)return '';
     if(u.userPaused)return '사용자가 정리를 멈췄어요 · 이어서 정리·검증으로 재개';
     if(u.lastErrorCode==='WISH_DRAFT_REVIEW_HELD')return d.locate&&canResumeReviewLocation(room)?
-      '임시 정리에서 위치 자동 확인 대기 · 기존 기억 유지':'임시 정리 보관 · 이어서 반영을 누르면 해당 묶음만 다시 확인해요';
+      '보류 항목을 원문과 자동 대조할 예정이에요. 기존 기억은 유지됩니다.':'기존 기억과 임시 정리를 보관했어요. 이어서 반영하면 보류된 원문과 실제 항목을 다시 대조합니다.';
     if(u.lastErrorCode==='WISH_DRAFT_CHANGED'||d.restartRequired)return '⚠️ '+(d.blockedBy||'기억·설정')+' 변경 · 임시 정리 다시 시작 필요 · 기존 기억 유지';
     if(u.lastError&&!hasPartialFailure(u)&&active.has(room.chatId))return '임시 정리 재시도 중 · 기존 임시 결과에서 계속 처리 · RP 미반영';
     if(u.lastError&&!hasPartialFailure(u)){
@@ -59484,7 +59487,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     return quote?{...issue,candidate_quote:quote}:issue;
   }
   function resolveDraftReviewTargets(d,issues){
-    if(!issues.some(issue=>typeof issue.candidate_quote==='string'&&issue.candidate_quote.trim().length>=12))return issues;
+    if(!issues.length)return [];
     const db=inventory(d.room,d.cog,d.packs);
     const rows=[...(db.stateSections||[]).map(row=>['current_state',row.id,[row.body]]),
       ...(db.events||[]).map(row=>['event',row.id,[row.summary]]),...(db.references||[]).map(row=>['reference',row.id,[row.content]]),
@@ -59494,35 +59497,46 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     return issues.map(issue=>{
       // A ruling may display the last turn as a fallback. That key is not
       // evidence. Use only this issue's own verified candidate quotation.
-      const quote=issue.candidate_quote;
-      if(typeof quote!=='string'||quote.trim().length<12)return issue;
+      if(issue.unlocated)return null;
+      const quote=typeof issue.candidate_quote==='string'?issue.candidate_quote:'';
       const kind=issue.kind==='promise'?'thread':issue.kind;
-      const matches=rows.filter(([, ,fields])=>fields.some(text=>typeof text==='string'&&text.includes(quote)));
-      const identifies=([k,id])=>kind===k&&id===issue.ref;
-      if(kind!=='uncertain'&&rows.some(identifies)){
+      const exact=rows.filter(([k,id])=>kind===k&&id===issue.ref);
+      if(exact.length>1)return null;
+      const matches=quote.trim().length>=2?rows.filter(([, ,fields])=>fields.some(text=>typeof text==='string'&&text.includes(quote))):[];
+      if(exact.length){
         // A conflicting ID and body must be checked against the source.
-        return matches.length&&!matches.some(identifies)?null:issue;
+        if(matches.length&&!matches.includes(exact[0]))return null;
+        return issue;
       }
-      if(matches.length!==1)return issue;
-      const [found,ref]=matches[0];
-      return kind==='uncertain'||kind===found?{...issue,kind:found,ref}:issue;
+      // Missing records are not "unchanged" facts or promises. A short
+      // quotation can identify only a unique, complete field, not a fragment.
+      if(matches.length!==1)return null;
+      const [found,ref,fields]=matches[0],length=quote.trim().length;
+      if(length<12&&(length<4||!fields.includes(quote)))return null;
+      if(kind!=='uncertain'&&kind!==found)return null;
+      if(rows.some(([k,id,other])=>k===found&&id===ref&&other!==fields))return null;
+      return {...issue,kind:found,ref};
     });
   }
   function activeDraftReviewProjection(d){
     const record=d.reviewProjection;
     if(record===undefined)return null;
-    if(![1,2].includes(record?.version)||!Number.isInteger(record.rounds)||record.rounds<1||record.rounds>2||record.from!==rawSignature(d.room,d.cog,d.packs))throw draftChangedError(['보류 항목 제외 기준']);
-    const projected=compileDraftReviewProjection(d,record.targets,record.version===2);
+    const validRound=record?.version===3?record.rounds===3&&record.targets?.length>=3:
+      [1,2].includes(record?.version)&&Number.isInteger(record.rounds)&&record.rounds>=1&&record.rounds<=2;
+    if(!validRound||record.from!==rawSignature(d.room,d.cog,d.packs))throw draftChangedError(['보류 항목 제외 기준']);
+    const projected=compileDraftReviewProjection(d,record.targets,record.version>=2);
     if(!projected||rawSignature(projected.room,projected.cog,projected.packs)!==record.to||
-      (record.version===2&&JSON.stringify(record.restoredSlots)!==JSON.stringify(projected.restoredSlots)))throw draftChangedError(['보류 항목 제외 결과']);
+      (record.version>=2&&JSON.stringify(record.restoredSlots)!==JSON.stringify(projected.restoredSlots)))throw draftChangedError(['보류 항목 제외 결과']);
     return {...projected,targets:record.targets};
   }
-  function checkpointDraftReviewProjection(d,issues){
+  function checkpointDraftReviewProjection(d,issues,located=false){
     const targets=[...(d.reviewProjection?.targets||[])],seen=new Set(targets.map(draftReviewTargetKey));
     const extra=new Map();
     for(const issue of issues){const target=canonicalDraftReviewTarget(issue);if(!target)return null;const key=draftReviewTargetKey(target);if(!seen.has(key))extra.set(key,target);}
     const rounds=(d.reviewProjection?.rounds||0)+1;
-    if(!extra.size||targets.length+extra.size>MAX_DRAFT_REVIEW_EXCLUSIONS||rounds>2)return null;
+    // A confirmed target in an existing hold gets one final restoration.
+    // This never renews the per-draft target budget or an earlier round.
+    if(!extra.size||targets.length+extra.size>MAX_DRAFT_REVIEW_EXCLUSIONS||rounds>(located?3:2))return null;
     targets.push(...extra.values());
     // Drop new positional subjects from the end so all lower refs stay valid.
     targets.sort((a,b)=>a.kind.localeCompare(b.kind)||(['current_state','event'].includes(a.kind)?(Number(b.ref.split('_').at(-1))||0)-(Number(a.ref.split('_').at(-1))||0):0));
@@ -59530,7 +59544,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const projected=compileDraftReviewProjection(d,targets,true);if(!projected)return null;
     const restoredSlots=projected.restoredSlots;
     const notices=restoredSlots.map(kind=>(kind==='event'?'날짜기억':'현재상태')+'의 변경 위치가 겹쳐 이 칸은 기존 내용으로 유지했습니다. 임시 후보는 별도 보관했습니다.');
-    return {...d,reviewProjection:{version:2,rounds,targets,restoredSlots,from:rawSignature(d.room,d.cog,d.packs),to:rawSignature(projected.room,projected.cog,projected.packs)},
+    return {...d,reviewProjection:{version:rounds===3?3:2,rounds,targets,restoredSlots,from:rawSignature(d.room,d.cog,d.packs),to:rawSignature(projected.room,projected.cog,projected.packs)},
       reviewHold:null,reviewIndex:0,reviewSignature:'',reviewRulings:[],resolvedRulings:[],relationshipRejectionReviews:[],phase:'review',
       notices:[...new Set([...(d.notices||[]),DRAFT_REVIEW_EXCLUSION_NOTICE,...notices])]};
   }
@@ -59538,7 +59552,8 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const h=d.reviewHold;
     if(!h)return null;
     const changed=()=>draftChangedError(['보류된 검증의 원문·후보']);
-    if(![1,2].includes(h.version)||h.index!==d.reviewIndex||h.candidateSignature!==signature||
+    if(![1,2,3].includes(h.version)||h.index!==d.reviewIndex||h.candidateSignature!==signature||
+      h.version===3&&(h.independent!==undefined&&h.independent!==true||h.tail!==undefined&&(h.tail!==true||!h.independent))||
       !Array.isArray(h.issues)||!h.issues.length||h.issues.length>12||!d.packets[h.index]||
       h.issues.some(item=>!item||typeof item.kind!=='string'||typeof item.ref!=='string'))throw changed();
     // Legacy records identified the first source packet only. Rebuild the
@@ -59553,7 +59568,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     return group;
   }
   function reviewLocationRecord(d,signature,group,issues,attempted){
-    return {version:2,index:d.reviewIndex,candidateSignature:signature,count:group.count,
+    return {version:3,index:d.reviewIndex,candidateSignature:signature,count:group.count,
       packetKey:JSON.stringify(group.packet),issues:copy(issues),attempted};
   }
   function draftRepairIssueHeld(d,issue){
@@ -59892,24 +59907,41 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const reviewSignature=rawSignature(candidate.room,candidate.cog,candidate.packs);
     const reviewedDraft={...d,room:candidate.room,cog:candidate.cog,packs:candidate.packs};
     if(d.reviewIndex>0&&d.reviewSignature!==reviewSignature)throw draftChangedError(['검증한 임시 기억']);
-    const heldError=count=>Object.assign(Error('추가 확인 후에도 '+count+'건의 위치가 불분명해 기존 기억과 임시 정리를 유지했습니다. ‘정리 이어서 반영’으로 이 묶음을 다시 확인할 수 있어요.'),
+    const heldError=count=>Object.assign(Error('원문과 대조해도 보류 항목 '+count+'건을 안전하게 반영할 수 없어요. 기존 기억과 임시 정리는 보관했고 자동 반복은 멈췄습니다.'),
       {code:'WISH_DRAFT_REVIEW_HELD',noAutoRetry:true,diagnostic:{stage:'원문 검증 · 보류 항목 범위 확인',count}});
     const locationGroup=heldReviewGroup(d,reviewSignature);
     const locationPaused=()=>room.unified.userPaused||navigator.onLine===false||waitingForReview(room)||
       !force&&(!draftAllowed(room,d)||isManualAiProvider()||WSUITE.host?.automation(room)==='suite');
-    const restoreTargets=issues=>checkpointDraftReviewProjection(d,resolveDraftReviewTargets(reviewedDraft,issues));
+    const independent=!!locationGroup&&(d.reviewHold.attempted||d.reviewHold.independent===true);
+    const restoreTargets=issues=>{
+      const identified=resolveDraftReviewTargets(reviewedDraft,issues);
+      // Keep an ambiguous group intact. An already saved, unchanged row
+      // must not veto the rollback of another precisely identified change.
+      if(identified.some(item=>!item))return null;
+      // An older hold can contain a valid ID from another disabled lane.
+      // A current response is also checked against its exact visible rows.
+      if(locationGroup&&identified.some(item=>{
+        const packet=locationGroup.packet;
+        if(item.kind==='knowledge'||item.kind==='relationship')return !packet.observe||packet.areas?.observe?.[item.kind==='knowledge'?'facts':'relationships']===false;
+        const area={thread:'threads',promise:'threads',event:'events',current_state:'state',reference:'references'}[item.kind];
+        return !packet.memory||!area||packet.areas?.memory?.[area]===false;
+      }))return null;
+      const changed=identified.filter(item=>!draftRepairSubjectUnchanged(reviewedDraft,item));
+      return changed.length?checkpointDraftReviewProjection(d,changed,!!locationGroup):null;
+    };
     if(locationGroup){
       if(locationPaused())return false;
       const issues=d.reviewHold.issues;
-      const restored=restoreTargets(issues);
+      const restored=d.reviewHold.independent?null:restoreTargets(issues);
       if(restored){
         assertBasis(cog,frame);await persistDraft(room,restored);
         return runDraftCycle(room,cog,frame,list,restored,force);
       }
-      // A restart or an automatic wake cannot spend this opportunity twice.
-      // Only a deliberate tap on Retry can reopen an exhausted location check.
-      if(d.reviewHold.attempted&&force!=='retry')throw heldError(issues.length);
-      d={...d,reviewHold:reviewLocationRecord(d,reviewSignature,locationGroup,issues,true)};
+      if(d.reviewHold.version===3&&d.reviewHold.attempted&&force!=='retry')throw heldError(issues.length);
+      const hold=reviewLocationRecord(d,reviewSignature,locationGroup,issues,true);
+      if(d.reviewHold.tail)hold.tail=true;
+      if(independent)hold.independent=true;
+      d={...d,reviewHold:hold};
       assertBasis(cog,frame);await persistDraft(room,d);assertBasis(cog,frame);
       if(locationPaused()){
         // No request was sent. Leave the one attempt available on resume.
@@ -59921,7 +59953,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       const recovered=restoreTargets(bound);
       assertBasis(cog,frame);
       if(recovered){await persistDraft(room,recovered);return runDraftCycle(room,cog,frame,list,recovered,force);}
-      d={...d,reviewHold:reviewLocationRecord(d,reviewSignature,group,bound,!!locationGroup)};
+      d={...d,reviewHold:reviewLocationRecord(d,reviewSignature,locationGroup||group,bound,!!locationGroup)};
       await persistDraft(room,d);
       if(locationGroup)throw heldError(issues.length);
       return runDraftCycle(room,cog,frame,list,d,force);
@@ -60020,16 +60052,35 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       const heldRelationships=new Set(d.heldRelationshipReviewRefs||[]);
       const heldIssues=d.heldReviewIssues||[];
       const priorDecision=stateRepair?.phase==='decided'||heldRelationships.size||heldIssues.length||projection||locationGroup?{
-        ...(locationGroup?{locate_issues:d.reviewHold.issues.map(({kind,ref,source_turn_key,message,candidate_quote})=>({
+        ...(locationGroup?{locate_issues:independent?[]:d.reviewHold.issues.map(({kind,ref,source_turn_key,message,candidate_quote})=>({
           kind,ref,source_turn_key,reason_hint:typeof message==='string'?message.slice(0,180):'',
           ...(typeof candidate_quote==='string'?{candidate_hint:candidate_quote.slice(0,180)}:{})
         }))}:{}),
         ...(stateRepair?.phase==='decided'?{issues:stateRepair.issues,decision:stateRepair.decision}:{}),
         ...(heldRelationships.size?{held_relationship_trajectory_refs:[...heldRelationships]}:{}),
-        ...(heldIssues.length?{held_repair_targets:heldIssues.filter(issue=>!matchesDraftReviewExclusion(projection,issue)).map(({kind,ref,relationship_field})=>({kind,ref,...(relationship_field?{relationship_field}:{})}))}:{}),
+        ...(!independent&&heldIssues.length?{held_repair_targets:heldIssues.filter(issue=>!matchesDraftReviewExclusion(projection,issue)).map(({kind,ref,relationship_field})=>({kind,ref,...(relationship_field?{relationship_field}:{})}))}:{}),
         ...(projection?{excluded_repair_targets:projection.targets,...(projection.restoredSlots.length?{restored_slots:projection.restoredSlots}:{})}:{})
       }:null;
-      const reviewed=await reviewDraftBatch(candidate.room,candidate.cog,candidate.packs,d.packets,d.reviewIndex,threadReviewContext(d).filter(issue=>!matchesDraftReviewExclusion(projection,{kind:'thread',ref:issue.ref})),d.repairHistory?{...d.repairHistory,focus:d.repairHistoryFocus}:null,()=>assertBasis(cog,frame),locationGroup?.count||d.reviewPacketLimit,priorDecision,{owner:room,started:d.createdAt,id:d.id,epoch,stamp:settingStamp,guard:()=>assertBasis(cog,frame)});
+      // An explicit retry can divide a previously exhausted multi-packet
+      // group once. Its full key has already been checked by heldReviewGroup.
+      const divide=independent&&force==='retry'&&locationGroup.count>1&&!d.reviewHold.tail;
+      const limit=divide?Math.ceil(locationGroup.count/2):locationGroup?.count||d.reviewPacketLimit;
+      let reviewed;
+      try{
+        reviewed=await reviewDraftBatch(candidate.room,candidate.cog,candidate.packs,d.packets,d.reviewIndex,
+          threadReviewContext(d).filter(issue=>!matchesDraftReviewExclusion(projection,{kind:'thread',ref:issue.ref})),
+          d.repairHistory?{...d.repairHistory,focus:d.repairHistoryFocus}:null,()=>assertBasis(cog,frame),limit,priorDecision,
+          {owner:room,started:d.createdAt,id:d.id,epoch,stamp:settingStamp,guard:()=>assertBasis(cog,frame)});
+      }catch(error){
+        // Only these queue errors guarantee that no provider call was made.
+        // Never renew a timeout after dispatch or a rejected AI response.
+        if(locationGroup&&['AI_COOLDOWN','AI_QUEUE_FULL','AI_QUEUE_TIMEOUT'].includes(error?.code)){
+          assertBasis(cog,frame);
+          d.reviewHold.attempted=false;
+          await persistDraft(room,d);
+        }
+        throw error;
+      }
       const {receipt,group}=reviewed;
       assertBasis(cog,frame);
       if(!['pass','qualified'].includes(receipt?.status)||receipt.packet!==d.reviewIndex||receipt.sourceKey!==JSON.stringify(group.packet)||receipt.candidateSignature!==reviewSignature)throw Error('최종 검증 결과의 원문·기억 기준이 일치하지 않습니다. 임시 결과를 유지했습니다.');
@@ -60055,7 +60106,14 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
         const held=issue=>!!locationGroup||draftRepairIssueHeld(d,issue);
         const rejected=[...receipt.repairs,...receipt.unprovenQualifications].filter(issue=>held(issue)||projection);
         const identified=resolveDraftReviewTargets(reviewedDraft,rejected.map(withReviewQuote));
-        const conflicting=rejected.filter((issue,i)=>!identified[i]||!draftRepairSubjectUnchanged(reviewedDraft,identified[i]));
+        const conflicting=[];
+        rejected.forEach((issue,i)=>{
+          const row=identified[i],target=canonicalDraftReviewTarget(row);
+          if(!target||!receipt.visibleTargets.get(draftReviewTargetKey(target))){
+            // Keep the issue as a hint, never as authority to revert an unseen row.
+            conflicting.push({...withReviewQuote(issue),unlocated:true});
+          }else if(!draftRepairSubjectUnchanged(reviewedDraft,row))conflicting.push(issue);
+        });
         if(conflicting.length)return deferOrRestore(conflicting,group);
         const rejectedRulings=new Set(rejected.map(issue=>draftIssueRulings.get(issue)));
         receipt.rulings=receipt.rulings.filter(ruling=>!rejectedRulings.has(ruling));
@@ -60097,9 +60155,19 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
         d.relationshipRejectionReviews=[...(d.relationshipRejectionReviews||[]),...copy(receipt.relationshipRejectionChecks)];
         if(new Set(d.relationshipRejectionReviews.map(item=>item.id)).size!==d.relationshipRejectionReviews.length)throw draftChangedError(['관계 제안 철회 검토 중복']);
       }
-      if(locationGroup)d.reviewHold=null;
-      d.reviewIndex+=group.count;d.reviewSignature=reviewSignature;await persistDraft(room,d);
-      if(d.reviewIndex<d.packets.length)return projection?runDraftCycle(room,cog,frame,list,d,force):true;
+      d.reviewIndex+=group.count;d.reviewSignature=reviewSignature;
+      if(locationGroup){
+        const remaining=locationGroup.count-group.count;
+        if(remaining){
+          const tail=groupDraftReviewPackets(d.packets,d.reviewIndex,remaining);
+          if(tail.count!==remaining)throw draftChangedError(['남은 보류 원문 범위']);
+          // The second half is still held. Never use first-half hints as
+          // deletion targets, or fall back to a less strict ordinary review.
+          d.reviewHold={...reviewLocationRecord(d,reviewSignature,tail,d.reviewHold.issues,false),independent:true,tail:true};
+        }else d.reviewHold=null;
+      }
+      await persistDraft(room,d);
+      if(d.reviewIndex<d.packets.length)return projection||d.reviewHold?runDraftCycle(room,cog,frame,list,d,force):true;
     }
     if(room.unified.userPaused||!force&&!draftAllowed(room,d)){d={...d,phase:'paused'};await persistDraft(room,d);return false;}
     // Promotion and deletion of the draft are one transaction: no partial live state.
@@ -62851,7 +62919,7 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
 - 사실의 존재, 그 사실의 현재 효력, 각 인물이 아는지는 구분한다. 과거 약속 fact와 후속 취소 fact가 함께 있는 것 자체는 모순이 아니다.
 [출력]
 JSON만 출력한다. 중요한 불일치가 없으면 {"status":"pass","issues":[]}다. 발견했거나 안전하게 판정할 수 없는 중요한 항목이 있으면 status="blocked"와 issues를 최대 12개 출력한다.
-issue는 kind/ref/message/source_turn_key/source_quote 필드만 쓴다. kind는 이번 응답 스키마가 허용한 작업만 선택한다. current_state 오류의 ref는 final_candidate.current_state에 있는 실제 id 하나이며 해당 섹션 외의 수정을 요구하지 않는다. current_state/event/reference 인용은 scope.memory에서, knowledge/relationship 인용은 scope.observe에서만 선택한다. knowledge 중 사실 인지 오류의 ref는 final_candidate.facts의 실제 id 하나다. 누가 어느 사실의 어떤 부분을 알거나 모르는지 message에 구체적으로 쓴다. message는 사용자가 확인할 오류를 한국어로 구체적으로 설명한다. thread는 서사 고리의 원문과 약속·취소·완료 순서를 확인한다. source_quote는 source_turn_key에 해당하는 USER 또는 ASSISTANT 한 메시지의 연속 원문 그대로다. 원문에 없는 인용·합성·의역은 금지한다. 원문 인용으로 지목할 수 없는 최종 후보 내부 모순/불확실성은 두 source 필드를 빈 문자열로 둔다. 근거 없는 확신으로 pass를 출력하지 않는다.`;
+issue에는 kind/ref/message/source_turn_key/source_quote와 아래 스키마의 필수 판정 필드를 모두 쓴다. kind는 이번 응답 스키마가 허용한 작업만 선택한다. current_state 오류의 ref는 final_candidate.current_state에 있는 실제 id 하나이며 해당 섹션 외의 수정을 요구하지 않는다. current_state/event/reference 인용은 scope.memory에서, knowledge/relationship 인용은 scope.observe에서만 선택한다. knowledge 중 사실 인지 오류의 ref는 final_candidate.facts의 실제 id 하나다. 누가 어느 사실의 어떤 부분을 알거나 모르는지 message에 구체적으로 쓴다. message는 사용자가 확인할 오류를 한국어로 구체적으로 설명한다. thread는 서사 고리의 원문과 약속·취소·완료 순서를 확인한다. source_quote는 source_turn_key에 해당하는 USER 또는 ASSISTANT 한 메시지의 연속 원문 그대로다. 원문에 없는 인용·합성·의역은 금지한다. 원문 인용으로 지목할 수 없는 최종 후보 내부 모순/불확실성은 두 source 필드를 빈 문자열로 둔다. 근거 없는 확신으로 pass를 출력하지 않는다.`;
     if(packet.memory&&mOn('threads')&&threadContext.length)guide+=`
 [서사 고리 진행·유지 판단 재검증]
 thread_review_context는 전체 허용 기억 원문을 대조한 교정 단계의 판단이며 자동 통과 근거가 아니다. reason과 evidence, detail의 전후를 final_candidate 및 원문과 독립적으로 대조한다. evidence는 프로그램이 해당 대화 키·역할·원문 일치를 확인한 인용이며, 다른 묶음의 키이면 그 묶음에서 따로 검토할 근거다. 이번 scope 밖에서 새 사실을 추론하지 않는다. 일부 이행 뒤 남은 핵심 조건·일정·결과가 있으면 open이 맞다. 과거 진행 경위를 보존한 문장이 있다는 이유만으로 전체 종료를 요구하지 않는다. 실제로 모든 조건이 끝났거나 진행 교정이 남은 의무를 누락·왜곡했다면 계속 blocked로 판정한다.
@@ -62878,7 +62946,7 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
       fixed:wishFixedReference(db),readOnlyPacks:packs.map(pack=>({name:pack.name,entries:(pack.entries||[]).filter(e=>!db.references.some(r=>r.id===e.id)).map(e=>({title:e.name,type:e.type,content:loreTextAtLevel(e,'full'),speech:e.speechRule}))})).filter(p=>p.entries.length),readOnlySuite:SuiteIntegration.referenceCards(room)};
     if(priorDecision){
       data.prior_decision=priorDecision;
-      if(priorDecision.locate_issues)guide+='\nlocate_issues는 이전 검토에서 대상을 찾지 못한 단서다. 기존 판정을 복사하지 말고 원문 묶음 전체와 final_candidate를 다시 검증한다. 문제가 남으면 실제 항목의 kind와 id를 ref에 정확히 쓰고 candidate_quote에 그 항목 본문에서만 찾을 수 있는 연속된 문구를 그대로 넣는다. 가능하면 12자 이상 인용한다. 원문 근거는 별도로 source_quote에 쓴다. 찾을 수 없으면 추측하거나 통과시키지 않는다.\n';
+      if(priorDecision.locate_issues)guide+='\n[보류 항목 독립 대조] locate_issues는 참고용 단서이며 빈 배열이면 이전 판정을 전제하지 않고 처음부터 검토한다. original_turns 전체와 final_candidate의 실제 항목을 비교한다. 앞의 실제 id 표기는 이 검토에서만 다음 규칙을 따른다. 문제가 있는 항목의 kind를 유지하고 ref에는 해당 항목의 review_ref(예: @2)를 그대로 쓴다. review_ref가 없으면 실제 id를 쓴다. 본문에서 candidate_quote를 그대로 인용한다. source_quote는 근거가 된 원문에서 별도로 인용한다. 목차·인물 이름·다른 종류의 번호를 대상 ID로 쓰지 않는다. 단순 누락이나 판단 불가 시 번호를 추측하지 않는다. 근거가 부족한 내용을 통과시키지 않는다.\n';
       if(priorDecision.restored_slots?.length)guide+='\nrestored_slots에 표시된 칸은 이전 저장값 전체를 유지했다. 다른 신규 변경이 이 기존값과 모순되는지도 확인한다.\n';
       if(priorDecision.excluded_repair_targets?.length)guide+='\nexcluded_repair_targets의 각 항목은 근거가 확인되지 않은 신규 변경을 취소해 기존값으로 복원했거나 제외했다. 그 항목 자체는 신규 저장 내용으로 간주하지 않는다. 다른 신규 항목과 참조·모순을 독립적으로 검토하며, 다른 항목에서 문제가 나면 실제 그 항목의 ref를 지적한다.\n';
       if(priorDecision.held_repair_targets?.length)guide+='\nheld_repair_targets는 앞 교정에서 원문·화자·수정 위치를 확인하지 못한 항목이다. 기존값과 현재 후보를 다시 읽고 실제 오류인지 독립 판정한다. 이번 원문으로 입증된 관찰만 qualify로 남긴다. 새 후보에 확정적인 잘못이 남아 있으면 해당 항목을 repair로 지적한다. 확인되지 않은 값을 실제 기억처럼 쓰거나 이전 보류만을 이유로 통과시키지 않는다.\n';
@@ -62911,6 +62979,26 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
       });
       for(const lane of ['memory','observe'])for(const row of selected[lane]){const prior=source.get(row.key);if(prior&&JSON.stringify(prior)!==JSON.stringify(row))throw fail('과거 원문과 현재 원문 ID가 충돌합니다.');source.set(row.key,row);(lane==='memory'?memorySourceKeys:observeSourceKeys).add(row.key);}
     }
+    // Short labels exist only on the wire for this request. Never number
+    // disabled fields, index-only events, baseline material or hidden records.
+    const locations=new Map(),candidateContent=data.final_candidate;
+    const fields=[['current_state','current_state'],['memory_events','event'],['references','reference'],
+      ['threads','thread'],['facts','knowledge'],['relationships','relationship']];
+    if(priorDecision?.locate_issues){
+      const fc=data.final_candidate,marked={...fc};
+      for(const [field,kind] of fields){
+        if(!Array.isArray(fc[field]))continue;
+        marked[field]=fc[field].map(row=>{
+          if(!row?.id)return row;
+          const key='@'+(locations.size+1);
+          locations.set(key,{kind,ref:row.id});
+          return {...row,review_ref:key};
+        });
+      }
+      // Do not shrink event or history coverage to make room for labels.
+      if(system.length+JSON.stringify({...data,final_candidate:marked}).length+512<=WishMemorySafety.REQUEST_MAX)data.final_candidate=marked;
+      else locations.clear();
+    }
     const wire=memoryWire(system,JSON.stringify(data),data);WishMemorySafety.wire(wire.system,wire.prompt);
     const aiSettings=loadAiSettings();if(!isAiProviderReady(aiSettings))throw fail('최종 검토를 위한 보조 AI 연결 설정이 필요합니다. 임시 결과를 유지했습니다.');
     const passKey=!rejectionChecks.length&&!savedRulings.length&&!priorDecision?
@@ -62932,6 +63020,11 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     for(const issue of review.issues){
       if(!issue.message.trim())throw badOutput('최종 검토에서 구체적인 확인 사유를 받지 못했습니다. 임시 결과를 유지했습니다.');
       if(!!issue.source_turn_key!==!!issue.source_quote)throw badOutput('최종 검토의 인용과 대화 키가 일치하지 않습니다. 임시 결과를 유지했습니다.');
+      if(locations.size&&/^@[0-9]+$/.test(issue.ref)){
+        const row=locations.get(issue.ref),kind=issue.kind==='promise'?'thread':issue.kind;
+        if(!row||row.kind!==kind)throw badOutput('보류 항목의 번호와 종류가 일치하지 않습니다. 임시 결과를 유지했습니다.');
+        issue.ref=row.ref;
+      }
       if(issue.kind==='current_state'&&!stateRefs.has(issue.ref))throw badOutput('최종 검토가 실제 현재상태 섹션을 지정하지 않았습니다. 임시 결과를 유지했습니다.');
       if(issue.source_quote){
         const allowed=['current_state','event','reference','thread','promise'].includes(issue.kind)&&packet.memory?memorySourceKeys:['knowledge','relationship'].includes(issue.kind)?observeSourceKeys:null;
@@ -62954,10 +63047,22 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     const receipt={status:review.status==='pass'?'pass':'qualified',packet:index,sourceKey,candidateSignature:signature};
     if(review.issues.length){
       const contains=(value,quote)=>typeof value==='string'?value.includes(quote):!!value&&typeof value==='object'&&Object.values(value).some(item=>contains(item,quote));
+      const visible=new Map();
+      for(const [field,kind] of fields)for(const row of candidateContent[field]||[]){
+        if(!row?.id)continue;
+        const key=draftReviewTargetKey({kind,ref:row.id});
+        visible.set(key,visible.has(key)?null:row);
+      }
+      receipt.visibleTargets=visible;
       receipt.rulings=[];receipt.repairs=[];receipt.unprovenQualifications=[];
       for(const {action,candidate_quote,memory_note,relationship_field,...issue} of review.issues){
         if(!memory_note.trim())throw badOutput('원문 대조 후 기억에 사용할 AI 판정이 비어 있습니다.');
-        const matched=candidate_quote.trim().length>=2&&contains(data.final_candidate,candidate_quote);
+        const matched=candidate_quote.trim().length>=2&&contains(candidateContent,candidate_quote);
+        const targetRef=canonicalDraftReviewTarget(issue);
+        const visibleRow=targetRef&&visible.get(draftReviewTargetKey(targetRef));
+        const unlocated=!!priorDecision?.locate_issues&&(
+          targetRef&&!visibleRow||candidate_quote.trim()&&(!matched||visibleRow&&!contains(visibleRow,candidate_quote))
+        );
         let field='';
         if(issue.kind==='relationship'){
           const relation=(room.relationships||[]).find(row=>row.id===issue.ref);
@@ -62967,8 +63072,8 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
         }
         const scope=field?{relationship_field:field}:{};
         receipt.rulings.push({kind:issue.kind,ref:issue.ref,source:issue.source_turn_key||original.at(-1)?.key||'',quote:matched?candidate_quote:'',note:memory_note.trim(),...scope});
-        if(action==='repair'||!issue.source_quote){
-          const target={...issue,...scope};
+        if(action==='repair'||!issue.source_quote||unlocated){
+          const target={...issue,...scope,...(unlocated?{unlocated:true}:{})};
           draftIssueRulings.set(target,receipt.rulings.at(-1));
           (action==='repair'?receipt.repairs:receipt.unprovenQualifications).push(target);
         }
