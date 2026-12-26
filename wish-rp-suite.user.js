@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.150
+// @version      0.5.151
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.151 · 마지막 답변 삭제 후 임시 정리 재개와 보류 항목 인용 대조 */
 /* 0.5.150 · 정리 후 원문 조회 시간 초과 복구 및 재보류 범위 축소 */
 /* 0.5.149 · 위치 확인을 마친 보류본 별도 보관과 원문 분할 복구 */
 /* 0.5.148 · 기존 정리 보류 복구와 실제 후보별 원문 대조 */
@@ -874,7 +875,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.150'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.151'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50527,7 +50528,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.150-suite';
+  const SCRIPT_VERSION = '0.5.151-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -59846,7 +59847,13 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
         if(goal&&!root.plan[field].some(row=>row.key===goal))throw bad();
       }
     };
-    if(parent)checkParent(frame,list);
+    const unconfirmed=turns({stable:frame.messages.slice(0,frame.messages.length-frame.stable.length)});
+    // During replay the archived parent can have the same temporarily
+    // unconfirmed goal. Verify every original pair, then wait. Publication
+    // always rechecks the parent against confirmed turns only.
+    const parentWaiting=parent&&unconfirmed.length===1&&Object.values(parent.goals).includes(unconfirmed[0].key);
+    if(parentWaiting)checkParent({...frame,stable:frame.messages},list.concat(unconfirmed));
+    else if(parent)checkParent(frame,list);
     if(emptyDraftSettingsRecoverable(d)){
       if(epoch!==localRestoreEpoch||state.currentRoom!==room||ExternalReplay.changed(apiChatIdOf(room),replay))throw Error('방 또는 복원 기준이 바뀌어 임시 정리를 보류했습니다.');
       const liveBasis=draftBasis(room,cog,livePacks());
@@ -59864,24 +59871,31 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       d={...d,total:goalTotals};await persistDraft(room,d);assertBasis(cog,frame);
     }
     if(!force&&!draftAllowed(room,d)){room.unified.draft={...draftSummary(d),phase:'paused'};return false;}
-    if(draftFinished(d)&&!sourceStillPresent(d.sourceManifest,frame.stable)){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
+    if(parentWaiting||(draftFinished(d)&&!sourceStillPresent(d.sourceManifest,frame.stable))){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
     active.add(room.chatId);quietCheck=false;
     if(!draftFinished(d)){
-      const unconfirmed=turns({stable:frame.messages.slice(0,frame.messages.length-frame.stable.length)}),u=d.room.unified;
-      const p0={memory:!!d.goals.memory&&String(u.memoryCursor)!==d.goals.memory.messageId,observe:!!d.goals.observe&&String(u.observeCursor)!==d.goals.observe.messageId,mem:afterConfirmed(list,u.memoryCursor,unconfirmed),obs:afterConfirmed(list,u.observeCursor,unconfirmed)};
-      p0.memory=p0.memory&&!!p0.mem.length;p0.observe=p0.observe&&!!p0.obs.length;
-      if(!p0.memory&&!p0.observe){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
+      const u=d.room.unified;
       // Reproduce the exact paid batch width across upgrades. Newly collected
       // short turns can share a request; saved 16-turn candidates stay reusable.
-      let savedWidth=0;
+      let savedWidth=0,waitingForTail=false;
       if(d.pendingBatch){
-        try{const saved=JSON.parse(d.pendingBatch.planKey);savedWidth=new Set([...(saved.mem||[]),...(saved.obs||[])].map(row=>String(row.key))).size;}catch{throw draftChangedError(['저장된 정리 후보 범위']);}
+        try{
+          const saved=JSON.parse(d.pendingBatch.planKey),keys=new Set([...(saved.mem||[]),...(saved.obs||[])].map(row=>String(row.key)));
+          savedWidth=keys.size;
+          waitingForTail=unconfirmed.length===1&&keys.has(unconfirmed[0].key);
+        }catch{throw draftChangedError(['저장된 정리 후보 범위']);}
         if(savedWidth<1||savedWidth>48)throw draftChangedError(['저장된 정리 후보 범위']);
       }
+      // Deleting the newest reply can unconfirm the last paid turn. Include it
+      // only to verify the exact saved plan, never to stage or publish a result.
+      const planRows=waitingForTail?list.concat(unconfirmed):list;
+      const p0={memory:!!d.goals.memory&&String(u.memoryCursor)!==d.goals.memory.messageId,observe:!!d.goals.observe&&String(u.observeCursor)!==d.goals.observe.messageId,mem:afterConfirmed(planRows,u.memoryCursor,unconfirmed),obs:afterConfirmed(planRows,u.observeCursor,unconfirmed)};
+      p0.memory=p0.memory&&!!p0.mem.length;p0.observe=p0.observe&&!!p0.obs.length;
+      if(!p0.memory&&!p0.observe){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
       const draftWidth=WishRecoveryPolicy.width(d.outputRecovery,tidyRecoveryKey());
       const liveWidth=tidyRecoveryWidth(room);
       const adaptiveWidth=draftWidth&&liveWidth?Math.min(draftWidth,liveWidth):draftWidth||liveWidth;
-      const batch=limitLiveBatch(list,p0,u,unconfirmed,savedWidth,adaptiveWidth),p=batch.plan;
+      const batch=limitLiveBatch(planRows,p0,u,unconfirmed,savedWidth,adaptiveWidth),p=batch.plan;
       // Preserve one uncommitted paid response before any optional repair. The
       // original request carries delta tokens, IDs and exact source scope; never
       // regenerate it for a resumed candidate or publish it as live memory.
@@ -59898,6 +59912,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
           if(!Number.isInteger(pending.relationshipRejectionCount)||pending.relationshipRejectionCount<1)throw draftChangedError(['저장된 관계 철회 개수']);
           checkRelationshipRejectionAudit(pending.relationshipRejections,pending.request.relationshipRange?.rows??p.obs,pending.data?.observe?.relationship_upsert,pending.relationshipRejectionCount);
         }
+        if(waitingForTail){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
       }else{
         const req=request(d.room,d.cog,d.packs,p,{liveBatch:true,...areaOptions(d.room),continuityReference:{memory:p.memory?continuityReference(list,p.mem):undefined,observe:p.observe?continuityReference(list,p.obs):undefined}});
         const system=req.guide+'\n[응답 스키마]\n'+JSON.stringify(req.schema);WishMemorySafety.wire(system,req.prompt);
@@ -63043,6 +63058,30 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
     }
   }
 
+  // A wrong short label can only be replaced from the numbered rows actually sent.
+  // A second occurrence, even inside a longer body, makes the quote ambiguous.
+  function uniqueReviewLocation(locations,kind,issue){
+    const quote=issue.candidate_quote;
+    if(quote.trim().length<4||issue.relationship_field&&kind!=='relationship')return null;
+    let match=null;
+    for(const entry of locations.values()){
+      const row=entry.row;
+      const bodies=entry.kind==='relationship'?[row.current,row.trajectory]:
+        entry.kind==='thread'?[row.detail,row.closed?.how]:
+        [entry.kind==='current_state'?row.body:entry.kind==='event'?row.summary:row.content];
+      for(const [index,body] of bodies.entries()){
+        if(typeof body!=='string'||!body.includes(quote))continue;
+        if(match||body!==quote||entry.kind!==kind||row.enabled===false)return null;
+        if(kind==='relationship'&&(index&&row.history_scope||
+          issue.relationship_field&&issue.relationship_field!==(index?'trajectory':'current')))return null;
+        match=entry;
+      }
+    }
+    if(!canonicalDraftReviewTarget(match))return null;
+    for(const other of locations.values())if(other!==match&&other.kind===kind&&other.ref===match.ref)return null;
+    return match;
+  }
+
   // A final read-only review sees complete original turns against the same final
   // candidate. The caller persists packet completion and promotes only after all
   // packets pass; this helper never changes saved or injected memory.
@@ -63176,7 +63215,7 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
         marked[field]=fc[field].map(row=>{
           if(!row?.id)return row;
           const key='@'+(locations.size+1);
-          locations.set(key,{kind,ref:row.id});
+          locations.set(key,{kind,ref:row.id,row});
           return {...row,review_ref:key};
         });
       }
@@ -63205,21 +63244,25 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     for(const issue of review.issues){
       if(!issue.message.trim())throw badOutput('최종 검토에서 구체적인 확인 사유를 받지 못했습니다. 임시 결과를 유지했습니다.');
       if(!!issue.source_turn_key!==!!issue.source_quote)throw badOutput('최종 검토의 인용과 대화 키가 일치하지 않습니다. 임시 결과를 유지했습니다.');
-      if(locations.size&&/^@[0-9]+$/.test(issue.ref)){
-        const row=locations.get(issue.ref),kind=issue.kind==='promise'?'thread':issue.kind;
-        if(!row||row.kind!==kind)throw badOutput('보류 항목의 번호와 종류가 일치하지 않습니다. 임시 결과를 유지했습니다.');
-        issue.ref=row.ref;
-      }
-      if(issue.kind==='current_state'&&!stateRefs.has(issue.ref))throw badOutput('최종 검토가 실제 현재상태 섹션을 지정하지 않았습니다. 임시 결과를 유지했습니다.');
+      let exactSource=false;
       if(issue.source_quote){
         const allowed=['current_state','event','reference','thread','promise'].includes(issue.kind)&&packet.memory?memorySourceKeys:['knowledge','relationship'].includes(issue.kind)?observeSourceKeys:null;
         const rows=[...source.values()],sent=[...source.keys()];
         const proofs=['USER','ASSISTANT'].map(role=>bindRepairEvidence({source_turn_key:issue.source_turn_key,role,quote:issue.source_quote},rows,allowed||sent,sent)).filter(Boolean);
         const exactKey=proofs.find(proof=>proof.source_turn_key===issue.source_turn_key);
+        // Never correct a location and a source key in the same ruling.
+        exactSource=!!exactKey&&proofs.length===1;
         const anchors=new Set((exactKey?[exactKey]:proofs).map(proof=>proof.source_turn_key));
         if(anchors.size!==1)throw badOutput('최종 검토의 원문 인용을 해당 작업 범위에서 확인하지 못했습니다. 임시 결과를 유지했습니다.');
         issue.source_turn_key=anchors.values().next().value;
       }
+      if(locations.size&&/^@[0-9]+$/.test(issue.ref)){
+        const numbered=locations.get(issue.ref),kind=issue.kind==='promise'?'thread':issue.kind;
+        const row=numbered?.kind===kind?numbered:exactSource&&uniqueReviewLocation(locations,kind,issue);
+        if(!row)throw badOutput('보류 항목의 번호와 종류가 일치하지 않습니다. 임시 결과를 유지했습니다.');
+        issue.ref=row.ref;
+      }
+      if(issue.kind==='current_state'&&!stateRefs.has(issue.ref))throw badOutput('최종 검토가 실제 현재상태 섹션을 지정하지 않았습니다. 임시 결과를 유지했습니다.');
     }
     let checkedRejections=[];
     if(rejectionChecks.length){

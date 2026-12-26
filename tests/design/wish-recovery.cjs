@@ -274,6 +274,59 @@ async function check(b){
       d=legacy(fresh([blocked(issue({kind:'event',ref:'@2'}))]));
       await rejects(()=>cycle(d,'retry'),'WISH_REVIEW_PROVIDER_OUTPUT');
       check(!t.published&&t.saved.reviewHold.attempted,'alias for a different kind not accepted');
+      // An observe-only location check sent @1 for a fact and @2 for a relationship.
+      const relation={id:'r1',speaker:'지아',target:'동호',current:'친구가 되어 매주 모임에 나간다.',trajectory:'처음 같이 책을 읽었다.',unresolved:''};
+      const obs=Array.from({length:5},(_,i)=>({key:'u'+(i+6),assistantId:'a'+(i+6),userText:'독서 모임 '+(i+6)+'회에 참가했다.',assistantText:'책을 읽었다.'}));
+      const misplaced=issue({kind:'relationship',ref:'@1',relationship_field:'current',candidate_quote:relation.current,
+        source_turn_key:'u6',source_quote:'독서 모임 6회에 참가했다.',memory_note:'모임에 참가했다. 매주 참석할지는 미정이다.'});
+      const observeHold=(change={},setup=()=>{})=>{
+        const d=fresh([blocked({...misplaced,...change})]);
+        d.room=clone(d.baseRoom);d.room.relationships=[{...relation}];
+        d.cog.facts=[{id:'f1',label:'수첩',content:example,automatic:true}];d.cog.state.catalog.facts=['f1'];
+        d.packets=[{memory:false,observe:true,mem:[],obs:clone(obs)}];
+        d.memoryChanged=false;d.observeChanged=true;d.goals={observe:{messageId:'u10'}};
+        d.room.unified.observeCursor='u10';d.total={memory:0,observe:5};
+        setup(d);
+        return legacy(d);
+      };
+      for(const [ref,kind,quote,field,id] of [
+        ['@2','relationship',relation.current,'current','r1'],
+        ['@1','relationship',relation.current,'current','r1'],
+        ['@99','relationship',relation.trajectory,'trajectory','r1'],
+        ['@2','knowledge',example,'','f1']
+      ]){
+        d=observeHold({ref,kind,candidate_quote:quote,relationship_field:field});
+        try{await cycle(d);}catch(e){throw Error(kind+' '+ref+' '+e.code+' '+e.message);}
+        const sent=t.calls[0],u=t.published?.room.unified,r=u?.reviewRulings?.[0];
+        check(t.calls.length===1&&!sent.scope.memory.length&&sent.scope.observe.join()==='u6,u7,u8,u9,u10'&&
+          sent.final_candidate.facts[0].review_ref==='@1'&&sent.final_candidate.relationships[0].review_ref==='@2'&&
+          u?.observeCursor==='u10'&&!u.memoryCursor&&r?.kind===kind&&r.ref===id&&r.source==='u6'&&r.quote===quote&&
+          (r.relationship_field||'')===field&&!t.saved.reviewHold,'five-turn location '+kind+' '+ref+' uses verified target '+id);
+      }
+      for(const [label,change,setup] of [
+        ['partial',{candidate_quote:'친구가 되어 매주 모임에'}],
+        ['whitespace',{candidate_quote:relation.current+' '}],
+        ['short',{candidate_quote:'친구'},d=>{d.room.relationships[0].current='친구';}],
+        ['metadata',{candidate_quote:'동호와 지아'},d=>{d.room.relationships[0].unresolved='동호와 지아';}],
+        ['different kind',{candidate_quote:example}],
+        ['conflicting field',{relationship_field:'trajectory'}],
+        ['disabled row',{},d=>{d.room.relationships[0].enabled=false;}],
+        ['invalid target ID',{},d=>{d.room.relationships[0].id='r'.repeat(201);}],
+        ['duplicate field',{},d=>{d.room.relationships[0].trajectory=relation.current;}],
+        ['duplicate row',{},d=>{d.room.relationships.push({...relation,id:'r2',target:'우진'});}],
+        ['same quote in fact',{},d=>{d.cog.facts[0].content=relation.current;}],
+        ['same quote inside longer body',{},d=>{d.cog.facts[0].content='이후 '+relation.current;}],
+        ['no source',{source_turn_key:'',source_quote:''}],
+        ['unknown key',{source_turn_key:'u99'}],
+        ['different turn',{source_turn_key:'u7'}],
+        ['incorrect quote',{source_quote:'모임에 참석하지 않았다.'}],
+        ['ambiguous speaker',{},d=>{d.packets[0].obs[0].assistantText=obs[0].userText;}]
+      ]){
+        d=observeHold(change,setup);
+        try{await rejects(()=>cycle(d),'WISH_REVIEW_PROVIDER_OUTPUT');}catch(e){throw Error(label+' '+e.message);}
+        check(t.calls.length===1&&!t.published&&!t.saved.reviewProjection&&!t.saved.reviewRulings.length&&
+          t.saved.reviewHold.attempted&&!t.saved.reviewIndex,'unproven location stays held: '+label);
+      }
       d=fresh([pass]);
       slot(d.room).content+='\n\n## 3. 계획\n불확실한 계획';
       d=t.checkpointDraftReviewProjection(d,[current('state_0')]);

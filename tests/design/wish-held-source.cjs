@@ -73,7 +73,8 @@ async function check(b,mode){
         ok(sort(decoded)===sort(JSON.parse(prompt)),'all facts round trip');
         return {saved};
       }
-      const people=['timeout','twice','nested','stale','oldtimeout','mismatch','single','drift'].includes(mode);
+      const pending=mode.startsWith('pending');
+      const people=pending||['timeout','twice','replayTail','replayEdit','nested','stale','oldtimeout','mismatch','single','drift'].includes(mode);
       t.history=Array.from({length:21},(_,i)=>[
         {_id:'u'+(i+1),role:'user',content:'독서 모임 '+(i+1)+'회에 참가했다.'},
         {_id:'a'+(i+1),role:'assistant',content:'의자에 앉아 책을 읽었다.'}
@@ -88,6 +89,54 @@ async function check(b,mode){
       await t.saveRoom(room);
       const frame=t.stableFrame([...t.history.slice(0,22)].reverse()),rows=t.turns(frame);
       ok(rows.length===10,'fixture rows '+rows.length);
+      if(pending){
+        if(mode==='pendingSwitch')t.history.forEach((m,i)=>{
+          m.turnId=m._id;if(i)m.parentTurnId=t.history[i-1]._id;
+        });
+        // Allow both proof reads to time out. A busy host can defer after the first.
+        t.timeouts=2;t.pass=true;
+        await t.run(room);
+        if(!t.calls.length&&t.scheduled.some(s=>s.delay===3000||s.delay===1500)){
+          await new Promise(resolve=>setTimeout(resolve,3000));await t.run(room);
+        }
+        const paid=await t.readDraft(room);
+        ok(paid?.pendingBatch?.data?.observe&&t.calls.length===1&&t.proofReads>0&&
+          t.calls[0].obs.join()==='u6,u7,u8,u9,u10'&&room.unified.lastErrorCode==='WISH_HISTORY_PROOF_TIMEOUT','saved paid candidate');
+        const latest=t.history.pop(); // Only a11 was unconfirmed. Now a10 is temporarily unconfirmed.
+        if(mode==='pendingReplace')t.history[19]={...t.history[19],_id:'a10new',content:'다른 답변'};
+        if(mode==='pendingDelete')t.history.splice(19,1);
+        if(mode==='pendingSwitch'){
+          // Both versions still exist, but u11 now continues the other reply.
+          t.history.splice(20,0,{...t.history[19],_id:'a10new',turnId:'a10new',content:'다른 답변'});
+          t.history.at(-1).parentTurnId='a10new';
+        }
+        if(mode==='pendingOoc')t.history.push({_id:'uooc',role:'user',content:'[OOC: 요약해 줘.]'},{_id:'aooc',role:'assistant',content:'요약'});
+        t.scheduled=[];
+        await t.run(room,'retry');
+        const current=async()=>(await t.getRoom(room.chatId)).unified;
+        let saved=await current(),draft=await t.readDraft(room);
+        ok(saved.memoryCursor==='u10'&&saved.observeCursor==='a5'&&t.calls.length===1&&!t.reviews,'no early publication or repeat');
+        if(['pendingReplace','pendingDelete','pendingSwitch'].includes(mode)){
+          ok(saved.lastErrorCode==='WISH_DRAFT_CHANGED'&&saved.draft.restartRequired&&draft.pendingBatch,'changed paid source must block');
+          return t.calls;
+        }
+        if(mode==='pendingTail'){
+          ok(!saved.lastError&&!saved.draft.restartRequired&&draft.phase==='waiting'&&
+            JSON.stringify(draft.pendingBatch)===JSON.stringify(paid.pendingBatch),'unchanged paid source must wait');
+          t.history.push({...latest,_id:'a11new',content:'새 답변'});
+          t.scheduled=[];
+          rp.U3.observeFrame(room,t.stableFrame([...t.history].reverse()));
+          ok(t.scheduled.some(s=>!s.force),'new answer wakes the waiting draft');
+          await t.run(room);
+          draft=await t.readDraft(room);
+        }
+        ok(draft.phase==='review'&&draft.packets[0].obs.at(-1).assistantId==='a10'&&t.calls.length===1,'review original five turns');
+        await t.run(room);
+        saved=await current();
+        ok(saved.memoryCursor==='u10'&&saved.observeCursor==='u10'&&!saved.draft&&!saved.lastError&&
+          !await t.readDraft(room)&&t.calls.length===1&&t.reviews===1,'publish once through original goal');
+        return t.calls;
+      }
       const cog=await t.bridge().snapshotRaw(t.apiChatIdOf(room));
       const packet=people?{memory:false,observe:true,mem:[],obs:rows.slice(5)}:{memory:true,observe:true,mem:rows,obs:offset?rows.slice(5):rows.slice(0,5)};
       const packs=t.visibleLorePacksForRoom(room).filter(p=>(room.activeLorePackIds||[]).includes(p.scopeId));
@@ -146,10 +195,28 @@ async function check(b,mode){
         const checkpoint=await t.readDraft(room);
         ok(checkpoint?.pendingBatch?.data?.observe&&room.unified.retry?.at&&t.proofReads===2&&t.calls.length===1,'paid result retained after two timeouts');
         const parent=room.unified.heldReplay.id;
-        await t.run(room,'retry');
+        const replayTail=mode==='replayTail'||mode==='replayEdit';
+        if(replayTail){
+          const last=t.history.pop();
+          if(mode==='replayEdit')t.history[19]={...t.history[19],content:'변경된 답변'};
+          await t.run(room,'retry');
+          const wait=await t.readDraft(room),saved=(await current()).unified;
+          ok(saved.observeCursor==='a5'&&saved.heldReplay.id===parent&&t.calls.length===1&&!t.reviews&&
+            JSON.stringify(wait.pendingBatch)===JSON.stringify(checkpoint.pendingBatch),'keep recovery and paid response');
+          if(mode==='replayEdit'){
+            ok(saved.lastErrorCode==='WISH_DRAFT_CHANGED'&&saved.draft.restartRequired,'edited recovery source blocked');
+            return t.calls;
+          }
+          ok(wait.phase==='waiting'&&!saved.lastError&&!saved.draft.restartRequired,'recovery also waits on unchanged tail');
+          t.history.push({...last,_id:'a11new',content:'다시 쓴 답변'});
+          t.scheduled=[];
+          rp.U3.observeFrame(room,t.stableFrame([...t.history].reverse()));
+          ok(t.scheduled.some(s=>!s.force),'new answer wakes recovery');
+        }
+        await t.run(room,replayTail?'':'retry');
         const child=await t.readDraft(room);
         ok(t.calls.length===1&&child?.phase==='review','resume paid answer');
-        if(mode==='twice'){
+        if(mode==='twice'||replayTail){
           t.pass=true;
           await t.run(room);
           ok(t.reviews===1&&t.calls.length===1&&clean(await current()),'one saved response, one review');
@@ -254,4 +321,4 @@ async function check(b,mode){
     assert.deepEqual(p.errors,[]);
   }finally{await p.close();}
 }
-(async()=>{const b=await browser();try{for(const mode of (process.env.HOLD_CASE||"auto manual fail abort insert edit lateInsert offset new timeout stale oldtimeout twice compact nested single mismatch drift").split(" "))await check(b,mode)}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{const b=await browser();try{for(const mode of (process.env.HOLD_CASE||"auto manual fail abort insert edit lateInsert offset new timeout stale oldtimeout twice replayTail replayEdit compact nested single mismatch drift pendingTail pendingReplace pendingDelete pendingSwitch pendingOoc").split(" "))await check(b,mode)}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
