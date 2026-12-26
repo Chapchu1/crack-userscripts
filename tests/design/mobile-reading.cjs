@@ -1826,7 +1826,7 @@ async function continuousRead(b, edge) {
         },edge);
         await p.waitForTimeout(320);
         const result={};
-        for (const mode of ['short','long','stream','busy','tab','tabDone','return','doneBurst','doneBefore','doneRecycle','doneAfter','doneRemount','tabBottom','rest','brake','brakeRelease','near','tabEnd','returnEnd','doneEnd','bareEnd','trimEnd']) {
+        for (const mode of ['short','long','stream','busy','blocked','tab','tabDone','return','doneBurst','doneBefore','doneRecycle','doneAfter','doneRemount','tabBottom','rest','brake','brakeRelease','near','tabEnd','returnEnd','doneEnd','bareEnd','trimEnd']) {
             await p.evaluate(mode=>{
                 if(mode==='bareEnd'){
                     const reply=document.createElement('div');
@@ -1852,12 +1852,19 @@ async function continuousRead(b, edge) {
                 let worst=0, travel=0;
                 window.midWrites=[];
                 if(!atEnd) drag('touchstart',490);
-                const steps=atEnd?[]:mode==='near'?[8,26,32,32,22]:['long','stream','busy'].includes(mode)?[8,26,32,32,30,25,18,14,11,7,5,4,2]:mode==='short'?[8]:[60,85,69];
+                const steps=atEnd?[]:mode==='near'?[8,26,32,32,22]:['long','stream','busy','blocked'].includes(mode)?[8,26,32,32,30,25,18,14,11,7,5,4,2]:mode==='short'?[8]:[60,85,69];
                 for(const [i,dy] of steps.entries()){
                     travel+=dy;
                     if(!i||steps.length<4||i>=7) drag('touchmove',490-travel);
+                    const stall = mode==='blocked' && !i ? new Promise(r=>sc.addEventListener('scroll',r,{once:true})) : null;
                     place(sc.scrollTop+dy);
-                    await wait(mode==='busy'&&i===3?287:33);
+                    if (stall) {
+                        // The compositor can advance before the page has had
+                        // one opportunity to observe a stationary finger.
+                        await stall;
+                        const until=performance.now()+125;
+                        while (performance.now()<until) {}
+                    } else await wait(mode==='busy'&&i===3?287:33);
                     worst=Math.max(worst,Math.abs(line.getBoundingClientRect().top-top+travel));
                 }
                 const writes=midWrites.length;
@@ -1929,10 +1936,170 @@ async function continuousRead(b, edge) {
     } finally { await p.close(); }
 }
 
+// A second touch can stop inertia before the browser emits the last scroll.
+// Follow the visible text through streaming re-renders, not the recycled slot.
+async function streamHandoff(b, edge) {
+    const p = await chat(b, {reverse:true, edge});
+    try {
+        const results = await p.evaluate(async edge => {
+            const sc = document.querySelector('#sc'), row = document.querySelector('#latest');
+            const md = row.querySelector('.wrtn-markdown');
+            const place = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set.bind(sc);
+            const wait = ms => new Promise(r=>setTimeout(r,ms));
+            const fire = (type, y) => row.dispatchEvent(new TouchEvent(type, {bubbles:true,
+                touches:y==null ? [] : [new Touch({identifier:1,target:row,clientX:210,clientY:y})]}));
+            const text = i => '읽던 문단 ('+i+')';
+            md.innerHTML = Array.from({length:62}, (_,i)=>'<p style="margin:0;height:58px">'+text(i)+'</p>').join('');
+            const errors = {};
+            for (const mode of ['down','up','cancel','coalesce','grow','busyGrowth','jump','reverseJump','reuse','remount','speaker','prefix','duplicate','paused']) {
+                freeScroll(0);
+                Array.from(md.children).forEach((el,i)=>el.textContent=text(i));
+                await wait(160);
+                place((edge==='reverse'?0:sc.scrollHeight-sc.clientHeight)-1950);
+                await wait(170);
+                const line = document.elementsFromPoint(205,36).find(n=>n.tagName==='P' && md.contains(n));
+                const format = ['speaker','prefix','duplicate'].includes(mode);
+                if (format) {
+                    md.firstElementChild.textContent=mode==='prefix'?'세강은 돌아갔다.':'세강';
+                    line.textContent='세강';
+                }
+                dataLayer.push({event:'generate_open'});
+                const key = line.textContent;
+                const y = () => (format ? line : Array.from(md.children).find(el=>el.textContent===key)).getBoundingClientRect().top;
+                let expected = y();
+                if (format) line.textContent=mode==='speaker'?'🔥 세강':'상우';
+                else if (mode==='reuse' || mode==='remount') {
+                    Array.from(md.children).forEach((el,i)=>el.textContent=text(i-7));
+                    if (mode==='remount') md.innerHTML=md.innerHTML;
+                } else {
+                    const dir = mode==='up' ? -1 : 1;
+                    fire('touchstart',300);
+                    fire('touchmove',300-dir*90);
+                    const scrolled = new Promise(resolve=>sc.addEventListener('scroll',resolve,{once:true}));
+                    place(sc.scrollTop+dir*75);
+                    await scrolled;
+                    if (mode==='paused') await wait(155);
+                    fire('touchend');
+                    expected -= dir*75;
+                    if (mode==='paused') place(sc.scrollTop+58);
+                    else if (mode==='jump') jump();
+                    else if (mode==='reverseJump') place(sc.scrollTop-58);
+                    else {
+                        const step = mode==='coalesce' ? 95 : dir*58;
+                        place(sc.scrollTop+step);
+                        expected -= step;
+                    }
+                    if (mode==='busyGrowth') {
+                        // Delay both the scroll event and timer until the next token arrives.
+                        const until=performance.now()+190;
+                        while (performance.now()<until) {}
+                        md.lastElementChild.style.height='162px';
+                    } else {
+                        fire('touchstart',290);
+                        if (mode==='grow') md.lastElementChild.style.height='104px';
+                        await wait(65);
+                        fire(mode==='cancel'?'touchcancel':'touchend');
+                    }
+                }
+                await wait(260);
+                const during = y()-expected;
+                dataLayer.push({event:'generate_done'});
+                await wait(140);
+                errors[mode]=[during,y()-expected].map(Math.round);
+            }
+            return errors;
+        },edge);
+        console.log(edge,'stream handoff',JSON.stringify(results));
+        for (const [mode,drift] of Object.entries(results)) assert.deepEqual(drift,[0,0],mode+' should keep the last read line');
+        const late = await p.evaluate(async edge=>{
+            const sc = document.querySelector('#sc'), row = document.querySelector('#latest');
+            const wait = ms => new Promise(r=>setTimeout(r,ms));
+            const place = Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set.bind(sc);
+            const errors = {};
+            for (const mode of ['End','Home','wheel','back','jump','wheelJump']) {
+                freeScroll(0);
+                const max = sc.scrollHeight-sc.clientHeight;
+                const end = edge==='reverse'?0:max;
+                place(end-800);
+                await wait(240);
+                reader.beginOutput();
+                const start=sc.scrollTop;
+                const goal=mode==='Home'?end-max:mode==='End'?end:mode==='back'?start-31:mode==='wheel'?start+31:start;
+                if (mode==='End'||mode==='Home') row.dispatchEvent(new KeyboardEvent('keydown',{key:mode,bubbles:true}));
+                else if(mode!=='jump') row.dispatchEvent(new WheelEvent('wheel',{deltaY:mode==='back'?-31:31,bubbles:true}));
+                place(mode==='jump'||mode==='wheelJump'?end:goal);
+                const until=performance.now()+200;
+                while(performance.now()<until){}
+                await wait(300);
+                errors[mode]=Math.round(sc.scrollTop-goal);
+            }
+            return errors;
+        },edge);
+        console.log(edge,'delayed input',late);
+        assert.ok(Object.values(late).every(v=>!v),'delayed navigation');
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
+async function streamInfo(b, edge) {
+    const p = await chat(b,{reverse:true,edge});
+    const cdp = await p.context().newCDPSession(p);
+    try {
+        await p.evaluate(edge=>{
+            const paragraphs = Array.from({length:25},(_,i)=>'<p style="margin:0;height:41px">장면 '+i+'</p>').join('');
+            const cls = edge==='reverse' ? 'markdown-body' : 'wrtn-markdown';
+            document.querySelector('#latest').insertAdjacentHTML('beforebegin',
+                '<div id="pending"><div class="'+cls+'" style="padding-bottom:950px">'+paragraphs+
+                '<div id="info"><button>복사</button><pre style="margin:0">INFO\n현재 위치\n정리 중</pre></div></div></div>');
+            window.infoGap = () => Math.round(document.querySelector('#igx-live-popup').getBoundingClientRect().top-
+                document.querySelector('#info').getBoundingClientRect().bottom);
+        },edge);
+        await p.waitForTimeout(400);
+        await p.evaluate(()=>{
+            const sc = document.querySelector('#sc');
+            freeScroll(0);
+            Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set.call(sc,sc.scrollTop-infoGap()-18);
+        });
+        await p.waitForTimeout(260);
+        await p.evaluate(()=>{
+            dataLayer.push({event:'generate_open'});
+            window.gaps=[infoGap()];
+            window.track = () => { gaps.push(infoGap()); window.nextFrame=requestAnimationFrame(track); };
+            track();
+            window.tokens=setInterval(()=>document.querySelector('#info pre').append('.'),130);
+        });
+        let k=0;
+        const at=Date.now()/1000;
+        const touch=(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,timestamp:at+(++k)*.012,
+            touchPoints:y?[{x:230,y}]:[]});
+        await touch('touchStart',496);
+        for(let i=1;i<=8;i++) await touch('touchMove',496-i*58);
+        await touch('touchEnd');
+        await p.waitForTimeout(500);
+        const result=await p.evaluate(async()=>{
+            clearInterval(tokens);
+            cancelAnimationFrame(nextFrame);
+            const info=document.querySelector('#info'), stream=document.querySelector('#pending');
+            const peak=Math.max(...gaps), end=infoGap(), btn=info.querySelector('button').getBoundingClientRect();
+            const reachable=info.contains(document.elementFromPoint(btn.left+5,btn.top+5));
+            stream.dataset.messageGroupId='123456789abcdef123456789';
+            dataLayer.push({event:'generate_done'});
+            await new Promise(r=>setTimeout(r,310));
+            return {peak,end,reachable,saved:infoGap(),draft:document.querySelector('#compose textarea').value};
+        });
+        console.log(edge,'stream INFO',result);
+        assert.ok(result.peak<48 && result.end>=0 && Math.abs(result.saved-result.end)<=1 && result.reachable);
+        assert.equal(result.draft,'초안 유지');
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
 (async () => {
     const b = await browser();
     try {
         for (const edge of ['nested','reverse']) {
+            await streamHandoff(b, edge);
+            await streamInfo(b, edge);
             await continuousRead(b, edge);
             await farReading(b, edge);
             await delayedJump(b, edge);

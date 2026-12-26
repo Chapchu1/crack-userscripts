@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.39
+// @version      4.18.40
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.39' || page.__CMU_41839_BOOT_PENDING__) return;
-    page.__CMU_41839_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.40' || page.__CMU_41840_BOOT_PENDING__) return;
+    page.__CMU_41840_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.39';
+    const VERSION = '4.18.40';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -24497,7 +24497,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // A saved answer can end in a full-height toolbar wrapper.
             // Its buttons keep their own size. An unrelated recommendations
             // panel outside the saved group still owns its original layout.
-            if (!tail.contains(node) && node.querySelector('button,a,[role="button"]') && !node.matches('[role="status"],[aria-busy="true"]') &&
+            // Before assignment, the INFO copy button can be inside the
+            // Markdown box itself or one of its nested layout wrappers.
+            if (!tail.contains(node) && !node.closest('.wrtn-markdown,.markdown-body') &&
+                node.querySelector('button,a,[role="button"]') && !node.matches('[role="status"],[aria-busy="true"]') &&
                 !node.querySelector('.wrtn-markdown,.markdown-body,[role="status"],[role="progressbar"],.animate-pulse')) return false;
             const css = getComputedStyle(node);
             if (/absolute|fixed|sticky/.test(css.position) || css.display === 'none' || css.display === 'contents') return false;
@@ -27641,7 +27644,6 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const blockSel = 'p,li,pre,blockquote,img,h1,h2,h3,h4,h5,h6';
         const watching = () => live() && settings.scrollLock === true && !document.hidden;
         const holding = (el = port) => !!output && el === port && watching() && output.room === getChatId() && !editing() && !restoring();
-        const finishing = (el = port) => !!output?.done && holding(el);
         const range = () => Math.max(0, port.scrollHeight - port.clientHeight);
         function blockKey(el) {
             if (!el) return '';
@@ -27667,6 +27669,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     if (!root || !port.contains(root)) continue;
                     const node = block && root.contains(block) ? block : root;
                     return { node, id: group?.getAttribute('data-message-group-id'), key: blockKey(node),
+                        before: block && blockKey(node.previousElementSibling), after: block && blockKey(node.nextElementSibling),
                         first: list.firstElementChild?.contains(node) || (!list.lastElementChild?.contains(node) &&
                             getComputedStyle(list).flexDirection === 'column-reverse'),
                         tag: node.tagName, y: node.getBoundingClientRect().top - v.top };
@@ -27707,9 +27710,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 const same = node?.isConnected && port.contains(node) && !node.closest(skip) && node.getClientRects().length &&
                     (!base.id || node.closest(groupSel)?.getAttribute('data-message-group-id') === base.id);
                 const trusted = same && base.id && (snap === bookmark || snap === output?.stable);
-                // A final render may reuse the old paragraph node for another
-                // line. Prefer a unique match in this turn over its old index.
-                if (!same || (base.key && (!trusted || finishing() || snap.resumed) && !blockKey(node).startsWith(base.key))) {
+                // A stream may recycle a paragraph before completion. An
+                // edit between unchanged neighbors stays put, even when a
+                // speaker name is repeated elsewhere in this same turn.
+                const changed = same && base.key && (!trusted || holding() || snap.resumed) &&
+                    !blockKey(node).includes(base.key);
+                if (changed && base.before === blockKey(node.previousElementSibling) &&
+                    base.after === blockKey(node.nextElementSibling)) {
+                    base.key = blockKey(node);
+                } else if (!same || changed) {
                     node = trusted ? node : null;
                     // A known group must never fall through to a different turn.
                     const list = marker.parentElement;
@@ -27717,7 +27726,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         : (base.first ? list.firstElementChild : list.lastElementChild);
                     if (base.key && scope && !scope.closest(skip)) {
                         const candidates = scope.tagName === base.tag ? [scope] : Array.from(scope.getElementsByTagName(base.tag));
-                        const matches = candidates.filter(el => blockKey(el).startsWith(base.key) &&
+                        const matches = candidates.filter(el => (same ? blockKey(el) === base.key : blockKey(el).startsWith(base.key)) &&
                             !el.closest(skip) && el.getClientRects().length);
                         if (matches.length === 1) {
                             node = base.node = matches[0];
@@ -28439,7 +28448,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (r.height < 2 || r.bottom <= top || r.top >= end || r.right <= v.left || r.left >= v.left + v.width ||
                     node.closest(skip + ',button,[role="button"],[contenteditable]')) continue;
                 snap.block = { node, id: node.closest(groupSel)?.getAttribute('data-message-group-id'), first,
-                    key: blockKey(node), tag: node.tagName, y: r.top - v.top };
+                    key: blockKey(node), before: blockKey(node.previousElementSibling), after: blockKey(node.nextElementSibling),
+                    tag: node.tagName, y: r.top - v.top };
                 if (reading && gap() > 6) bookmark = snap;
                 break;
             }
@@ -28448,16 +28458,30 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         // A busy main thread can deliver a native coast frame after the
         // inactivity timeout. Only accept an already visible, decelerating
         // step in the same direction, away from the end of this same list.
-        function delayedCoast() {
-            if (!movingUntil || !pan?.released || !pan.lastStep || pan.snap.port !== port ||
+        function delayedCoast(braking = false) {
+            if (!movingUntil || !pan?.released || pan.snap.port !== port ||
                 performance.now() - pan.released > 500 || !current()) return false;
             const step = port.scrollTop - pan.top;
-            return step * pan.lastStep > 0 && Math.abs(step) <= Math.abs(pan.lastStep) + 1 &&
-                gap() > 6 && range() === pan.max;
+            // On re-touch several compositor moves can arrive together. Use
+            // the same coast allowance as checkPan, never a jump to the end.
+            const last = pan.lastStep || (braking && pan.released - pan.at <= 90 ? pan.step : 0);
+            if (!(step * last > 0) || Math.abs(step) > Math.abs(last) * (braking ? 1.7 : 1) + 1 || gap() <= 6) return false;
+            if (range() === pan.max) return true;
+            // Text appended below the reader need not move the chosen line.
+            const target = holding() ? outputTarget(pan.snap, true) : null;
+            return Number.isFinite(target) && Math.abs(target - pan.top) < 1;
         }
         function settleMotion() {
             if (movingTouch && pan?.reversal) checkPan(false);
             if (!movingUntil || movingTouch) return;
+            // A busy frame can run this timeout before the matching scroll.
+            // Accept only the exact wheel/key destination already on screen.
+            if (!pan && output?.inputTop != null) {
+                const goal = output.inputTop;
+                output.inputTop = null;
+                if (holding() && current() && Math.abs(port.scrollTop - goal) < 1 && goal !== motionTop)
+                    rememberPan(snapshot());
+            }
             // The timer can run just before the queued scroll event. Give
             // that event one chance to update the saved line, never poll.
             if (delayedCoast() && !pan.waited) {
@@ -28510,7 +28534,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // scrollend. It is independent of the keyboard's longer grace period.
             movingUntil = performance.now() + 160;
             clearTimeout(motionTimer);
-            motionTimer = setTimeout(settleMotion, 170);
+            if (movingTouch && pan && !pan.reversal) {
+                // A delayed scroll callback is not evidence that the list
+                // stopped. Use the existing gesture timer to verify rest.
+                pan.rested = false;
+                motionTimer = setTimeout(() => {
+                    if (movingTouch && pan && current()) pan.rested = Math.abs(port.scrollTop - pan.top) < 1;
+                }, 90);
+            } else motionTimer = setTimeout(settleMotion, 170);
         }
         // A native or cached scroll method can bypass guard(). Its scroll
         // event can arrive in the middle of a real drag in the same direction.
@@ -28581,6 +28612,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // line and an unmarked stream that cannot be hit-tested yet.
             if (selected && holding()) {
                 output.stable = selected;
+                output.inputTop = null;
                 if (!pan) output.motionMark = selected;
             }
         }
@@ -28655,7 +28687,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             // until another touch sample confirms the movement or it persists.
             // A delayed touchmove alone is not a pause. Only start the
             // stationary-finger guard after the list itself has rested too.
-            if (scrolling && stopped && !reflow && step > 0 && (pan.drift || !continuous)) {
+            if (scrolling && stopped && !reflow && step > 0 &&
+                (pan.drift || (!continuous && (!movingTouch || pan.rested)))) {
                 const drift = pan.drift ??= { from: pan.snap, at: now, count: 0 };
                 if (++drift.count >= 3 && now - drift.at >= 40) {
                     const origin = outputTarget(drift.from, true);
@@ -28745,6 +28778,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             } else pan = null;
             motionSign = Math.sign(delta);
             motionTop = port.scrollTop;
+            if (output) output.inputTop = !touch && delta ? nativeBound(motionTop + delta, range()) : null;
             movement();
             cancelCorrections(); grace = 0;
             const s = cmuScrollLockState();
@@ -28848,7 +28882,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         listen(window, 'wheel', event => { if (event.deltaY) intent(event.target, event.deltaY); });
         listen(window, 'touchstart', e => {
             touchY = e.touches?.length === 1 ? e.touches[0].clientY : null;
-            pan = touchY != null && watching() && chatGesture(e.target, 0) ? startPan() : null;
+            const next = touchY != null && watching() && chatGesture(e.target, 0) ? startPan() : null;
+            // The last coast frame may already be visible before its scroll
+            // event. Transfer it before replacing the old gesture's history.
+            if (next && holding() && delayedCoast(true)) rememberPan(next.snap);
+            pan = next;
             if (pan) {
                 // Touching the list again brakes an earlier fling.
                 clearTimeout(motionTimer);
@@ -28909,7 +28947,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         });
         listen(window, 'keydown', e => {
             if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key) &&
-                !e.target?.closest?.('input,textarea,select,button,' + editable)) intent(e.target, /Up|Home/.test(e.key) || (e.key === ' ' && e.shiftKey) ? -1 : 1);
+                !e.target?.closest?.('input,textarea,select,button,' + editable)) {
+                const direction = /Up|Home/.test(e.key) || (e.key === ' ' && e.shiftKey) ? -1 : 1;
+                intent(e.target, /^(Home|End)$/.test(e.key) ? direction * Infinity : direction);
+            }
         });
         listen(window, 'scroll', onScroll);
         listen(document, 'focusin', focus);
@@ -28965,7 +29006,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             moving: () => movingTouch || !!movingUntil,
             reversed: sc => sc === port ? reverse : reverseOffsets(sc),
             stageLift, syncLift, lifting, liftPending, liftMoving, stopLift, liftStatus, onLiftTransition,
-            watchOutputShell, prepareSend, beginOutput, finishOutput, holding, finishing };
+            watchOutputShell, prepareSend, beginOutput, finishOutput, holding };
     })();
     // 4.11.1: PC 베이스의 stick-to-bottom 상태 제어. 위치 되돌리기/프레임 루프/네트워크 요청 없음.
     var CMU_SCROLL_LOCK;
@@ -43604,7 +43645,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41839_BOOT_PENDING__;
+        delete page.__CMU_41840_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
