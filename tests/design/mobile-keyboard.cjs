@@ -157,9 +157,103 @@ async function reopenFocused(p, editor, resize) {
     // A page-selected policy takes precedence even after a matching close.
     await p.evaluate(() => { document.querySelector('meta[name=viewport]').content += ', interactive-widget=resizes-visual'; });
     await p.waitForTimeout(360);
-    assert.ok(await resize(open) <= 406, 'respect page policy');
+    await resize(open);
+    await p.waitForTimeout(180);
+    assert.ok(await resize(open) <= 406, 'respect page policy after the keyboard settles');
     await restored();
     await p.evaluate(() => { document.querySelector('meta[name=viewport]').content = 'width=device-width,initial-scale=1'; });
+}
+
+// Android Back can retain the caret and a draft. On the next tap the first
+// short viewport may already be panned, or VK geometry may be missing/late.
+// Measure the painted Send row relative to the visible page, excluding Edge UI.
+async function draftReopen(p, editor, resize) {
+    const closed = 759.619, open = 405.33334;
+    const setRect = kind => p.evaluate(kind => {
+        const k = navigator.virtualKeyboard;
+        k.boundingRect = kind === 'empty' ? new DOMRect() :
+            new DOMRect(0, 406, kind === 'narrow' ? 305 : 411, 353);
+        k.dispatchEvent(new Event('geometrychange'));
+    }, kind);
+    const observe = () => p.evaluate(() => {
+        const box = document.getElementById('compose'), input = box.querySelector('[contenteditable]');
+        const send = box.querySelector('[aria-label="전송"]'), r = send.getBoundingClientRect();
+        return {
+            bottom: Math.round((box.getBoundingClientRect().bottom - visualViewport.offsetTop) * devicePixelRatio),
+            ready: document.activeElement === input && input.innerText.trim() === '*' &&
+                send.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        };
+    });
+    const back = async () => {
+        await p.evaluate(() => { visualViewport.offsetTop = 0; });
+        assert.ok(Math.abs(await resize(closed) - 731.6) < 1, 'restore the closed draft');
+        assert.equal(await editor.evaluate(el => document.activeElement === el), true);
+    };
+    const verify = async label => {
+        await p.waitForTimeout(180);
+        const { bottom, ready } = await observe();
+        console.log('draft reopen', label, bottom);
+        assert.ok(Math.abs(bottom - 1247) <= 3, label + ': expected a small margin above the URL bar, got ' + bottom);
+        assert.ok(ready, label + ': Send and the original draft remain usable');
+    };
+    await editor.evaluate(el => {
+        el.innerHTML = '<div>*</div>';
+        el.closest('#compose').style.height = '169.5px';
+        getSelection().collapse(el.firstChild, 1);
+    });
+    await setRect('full');
+    await back();
+    const panCaret = () => p.evaluate(async pan => {
+        visualViewport.offsetTop = pan;
+        visualViewport.dispatchEvent(new Event('scroll'));
+        await new Promise(requestAnimationFrame);
+    }, firstPan);
+    await editor.tap();
+    await panCaret();
+    await resize(open);
+    await verify('caret pan persists');
+    await resize(358);
+    assert.ok((await observe()).bottom <= 940, 'taller keyboard wins immediately');
+    await back();
+
+    await editor.tap();
+    await panCaret();
+    await setRect('empty');
+    await resize(closed); // VK can clear one frame before the short viewport.
+    await resize(open);
+    await verify('retained rectangle cleared during caret pan');
+    await setRect('narrow');
+    await p.waitForTimeout(180);
+    assert.ok((await observe()).bottom <= 1065, 'never infer a full keyboard from a partial one');
+    await setRect('empty');
+    await back();
+
+    await editor.tap();
+    await resize(open);
+    await verify('waiting for the first geometry event');
+    await setRect('full');
+    await verify('matching full-width keyboard arrives after visual resize');
+    await p.evaluate(() => {
+        const hit = document.elementFromPoint.bind(document);
+        document.elementFromPoint = (x, y) => x > 350 && y >= visualViewport.height ? null : hit(x, y);
+    });
+    await resize(open);
+    await p.waitForTimeout(180);
+    assert.ok((await observe()).bottom <= 1066, 'clipping on the Send side cancels the estimate');
+    await p.evaluate(() => { delete document.elementFromPoint; });
+    await setRect('empty');
+    await back();
+    await p.waitForTimeout(370);
+    await resize(open);
+    await verify('same focused editor without a new tap');
+    await back();
+
+    await editor.tap();
+    await p.evaluate(() => { visualViewport.offsetTop = 48; });
+    await resize(open);
+    await p.waitForTimeout(180);
+    assert.ok((await observe()).bottom <= 1066, 'large unconfirmed pan keeps the reported height');
+    await back();
 }
 
 // Edge can retain the *same* rectangle before tapping, while open and after
@@ -261,6 +355,7 @@ async function retainedRect(b) {
             await p.evaluate(() => { document.querySelector('#sc').scrollTop += 80; });
         }
         await reopenFocused(p, editor, resize);
+        await draftReopen(p, editor, resize);
         await editor.tap();
         await p.evaluate(() => { navigator.virtualKeyboard.boundingRect = new DOMRect(0, 406, 300, 353); });
         assert.ok(await resize(405.33334) <= 406, 'narrow keyboard must not get the full-width estimate');
