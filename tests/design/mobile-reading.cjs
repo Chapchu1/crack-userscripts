@@ -1806,10 +1806,134 @@ async function delayedJump(b, edge) {
     } finally { await p.close(); }
 }
 
+// Replay the order of scroll and touch events separately. On a continuous
+// swipe several painted offsets can arrive before the next touch sample.
+async function continuousRead(b, edge) {
+    const p = await chat(b, {reverse:true, edge});
+    try {
+        await p.evaluate(edge => {
+            const sc=document.querySelector('#sc'), row=document.querySelector('#latest');
+            const md=row.querySelector('.wrtn-markdown');
+            md.innerHTML=Array.from({length:80},(_,i)=>'<p style="margin:0;height:50px">본문 '+i+'</p>').join('');
+            const native=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set;
+            window.place=y=>native.call(sc,y);
+            window.resetPlace=(gap=2600)=>{
+                freeScroll(0);
+                place((edge==='reverse'?0:sc.scrollHeight-sc.clientHeight)-gap);
+            };
+            window.drag=(type,y)=>row.dispatchEvent(new TouchEvent(type,{bubbles:true,touches:y==null?[]:
+                [new Touch({identifier:1,target:row,clientX:210,clientY:y})]}));
+        },edge);
+        await p.waitForTimeout(320);
+        const result={};
+        for (const mode of ['short','long','stream','busy','tab','tabDone','return','doneBurst','doneBefore','doneRecycle','doneAfter','doneRemount','tabBottom','rest','brake','brakeRelease','near','tabEnd','returnEnd','doneEnd','bareEnd','trimEnd']) {
+            await p.evaluate(mode=>{
+                if(mode==='bareEnd'){
+                    const reply=document.createElement('div');
+                    reply.innerHTML=Array.from({length:38},(_,i)=>'<p style="height:50px;margin:0">출력 '+i+'</p>').join('');
+                    document.querySelector('#latest').before(reply);
+                }
+                resetPlace(mode.endsWith('End')?0:mode==='near'?120:2600);
+            },mode);
+            await p.waitForTimeout(220);
+            result[mode]=await p.evaluate(async mode=>{
+                const sc=document.querySelector('#sc'), latest=document.querySelector('#latest');
+                const md=mode==='bareEnd'?latest.previousElementSibling:latest.querySelector('.wrtn-markdown');
+                const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+                const show=hidden=>{
+                    Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+                    Object.defineProperty(document,'visibilityState',{configurable:true,value:hidden?'hidden':'visible'});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                };
+                const atEnd=mode.endsWith('End');
+                const output=mode==='doneEnd'||!atEnd&&!['short','long','tab','return','tabBottom','rest','brake','brakeRelease','near'].includes(mode);
+                if(output||mode==='bareEnd') dataLayer.push({event:'generate_open'});
+                const from=sc.scrollTop, line=md.children[28], top=line.getBoundingClientRect().top;
+                let worst=0, travel=0;
+                window.midWrites=[];
+                if(!atEnd) drag('touchstart',490);
+                const steps=atEnd?[]:mode==='near'?[8,26,32,32,22]:['long','stream','busy'].includes(mode)?[8,26,32,32,30,25,18,14,11,7,5,4,2]:mode==='short'?[8]:[60,85,69];
+                for(const [i,dy] of steps.entries()){
+                    travel+=dy;
+                    if(!i||steps.length<4||i>=7) drag('touchmove',490-travel);
+                    place(sc.scrollTop+dy);
+                    await wait(mode==='busy'&&i===3?287:33);
+                    worst=Math.max(worst,Math.abs(line.getBoundingClientRect().top-top+travel));
+                }
+                const writes=midWrites.length;
+                if(!atEnd) drag('touchend');
+                if(!['doneBurst','doneBefore'].includes(mode)) await wait(240);
+                const visible=document.elementsFromPoint(205,36).find(el=>el.tagName==='P'&&md.contains(el));
+                if(!visible) throw Error('missing visible line '+mode);
+                const key=visible.textContent, chosen=visible.getBoundingClientRect().top;
+                if(mode==='rest'||mode.startsWith('brake')){
+                    drag('touchstart',290);
+                    if(mode.startsWith('brake')){
+                        drag('touchmove',250); place(sc.scrollTop+45); await wait(1400);
+                    } else await wait(155);
+                    for(const dy of [12,16,20,24,28,32]){
+                        place(sc.scrollTop+dy);
+                        // Edge may deliver touchend before the last scroll event.
+                        if(mode!=='brakeRelease'||dy!==32) await wait(32);
+                    }
+                    drag('touchend');
+                }
+                if(atEnd&&!output) {
+                    // Leave on the final card without a prior swipe. The site
+                    // can restore a stale position before or after resuming.
+                    for(let i=0;i<2;i++){
+                        show(true);
+                        if(mode==='trimEnd'&&!i) {
+                            md.lastElementChild.style.height='0px';
+                            dispatchEvent(new Event('resize'));
+                        }
+                        if(mode!=='returnEnd') {place(from-430);await wait(60);}
+                        show(false);
+                        if(mode==='returnEnd') {await wait(80);place(from-430);}
+                        await wait(150);
+                        worst=Math.max(worst,Math.abs(visible.getBoundingClientRect().top-chosen-(mode==='trimEnd'?50:0)));
+                    }
+                } else if(mode==='tab'||mode==='tabBottom'||mode==='tabDone'||mode==='return') {
+                    show(true);
+                    if(mode!=='return') {if(mode==='tabBottom') jump(); else place(from);await wait(60);}
+                    if(output) dataLayer.push({event:'generate_done'});
+                    show(false);
+                    if(mode==='return') place(from);
+                } else if(output) {
+                    if(mode==='doneRecycle') Array.from(md.children).forEach((n,i)=>n.textContent='본문 '+(i-8));
+                    if(mode==='doneRemount') md.innerHTML=md.innerHTML;
+                    if(mode==='doneBurst'||mode==='doneRemount') place(from);
+                    if(mode==='doneBefore'){ place(from); await wait(50); }
+                    dataLayer.push({event:'generate_done'});
+                    if(mode==='doneAfter'||mode==='doneEnd'){ window.expireWait(); place(atEnd?from-430:from); }
+                }
+                await wait(300);
+                const read=()=>Array.from(md.children).find(n=>n.textContent===key).getBoundingClientRect().top;
+                const offset=mode.startsWith('brake')?-45:mode==='trimEnd'?50:0;
+                const end=read()-chosen-offset;
+                drag('touchstart',300); drag('touchmove',355); place(sc.scrollTop-55);
+                await wait(50); drag('touchend'); await wait(210);
+                const up=read()-chosen-offset-end-55;
+                if(mode==='bareEnd') md.remove();
+                if(mode==='doneRecycle') Array.from(md.children).forEach((n,i)=>n.textContent='본문 '+i);
+                return [worst,writes,end,up];
+            },mode);
+        }
+        console.log(edge,'continuous scroll and last visible line',JSON.stringify(result));
+        for(const [mode,[peak,writes,end,up]] of Object.entries(result)) {
+            assert.ok(peak<=1 && writes===0,mode+' must not undo native scrolling');
+            assert.ok(Math.abs(end)<=1,mode+' lost the chosen line');
+            assert.ok(Math.abs(up)<=1,mode+' must respect the next swipe');
+        }
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
 (async () => {
     const b = await browser();
     try {
         for (const edge of ['nested','reverse']) {
+            await continuousRead(b, edge);
             await farReading(b, edge);
             await delayedJump(b, edge);
             await stayPut(b, edge);

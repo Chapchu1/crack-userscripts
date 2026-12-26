@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.152
+// @version      0.5.153
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.153 · 최종 검토 인용의 원문 대조와 원인 안내 */
 /* 0.5.152 · 현재 관계와 과거 전환 구분, 같은 사건의 재언급과 새 변화 구별 */
 /* 0.5.151 · 마지막 답변 삭제 후 임시 정리 재개와 보류 항목 인용 대조 */
 /* 0.5.150 · 정리 후 원문 조회 시간 초과 복구 및 재보류 범위 축소 */
@@ -876,7 +877,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.152'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.153'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50532,7 +50533,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.152-suite';
+  const SCRIPT_VERSION = '0.5.153-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -53081,6 +53082,12 @@ const WLOG=(()=>{
     const ai=aiFailureHelp(r,http,m,c);if(ai){category=ai.category||category;cause=ai.cause||cause;next=ai.next||next;}
     const described=withEntry(r,{category,cause,next,mode,relay,service,httpStatus:http,outcome:outcomes[r.outcome]||(unsaved?outcomes['not-applied']:'저장·전송 결과 확인 필요: 이 오류만으로 최종 반영 여부를 단정할 수 없습니다.'),...(ai?.toast?{toast:ai.toast}:{})},{http,m,c,mode,service});
     if(fbHelp)Object.assign(described,fbHelp);
+    if(c==='WISH_REVIEW_PROVIDER_OUTPUT'&&m.startsWith('최종 검토의 원문 인용을 해당 작업 범위에서')){
+      Object.assign(described,{category:'원문 인용 확인',
+        cause:r.actual?[r.path,r.expected,r.actual].filter(Boolean).join(' · '):'최종 검토에서 인용과 대화 범위를 대조하지 못했습니다. 이전 기록에는 구체적인 항목과 이유가 없습니다.',
+        next:'홈에서 ‘이어서 정리·검증’을 한 번 누르면 이 묶음을 다시 검토합니다. AI 요청이 발생할 수 있어요. 같은 이유로 멈추면 이 기록의 ‘복사’를 눌러 공유해 주세요. 원문이나 임시본을 지울 필요는 없습니다.',
+        outcome:'기존 기억과 임시 정리를 유지했습니다. 검증되지 않은 내용은 반영하지 않았습니다.'});
+    }
     if(c==='AI_TIMEOUT'&&r.requestMs===0&&r.queueWaitMs>0)Object.assign(described,{category:'AI 순서 대기 시간 초과',cause:'다른 작업의 순서를 기다리다가 제한 시간을 넘었습니다. 이번 요청은 서버 처리에 들어가지 않았습니다.',next:'진행 중인 작업이 끝난 뒤 다시 정리하세요. 대기만 한 경우에는 정리할 턴 수를 줄이지 않습니다.',toast:'AI 순서 대기 시간 초과 · 진행 중인 작업을 확인해 주세요'});
     if(c==='AI_OUTPUT_LIMIT'||c==='AI_MAX_TOKENS'){
       const stopped=WishRecoveryPolicy.incompleteHelp(r.finishReason);
@@ -62171,6 +62178,53 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     return {...evidence,source_turn_key:message.turnKey};
   }
 
+  // A final review cites a single message without a role. Recover display
+  // differences only inside its declared turn, never by guessing another key.
+  function recoverReviewCitation(issue,rows,keys){
+    const key=issue.source_turn_key, allowed=new Set(keys);
+    const messages=WishRelationships.messages('',rows);
+    const named=rows.some(row=>row.key===key)?key:null;
+    const aliases=named?[]:messages.filter(m=>m.messageId===key);
+    if(!named&&!aliases.length)return {reason:'검토 자료에 없는 대화 번호입니다.'};
+    if(named?!allowed.has(named):aliases.some(m=>!allowed.has(m.turnKey)))return {reason:'지정한 대화가 해당 작업의 범위 밖입니다.'};
+    const quote=issue.source_quote.trim();
+    if(quote.length<2||quote.length===2&&quote.codePointAt(0)>0xffff)return {reason:'인용문은 두 글자 이상이어야 합니다.'};
+    if(quote.length>45000)return {reason:'인용문이 너무 길어 한 구간으로 대조할 수 없습니다.'};
+    const fold=s=>s.replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/\s+/g,' ');
+    // A literal quote in the supplied message needs no turn search.
+    // Before any key or formatting repair, check the entire permitted scope.
+    const primary=named?messages.filter(m=>m.turnKey===key):aliases;
+    const literal=primary.some(m=>m.text.includes(issue.source_quote));
+    const needle=literal?issue.source_quote:fold(quote);
+    const multiple='인용문이 여러 곳에 있어 한 구간으로 특정할 수 없습니다.';
+    let match;
+    for(const message of literal?primary:messages){
+      if(!allowed.has(message.turnKey))continue;
+      const text=literal?message.text:fold(message.text), at=text.indexOf(needle);
+      if(at<0)continue;
+      if(match||text.indexOf(needle,at+1)>=0)return {reason:multiple};
+      match={message,at};
+    }
+    if(!match)return {reason:'한 메시지의 연속된 원문과 인용문이 일치하지 않습니다.'};
+    const {message,at}=match;
+    // Recover UTF-16 offsets of the actual characters, including whitespace.
+    let start=at,end=at+needle.length;
+    if(!literal)for(const run of message.text.matchAll(/\s{2,}/g)){
+      if(run.index>=end)break;
+      if(run.index<start)start+=run[0].length-1;
+      end+=run[0].length-1;
+    }
+    const raw=message.text.slice(start,end);
+    // Preserve the existing single literal, same-lane correction. Never
+    // change the turn and the characters of the quote at the same time.
+    if(!primary.includes(message)&&(raw!==issue.source_quote||!named))
+      return {reason:'인용문이 지정한 대화와 다른 메시지에 있습니다.'};
+    if(!literal&&fold(raw)!==needle)return {reason:'원문의 정확한 인용 범위를 복구할 수 없습니다.'};
+    const proof=bindRepairEvidence({source_turn_key:key,role:message.role.toUpperCase(),quote:raw},rows,keys,rows.map(r=>r.key));
+    if(!proof||proof.source_turn_key!==message.turnKey)return {reason:'인용문의 실제 메시지와 대화 원문을 함께 확인할 수 없습니다.'};
+    return proof;
+  }
+
   const DRAFT_REPAIR_LANES=Object.freeze({updates:'state',thread_updates:'thread',relationship_updates:'relationship',
     knowledge_updates:'knowledge',fact_updates:'knowledge',event_updates:'event',promise_additions:'thread'});
   const DRAFT_REPAIR_HOLD_NOTICE='원문이나 수정 위치를 확정하지 못한 교정 항목은 보류하고, 확인된 항목은 다시 검증했습니다.';
@@ -63044,7 +63098,7 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
         if(priorDecision?.locate_issues)throw error;
         if(error?.code==='WISH_REVIEW_PROVIDER_OUTPUT'&&!reviewOutputRetried){
           beforeRetry?.();reviewOutputRetried=true;
-          priorDecision={...priorDecision,retry_review_output:true};continue;
+          priorDecision={...priorDecision,retry_review_output:true,...(error.citationHint?{citation_error:error.citationHint}:{})};continue;
         }
         if((error?.code==='WISH_REQUEST_SIZE'||error?.bridgeResize==='incomplete')&&group.count>1){
           beforeRetry?.();
@@ -63182,7 +63236,8 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
       if(priorDecision.restored_slots?.length)guide+='\nrestored_slots에 표시된 칸은 이전 저장값 전체를 유지했다. 다른 신규 변경이 이 기존값과 모순되는지도 확인한다.\n';
       if(priorDecision.excluded_repair_targets?.length)guide+='\nexcluded_repair_targets의 각 항목은 근거가 확인되지 않은 신규 변경을 취소해 기존값으로 복원했거나 제외했다. 그 항목 자체는 신규 저장 내용으로 간주하지 않는다. 다른 신규 항목과 참조·모순을 독립적으로 검토하며, 다른 항목에서 문제가 나면 실제 그 항목의 ref를 지적한다.\n';
       if(priorDecision.held_repair_targets?.length)guide+='\nheld_repair_targets는 앞 교정에서 원문·화자·수정 위치를 확인하지 못한 항목이다. 기존값과 현재 후보를 다시 읽고 실제 오류인지 독립 판정한다. 이번 원문으로 입증된 관찰만 qualify로 남긴다. 새 후보에 확정적인 잘못이 남아 있으면 해당 항목을 repair로 지적한다. 확인되지 않은 값을 실제 기억처럼 쓰거나 이전 보류만을 이유로 통과시키지 않는다.\n';
-      if(priorDecision.retry_review_output)guide+='\n이전 출력에서 구조 또는 원문 인용이 확인되지 않았다. 지정된 스키마를 따르고 키가 가리키는 한 메시지 안에서 원문을 그대로 인용한다. 직접 근거가 없다면 추측 인용을 쓰지 않는다.\n';
+      if(priorDecision.citation_error)guide+='\nprior_decision.citation_error는 직전 검토에서 인용에 실패한 항목과 이유다. 작업 범위에서 키와 한 메시지의 본문을 다시 대조한다. 중복되면 구별되는 주변 원문을 포함한다. 근거가 없으면 문제를 지우거나 통과시키지 말고 불확실성을 표시한다.';
+      else if(priorDecision.retry_review_output)guide+='\n이전 출력에서 구조 또는 원문 인용이 확인되지 않았다. 지정된 스키마를 따르고 키가 가리키는 한 메시지 안에서 원문을 그대로 인용한다. 직접 근거가 없다면 추측 인용을 쓰지 않는다.\n';
       if(priorDecision.held_relationship_trajectory_refs?.length)guide+='\nheld_relationship_trajectory_refs의 이전 이력 문구는 자동 교정 위치를 특정하지 못해 보존했다. 보류 사실만으로 판정을 통과시키지 말고 이번 원문과 현재 관계, 다른 모든 후보를 계속 검증한다. 보류 이력에 대해서는 어느 시점인지 명확한 원문만 언급하며 과거 전환의 의미나 문구를 추측해 바꾸지 않는다.\n';
     }
     if(savedRulings.length){data.saved_rulings=savedRulings;guide+='resolved_rulings에는 이후 직접 원문이 미확정이던 결론을 명확히 해결하고 final_candidate에도 정확히 반영된 판정만 쓴다. PC의 새 결정은 USER 인용만 가능하다. 해당 없으면 빈 배열이다. ';guide+='\n이전 saved_rulings는 쟁점별 원문 판정이다. 같은 시점의 후보에 단정이 남아 있어도 이 판정을 함께 읽는다. 이후의 직접 원문이나 사용자의 정정이 있으면 새 근거를 우선한다.\n';}
@@ -63251,18 +63306,29 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     if(review.issues.length>12||review.status==='pass'&&review.issues.length||review.status==='blocked'&&!review.issues.length)throw badOutput('최종 검토의 판정과 오류 목록이 일치하지 않습니다. 임시 결과를 유지했습니다.');
     for(const issue of review.issues){
       if(!issue.message.trim())throw badOutput('최종 검토에서 구체적인 확인 사유를 받지 못했습니다. 임시 결과를 유지했습니다.');
-      if(!!issue.source_turn_key!==!!issue.source_quote)throw badOutput('최종 검토의 인용과 대화 키가 일치하지 않습니다. 임시 결과를 유지했습니다.');
+      const person=['knowledge','relationship'].includes(issue.kind);
+      const lane=person?observeSourceKeys:issue.kind==='uncertain'||!packet.memory?null:memorySourceKeys;
+      const citationError=reason=>{
+        const kinds={current_state:'현재 상태',event:'사건',reference:'자료집',thread:'서사 고리',promise:'약속',knowledge:'인물 인지',relationship:'인물 관계',uncertain:'미확정'};
+        const position=lane?(person?data.scope.observe:data.scope.memory).indexOf(issue.source_turn_key):-1;
+        const where=position>=0?' · 해당 범위 '+(position+1)+'번째 턴':lane?.has(issue.source_turn_key)?' · 과거 원문':'';
+        const label=kinds[issue.kind]+' · 검토 항목 '+(review.issues.indexOf(issue)+1)+where;
+        const scope='기억 '+data.scope.memory.length+'턴 · 인물 '+data.scope.observe.length+'턴';
+        const error=badOutput('최종 검토의 원문 인용을 해당 작업 범위에서 확인하지 못했습니다. 임시 결과를 유지했습니다.');
+        // Only controlled labels, counts and positions reach the log and retry.
+        error.citationHint=label+' ('+scope+') '+reason;
+        error.diagnostic={stage:unifiedStage+' · '+label+' · '+reason,path:label,expected:scope,actual:reason};
+        return error;
+      };
+      if(!!issue.source_turn_key!==!!issue.source_quote)throw citationError('인용문과 대화 번호 중 하나가 빠졌습니다.');
       let exactSource=false;
       if(issue.source_quote){
-        const allowed=['current_state','event','reference','thread','promise'].includes(issue.kind)&&packet.memory?memorySourceKeys:['knowledge','relationship'].includes(issue.kind)?observeSourceKeys:null;
-        const rows=[...source.values()],sent=[...source.keys()];
-        const proofs=['USER','ASSISTANT'].map(role=>bindRepairEvidence({source_turn_key:issue.source_turn_key,role,quote:issue.source_quote},rows,allowed||sent,sent)).filter(Boolean);
-        const exactKey=proofs.find(proof=>proof.source_turn_key===issue.source_turn_key);
-        // Never correct a location and a source key in the same ruling.
-        exactSource=!!exactKey&&proofs.length===1;
-        const anchors=new Set((exactKey?[exactKey]:proofs).map(proof=>proof.source_turn_key));
-        if(anchors.size!==1)throw badOutput('최종 검토의 원문 인용을 해당 작업 범위에서 확인하지 못했습니다. 임시 결과를 유지했습니다.');
-        issue.source_turn_key=anchors.values().next().value;
+        const proof=recoverReviewCitation(issue,[...source.values()],lane||[...source.keys()]);
+        if(proof.reason)throw citationError(proof.reason);
+        // Never correct both a numbered location and its supporting evidence.
+        exactSource=proof.source_turn_key===issue.source_turn_key&&proof.quote===issue.source_quote;
+        issue.source_turn_key=proof.source_turn_key;
+        issue.source_quote=proof.quote;
       }
       if(locations.size&&/^@[0-9]+$/.test(issue.ref)){
         const numbered=locations.get(issue.ref),kind=issue.kind==='promise'?'thread':issue.kind;

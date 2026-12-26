@@ -18,7 +18,7 @@ async function check(b){
         };
       `)
       .replace("async function runDraftCycle(room,cog,frame,list,d,force=''){",`
-        const test=window.reviewTest={run,runDraftCycle,rawSignature,draftSettingsStamp,checkpointDraftReviewProjection,
+        const test=window.reviewTest={WLOG,recoverReviewCitation,run,runDraftCycle,rawSignature,draftSettingsStamp,checkpointDraftReviewProjection,
           draftId,readDraft,writeDraft,normalizeRoomSlots,saveRoom,
           activeDraftReviewProjection,inventory,draftSummary,resumeDraft,groupDraftReviewPackets};
         $&
@@ -236,6 +236,72 @@ async function check(b){
         d.total={memory:10,observe:5};
         return legacy(d);
       };
+      // A blocked 10/5 final review can be resumed without re-extraction.
+      const raw='그는 “한  권만\n읽자”라고 말했다.';
+      const cited=(change={})=>blocked(issue({kind:'current_state',ref:'state_0',candidate_quote:example,
+        source_turn_key:'t6',source_quote:'그는 "한 권만 읽자"라고 말했다.',...change}));
+      const citationDraft=replies=>{
+        const draft=tenFive(replies,false);
+        delete draft.reviewHold;
+        draft.heldReviewIssues=[];
+        draft.packets[0].mem[5].assistantText=raw;
+        room.unified.lastErrorCode='WISH_REVIEW_PROVIDER_OUTPUT';
+        room.unified.draft=t.draftSummary(draft);
+        return draft;
+      };
+      const span=t.recoverReviewCitation({source_turn_key:'t6',source_quote:'"한 권만 읽자"'},
+        [{key:'t6',assistantId:'a6',assistantText:'📚  앞부분\r\n  그는 “한  권만\n읽자”라고 말했다.'}],['t6']);
+      check(span.quote==='“한  권만\n읽자”'&&span.role==='ASSISTANT','preserve the actual UTF-16 source slice');
+      for(const source_turn_key of ['a6','t7']){
+        d=citationDraft([cited({source_turn_key,source_quote:raw})]);
+        await cycle(d,'retry');
+        check(t.published?.room.unified.reviewRulings[0].source==='t6'&&t.calls.length===1,
+          'preserve verified alias or unique literal correction '+source_turn_key);
+      }
+      for(const source_quote of [raw,'그는 "한 권만 읽자"라고 말했다.','  한 권만 읽자  ','한\t권만 읽자']){
+        d=citationDraft([cited({source_quote})]);
+        await cycle(d,'retry');
+        check(t.published?.room.unified.reviewRulings?.some(r=>r.source==='t6')&&t.calls.length===1&&
+          t.saved.reviewIndex===1&&t.published.room.unified.memoryCursor==='a10'&&t.published.room.unified.observeCursor==='a5',
+          'literal evidence retained without another review '+JSON.stringify(source_quote));
+      }
+      for(const [reason,change,setup] of [
+        ['범위 밖',{kind:'knowledge',source_turn_key:'t6',source_quote:raw}],
+        ['없는 대화',{source_turn_key:'private-turn-id'}],
+        ['두 글자',{source_quote:'한'}],
+        ['두 글자',{source_quote:'📚'}],
+        ['여러 곳',{},d=>{d.packets[0].mem[6].assistantText='그는 "한 권만 읽자"라고 말했다.';}],
+        ['여러 곳',{source_quote:raw},d=>{d.packets[0].mem[5].userText=raw;}],
+        ['여러 곳',{source_quote:raw},d=>{d.packets[0].mem[5].assistantText+=raw;}],
+        ['다른 메시지',{source_turn_key:'t7'}],
+        ['여러 곳',{},d=>{d.packets[0].mem[5].assistantText+=raw;}],
+        ['여러 곳',{},d=>{d.packets[0].mem[5].userText=raw;}],
+        ['여러 곳',{},d=>{d.packets[0].mem[6].assistantText=raw;}],
+        ['일치하지',{source_quote:'그는 “한 권도 읽지 말자”라고 말했다.'}],
+        ['일치하지',{source_quote:'한권만 읽자'}],
+        ['일치하지',{source_quote:'“한 권만 … 말했다.'}],
+        ['일치하지',{source_quote:'읽자”라고 말했다. 확인 6'}],
+        ['일치하지',{source_quote:'개인대화비공개'}],
+        ['인용문과 대화 번호',{source_quote:''}]
+      ]){
+        d=citationDraft([cited(change),cited(change)]);
+        setup?.(d);
+        let failure;
+        try{await cycle(d,'retry');}catch(e){failure=e;}
+        check(failure?.code==='WISH_REVIEW_PROVIDER_OUTPUT'&&!t.published&&!d.reviewIndex&&t.calls.length===2,
+          'bad source retains draft, one retry only '+reason);
+        const row=t.WLOG.fail('기억·인물 통합 정리',failure,{outcome:'not-applied'}),info=t.WLOG.describe(row);
+        check(info.cause.includes(reason)&&info.cause.includes('10턴')&&info.cause.includes('5턴')&&info.outcome.includes('임시')&&
+          info.next.includes('복사')&&row.stage.includes('1/1')&&t.calls[1].prior_decision.citation_error.includes(reason),
+          'stage, cause and scoped retry '+reason+' '+info.cause);
+        check(!/개인대화비공개|private-turn-id|한 권만|읽지 말자|초록 수첩/.test(JSON.stringify([row,info,t.calls[1].prior_decision])),
+          'diagnostic includes no private input');
+      }
+      d=citationDraft([cited({source_quote:'없는 원문'}),cited({source_quote:raw})]);
+      await cycle(d,'retry');
+      check(t.calls.length===2&&t.published?.room.unified.reviewRulings[0].source==='t6','retry receives guidance and independently verifies corrected quote');
+      const older=t.WLOG.describe({code:'WISH_REVIEW_PROVIDER_OUTPUT',message:'최종 검토의 원문 인용을 해당 작업 범위에서 확인하지 못했습니다. 임시 결과를 유지했습니다.'});
+      check(older.category==='원문 인용 확인'&&older.cause.includes('이전')&&older.outcome.includes('임시'),'legacy failure has help without an invented reason');
       d=tenFive([pass,pass]);
       await t.run(room,'retry');
       check(t.calls.length===2&&t.calls[0].scope.memory.length===5&&t.calls[0].scope.observe.length===5&&
