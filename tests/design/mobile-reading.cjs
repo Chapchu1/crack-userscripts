@@ -1563,10 +1563,255 @@ async function touchReading(b, edge) {
     } finally { await p.close(); }
 }
 
+// Edge can deliver a cached native bottom jump before a new generate_open,
+// or right after a compositor step. Test the line, not just the lock flag.
+// A saved native method can bypass the per-element guards. Far up in
+// history, don't let its animation replace a finger-selected paragraph.
+async function farReading(b, edge) {
+    const p = await chat(b,{reverse:true,edge});
+    try {
+        await p.evaluate(edge => {
+            const sc = document.getElementById('sc'), row = document.getElementById('latest');
+            const md = row.querySelector('.wrtn-markdown');
+            md.innerHTML = Array.from({length:180},(_,i)=>
+                '<p style="height:48px;margin:0">단락 '+i+'</p>').join('');
+            const native = Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set;
+            const bottom = () => edge==='reverse' ? 0 : sc.scrollHeight-sc.clientHeight;
+            window.place = gap => native.call(sc,bottom()-gap);
+            window.touchAt = (type,y) => row.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),
+                {touches:y==null ? [] : [{clientY:y}]}));
+            window.inset = () => Math.round(bottom()-sc.scrollTop);
+            window.returnDown = () => Element.prototype.scrollTo.call(sc,{top:sc.scrollHeight,behavior:'smooth'});
+            window.observeLine = () => {
+                const lines = [...sc.querySelectorAll('.wrtn-markdown p')];
+                const line = lines.find(el=>el.getBoundingClientRect().top>=60 && el.getBoundingClientRect().top<175);
+                const y = line.getBoundingClientRect().top;
+                window.offset = () => Math.round(line.getBoundingClientRect().top-y);
+            };
+            freeScroll(0);
+        },edge);
+        await p.waitForTimeout(300);
+        const results={};
+        const session=await p.context().newCDPSession(p);
+        for(const mode of ['swipe','animated','release','top','atLimit','stationary','partial','idle']){
+            await p.evaluate(mode=>{
+                freeScroll(0);
+                place(mode==='swipe'?0:['top','atLimit'].includes(mode)?1e6:3500);
+                if(mode==='top')place(inset()-105);
+            },mode);
+            await p.waitForTimeout(250);
+            await p.evaluate(()=>dataLayer.push({event:'generate_open'}));
+            if(mode==='swipe'){
+                for(const y of [60,140,220,300,380,460,540,620,680]){
+                    await session.send('Input.dispatchTouchEvent',{type:y===60?'touchStart':'touchMove',touchPoints:[{x:140,y}]});
+                    await p.waitForTimeout(55);
+                }
+                // The compositor can deliver the last 60px after dispatch resolves.
+                await p.waitForFunction(()=>inset()>=600);
+            } else {
+                await p.evaluate(()=>{
+                    touchAt('touchstart',110);
+                    touchAt('touchmove',215);
+                    place(inset()+105);
+                });
+                await p.waitForTimeout(85);
+            }
+            const chosen=await p.evaluate(()=>{observeLine();return inset();});
+            assert.ok(chosen>(mode==='swipe'?550:3000),mode+' '+chosen);
+            if(mode==='idle'){
+                await p.evaluate(()=>{touchAt('touchend'); dataLayer.push({event:'generate_done'});});
+                await p.waitForTimeout(3950);
+                assert.equal(await p.evaluate(()=>reader.holding()),false);
+                results.idlePeak=await p.evaluate(async()=>{
+                    returnDown();
+                    let worst=0;
+                    for(let i=0;i<30;i++){
+                        await new Promise(requestAnimationFrame);
+                        worst=Math.max(worst,Math.abs(offset()));
+                    }
+                    return worst;
+                });
+            }else if(mode==='stationary'||mode==='partial'){
+                await p.evaluate(()=>place(inset()-320));
+                await p.waitForTimeout(mode==='stationary'?410:45);
+                if(mode==='stationary')results.held=await p.evaluate(()=>offset());
+                await p.evaluate(()=>{
+                    touchAt('touchmove',206);
+                    place(inset()-9);
+                    touchAt('touchend');
+                });
+            }else if(mode==='swipe'){
+                await p.evaluate(()=>returnDown());
+                await p.waitForTimeout(75);
+                await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+            }else{
+                await p.evaluate(async mode=>{
+                    for(const step of mode==='release'?[3]:[3,26,54,80]){
+                        place(inset()-step);
+                        await new Promise(requestAnimationFrame);
+                    }
+                    touchAt('touchend');
+                },mode);
+            }
+            await p.waitForTimeout(450);
+            results[mode]=await p.evaluate(()=>offset())+(['stationary','partial'].includes(mode)?9:0);
+        }
+        console.log(edge,'far reading',results);
+        assert.deepEqual(results,{swipe:0,animated:0,release:0,top:0,atLimit:0,held:0,stationary:0,partial:0,idlePeak:0,idle:0});
+        assert.deepEqual(p.errors,[]);
+    }finally{await p.close();}
+}
+
+async function delayedJump(b, edge) {
+    const p = await chat(b, { reverse:true, edge });
+    try {
+        const session = await p.context().newCDPSession(p);
+        const touch = (type,y) => session.send('Input.dispatchTouchEvent',
+            { type, touchPoints:y ? [{ x:140, y }] : [] });
+        await p.evaluate(() => {
+            const md = document.querySelector('#latest .wrtn-markdown');
+            md.innerHTML = Array.from({length:45}, (_,i) =>
+                '<p style="height:47px;margin:0">단락 '+i+'</p>').join('');
+            window.lineTop = () => Math.round(md.children[29].getBoundingClientRect().top);
+            freeScroll(0);
+        });
+        await p.waitForTimeout(360);
+        const errors = {};
+        for (const kind of ['coast','rewrite','covered','start','reflow','active','reverseTouch','scrollFirst','pauseReverse','smallReverse','smoothNear','smoothFar']) {
+            await p.evaluate(kind => {
+                freeScroll(0);
+                document.getElementById('latest').style.pointerEvents = kind==='covered' ? 'none' : '';
+                jump();
+            },kind);
+            await p.waitForTimeout(280);
+            const base = await p.evaluate(kind => {
+                if (kind!=='covered') window.dataLayer.push({ event:'generate_open' });
+                return lineTop();
+            },kind);
+            if (['scrollFirst','pauseReverse','smallReverse'].includes(kind)) {
+                // Edge can report the last step of a reversal before touchmove.
+                const up = await p.evaluate(kind => {
+                    const sc = document.getElementById('sc'), row = document.getElementById('latest');
+                    const native = Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set;
+                    const move = (type, y) => row.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),
+                        { touches:y ? [{clientY:y}] : [] }));
+                    const scroll = y => { native.call(sc,y); sc.dispatchEvent(new Event('scroll')); };
+                    const end = sc.scrollTop;
+                    let now = performance.now();
+                    performance.now = () => now;
+                    try {
+                        move('touchstart',140);
+                        move('touchmove',220);
+                        scroll(end-65);
+                        const top = lineTop();
+                        now += kind==='pauseReverse' ? 80 : 30;
+                        scroll(end);
+                        now += 25;
+                        if (kind==='smallReverse') {
+                            move('touchmove',210);
+                            scroll(sc.scrollTop+10);
+                        } else move('touchmove',120);
+                        move('touchend');
+                        return top;
+                    } finally { delete performance.now; }
+                },kind);
+                assert.equal(up-base,65);
+                await p.waitForTimeout(330);
+                errors[kind] = await p.evaluate(()=>lineTop())-base-(kind==='smallReverse'?55:0);
+                continue;
+            }
+            const short = kind==='active' || kind==='reverseTouch';
+            if (kind==='active') await p.evaluate(() => {
+                document.getElementById('sc').addEventListener('scroll', () => {
+                    window.dragTop = lineTop();
+                    requestAnimationFrame(() => jump());
+                },{once:true});
+            });
+            await touch('touchStart',140);
+            for (const y of short || kind==='coast' || kind==='smoothNear' ? [220] : [220,300,380,460]) {
+                await touch('touchMove',y);
+                await p.waitForTimeout(55);
+            }
+            if (kind==='smoothNear' || kind==='smoothFar') {
+                const chosen = await p.evaluate(() => {
+                    const top = lineTop();
+                    Element.prototype.scrollTo.call(document.getElementById('sc'),{top:100000,behavior:'smooth'});
+                    return top;
+                });
+                assert.ok(chosen-base>(kind==='smoothNear'?40:280));
+                await p.waitForTimeout(75);
+                await touch('touchEnd');
+                await p.waitForTimeout(420);
+                errors[kind] = await p.evaluate(()=>lineTop())-chosen;
+                continue;
+            }
+            if (kind==='reverseTouch') {
+                assert.ok(await p.evaluate(()=>lineTop())>base+40);
+                await touch('touchMove',120);
+            }
+            await p.waitForTimeout(170);
+            await touch('touchEnd');
+            let chosen;
+            if (short) {
+                chosen = kind==='active' ? await p.evaluate(()=>dragTop) : base;
+                if (kind==='active') assert.ok(chosen-base>40);
+            } else if (kind==='coast') {
+                // A late upward inertia step cannot authorize a jump back down.
+                chosen = await p.evaluate(async () => {
+                    const sc = document.getElementById('sc');
+                    Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set.call(sc,sc.scrollTop-54);
+                    await new Promise(requestAnimationFrame);
+                    const top = lineTop();
+                    jump();
+                    return top;
+                });
+                assert.ok(chosen-base>110);
+            } else if (kind==='reflow') {
+                await p.waitForTimeout(330);
+                chosen = await p.evaluate(() => {
+                    const top = lineTop(), md = document.querySelector('#latest .wrtn-markdown');
+                    for (const line of md.children) line.textContent = '“'+line.textContent+'”';
+                    md.children[4].style.height = '129px';
+                    jump();
+                    return top;
+                });
+                assert.ok(chosen-base>280);
+            } else {
+                await p.waitForTimeout(320);
+                chosen = await p.evaluate(kind => {
+                    if (kind!=='covered') window.dataLayer.push({ event:'generate_done' });
+                    return lineTop();
+                },kind);
+                assert.ok(chosen-base>280);
+                await p.waitForTimeout(kind==='covered'?900:3950);
+                assert.equal(await p.evaluate(()=>reader.holding()),false);
+                await p.evaluate(kind => {
+                    const md = document.querySelector('#latest .wrtn-markdown');
+                    if (kind==='rewrite') for (const line of md.children) line.textContent='“'+line.textContent+'”';
+                    document.getElementById('latest').style.pointerEvents = '';
+                },kind);
+                await p.waitForTimeout(180);
+                assert.equal(await p.evaluate(()=>lineTop()),chosen);
+                await p.evaluate(kind => {
+                    jump();
+                    if (kind==='start') window.dataLayer.push({ event:'generate_open' });
+                },kind);
+            }
+            await p.waitForTimeout(330);
+            errors[kind] = await p.evaluate(()=>lineTop())-chosen;
+        }
+        console.log(edge, 'late bottom displacement',errors);
+        assert.deepEqual(errors,{coast:0,rewrite:0,covered:0,start:0,reflow:0,active:0,reverseTouch:0,scrollFirst:0,pauseReverse:0,smallReverse:0,smoothNear:0,smoothFar:0});
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
 (async () => {
     const b = await browser();
     try {
         for (const edge of ['nested','reverse']) {
+            await farReading(b, edge);
+            await delayedJump(b, edge);
             await stayPut(b, edge);
             await realLive(b, edge);
             await wheelLive(b, edge);
