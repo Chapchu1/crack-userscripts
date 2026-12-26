@@ -11,6 +11,7 @@ node tests/design/behavior.cjs
 node tests/design/wish-notices.cjs
 node tests/design/wish-recovery.cjs
 node tests/design/wish-held-source.cjs
+node tests/design/wish-relationship-guides.cjs
 node tests/design/mobile-review.cjs
 node tests/design/mobile-user-note.cjs
 NOTE_MIX=1 node tests/design/mobile-user-note.cjs
