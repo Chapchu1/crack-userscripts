@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.153
+// @version      0.5.154
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.154 · 기억 도우미 일괄 선택과 OOC 편집 유지, 현재상태에서 남은 약속·예정·목표 확인 */
 /* 0.5.153 · 최종 검토 인용의 원문 대조와 원인 안내 */
 /* 0.5.152 · 현재 관계와 과거 전환 구분, 같은 사건의 재언급과 새 변화 구별 */
 /* 0.5.151 · 마지막 답변 삭제 후 임시 정리 재개와 보류 항목 인용 대조 */
@@ -877,7 +878,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.153'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.154'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50533,7 +50534,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.153-suite';
+  const SCRIPT_VERSION = '0.5.154-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -77265,9 +77266,21 @@ async function openLocalPanel(section=0){
       pin.label,off.label,tools(apply,action('취소',render))));
     main.scrollTop=0;
   }
-  function list(parent,cards,make){
-    let timer,version=0;
+  function list(parent,cards,make,view){
+    let timer,version=0,matched=[],shown=20;
     const find=input('','이름 · 키워드 · 본문 검색'),results=node('div');find.type='search';
+    const draw=()=>{
+      const rows=view?view.filter(matched):matched;
+      results.replaceChildren(help(rows.length.toLocaleString()+'건'));
+      const more=from=>{
+        for(const c of rows.slice(from,shown))results.append(make(c));
+        if(shown<rows.length){
+          const b=action('더 보기',()=>{b.remove();shown+=20;more(shown-20);});
+          results.append(b);
+        }
+      };
+      more(0);
+    };
     const show=async()=>{
       const v=++version,q=LocalMatch.normalize(find.value).replace(/^@/,'');
       const rows=q?[]:cards;
@@ -77282,19 +77295,17 @@ async function openLocalPanel(section=0){
           }
         }
       }
-      let n=0;results.replaceChildren(help(rows.length.toLocaleString()+'건'));
-      const more=()=>{for(const c of rows.slice(n,n+20))results.append(make(c));n+=20;
-        if(n<rows.length){const b=action('더 보기',()=>{b.remove();more();});results.append(b);}};
-      more();
+      matched=rows;shown=20;view?.ready(rows,q);draw();
     };
-    const cancel=()=>{++version;clearTimeout(timer);};
+    const cancel=()=>{++version;clearTimeout(timer);view?.ready([],find.value);};
     const search=e=>{
       cancel();if(e.isComposing)return;
       if(cards.length<150||!find.value)void show();
       else timer=setTimeout(()=>{if(dialog.open&&results.isConnected)void show();},90);
     };
     find.oninput=search;find.addEventListener('compositionstart',cancel);find.addEventListener('compositionend',search);
-    parent.append(find,results);show();
+    parent.append(find);if(view)parent.append(view.tools);
+    parent.append(results);show();return draw;
   }
   function settings(){
     const wiki=check('공개 위키 카드 사용',!cfg.skipWiki);
@@ -77363,19 +77374,47 @@ async function openLocalPanel(section=0){
   function manual(){
     const selected=new Set(),output=input('','선택한 자료를 확인하고 수정할 수 있어요.',5),count=node('small');
     const rows=cfg.cards.filter(c=>!(cfg.skipWiki&&c.source==='wiki'||cfg.skipMemory&&c.source==='memory')&&!c.off&&!c.spoiler&&!c.review&&!c.audience&&!LocalMatch.unsafe(c.title)&&!LocalMatch.unsafe(c.text));
-    const show=()=>{
-      output.value=selected.size?'[OOC: 이 장면에 참고할 기록입니다. 실제로 알고 있는 인물에게만 적용하세요.]\n'+rows.filter(c=>selected.has(c)).reverse().map(c=>c.title+' · '+c.text).join('\n'):'';
-      count.textContent=selected.size+'건 · '+output.value.length+'자';
+    let edited=false,only=false,matches=[];
+    const rebuild=action('선택으로 다시 만들기',()=>{edited=false;show();});
+    const all=action('전체 선택',()=>{for(const c of matches)selected.add(c);show();draw();});
+    const toggle=action('선택만 보기',()=>{only=!only;update();draw();});
+    const clear=action('선택 해제',()=>{selected.clear();only=false;show();draw();});
+    const update=()=>{
+      count.textContent='선택 '+selected.size+'건 · '+output.value.length.toLocaleString()+' / 2,000자'+(edited?' · 직접 편집 중':'');
+      rebuild.hidden=!edited;
+      toggle.textContent=only?'전체 보기':'선택만 보기';
+      all.disabled=only||!matches.length;
     };
+    const show=()=>{
+      if(!edited)output.value=selected.size?'[OOC: 이 장면에 참고할 기록입니다. 실제로 알고 있는 인물에게만 적용하세요.]\n'+rows.filter(c=>selected.has(c)).reverse().map(c=>c.title+' · '+c.text).join('\n'):'';
+      update();
+    };
+    output.oninput=()=>{edited=true;update();};
     main.replaceChildren(tools(action('돌아가기',render)),node('h3','직접 선택'),help('일반 참고 카드만 표시해요. 인물 제한이 있는 자료와 꺼진 카드는 제외합니다. 빈 입력창에만 넣고 보내지는 않아요.'),
-      output,count,tools(action('빈 입력창에 넣기',()=>{
+      output,count,tools(rebuild,action('빈 입력창에 넣기',()=>{
         if(L.load(sc).revision!==cfg.revision)throw Error('기억이 바뀌었어요. 다시 열어 주세요.');
         if(!L.insert(sc,output.value))return say('입력창에 초안이 있거나 입력창을 확인하지 못했어요. 2,000자 이내인지 확인하고 복사할 수 있습니다.');
         say('채팅 초안에 넣었습니다. 위시를 닫고 직접 확인해 주세요.');
       },'tone'),action('복사',async()=>{if(output.value.trim()){await navigator.clipboard.writeText(output.value);say('복사했습니다.');}})));
-    list(main,rows,c=>{
-      const opt=check(c.title,selected.has(c));opt.box.onchange=()=>{if(opt.box.checked)selected.add(c);else selected.delete(c);show();};
+    const draw=list(main,rows,c=>{
+      const opt=check(c.title,selected.has(c));opt.box.onchange=()=>{
+        if(opt.box.checked)selected.add(c);else selected.delete(c);
+        show();
+        if(only){
+          const boxes=()=>main.querySelectorAll('input[type=checkbox]');
+          const i=opt.box.matches(':focus')?[...boxes()].indexOf(opt.box):-1;
+          draw();
+          if(i>=0){
+            const remaining=boxes();
+            (remaining[i]||remaining[i-1]||toggle).focus({preventScroll:true});
+          }
+        }
+      };
       return panel(opt.label,node('p',c.text,'snippet'));
+    },{
+      tools:tools(all,toggle,clear),
+      filter:cards=>only?cards.filter(c=>selected.has(c)):cards,
+      ready:(cards,q)=>{matches=cards;all.textContent=q?'검색 결과 전체 선택':'전체 선택';update();}
     });main.scrollTop=0;
   }
   function versions(){
@@ -80810,6 +80849,10 @@ body[data-theme="dark"] .m3-ui,body[data-theme="dark"] #wish-rp-monitor{--m3-she
 .m3-t{min-width:0}
 .m3-grow{flex:1;min-width:0}
 .m3-stack{display:flex;flex-direction:column;gap:2px}
+.m3-state-plans{list-style:none;margin:0;padding:0;overflow-wrap:anywhere}
+.m3-state-plans li{padding:10px 0;border-top:1px solid var(--m3-line2);font-size:13px}
+.m3-state-plans li:last-child{padding-bottom:0}
+.m3-state-plans .m3-muted{margin-top:4px}
 .m3-muted{font-size:11.5px;color:var(--m3-muted);line-height:1.7}
 .m3-topgap{margin-top:12px}
 .m3-bottomgap{margin-bottom:12px}
@@ -82239,9 +82282,19 @@ function vCheck(){
   }
 
   /* ───────── 7. 화면: 기억 ───────── */
+  function statePlans() {
+    const rows = V.threads.rows.filter(t => t.status === 'open' && ['promise','schedule','goal'].includes(t.kind));
+    if (!rows.length) return '';
+    const key = 'state-plans-' + state.currentRoom.chatId;
+    const body = S.openSet.has(key) ? rows.map(t => {
+      const note = [t.who.join(' → '), t.due, t.enabled === false ? '주입 꺼짐' : ''].filter(Boolean).join(' · ');
+      return `<li><div class="m3-row">${kind(t.kindLabel,COL.threads)}<b class="m3-grow">${esc(t.title)}</b></div>${note ? `<p class="m3-muted">${esc(note)}</p>` : ''}</li>`;
+    }).join('') : '';
+    return fold(key, `남은 약속·예정·목표 ${fmt(rows.length)}건`, body ? `<ul class="m3-state-plans">${body}</ul>` : '');
+  }
   function mState() {
     const secs = V.state.sections, raw=String(V.state.raw||''), chars = raw.length || secs.reduce((n, s) => n + (s.size || 0), 0);
-    return `<div class="m3-toolbar"><span class="m3-muted m3-grow">${secs.length}섹션 · ${fmt(chars)}자</span><div class="m3-actions">${btn('원문 편집', 'raw', { arg: 'state', cls: 'mini', icon: 'edit' })}${chip('주입', 'state.inject', V.state.inject)}</div></div>
+    return `${statePlans()}<div class="m3-toolbar"><span class="m3-muted m3-grow">${secs.length}섹션 · ${fmt(chars)}자</span><div class="m3-actions">${btn('원문 편집', 'raw', { arg: 'state', cls: 'mini', icon: 'edit' })}${chip('주입', 'state.inject', V.state.inject)}</div></div>
     ${secs.map((s, i) => card('st-' + s.id, `${i + 1}. ${esc(s.title)}`, `${fmt(s.size)}자`, `<p>${esc(s.body)}</p>`, btn('편집', 'stEdit', { arg: s.id, cls: 'mini', icon: 'edit' }) + btn('삭제', 'stDel', { arg: s.id, cls: 'danger mini' }), '', COL.state)).join('') || (raw.trim() ? card('st-raw', '현재상태 원문', '섹션 구분 없이 저장된 내용 · 첫 줄부터 "## 1. 제목" 꼴로 쓰면 섹션으로 나뉩니다 · 원문 편집으로 수정', `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(raw)}</div>`, '', '', COL.state) : empty('현재상태가 비어 있습니다. 지금 갱신이나 원문 편집으로 채울 수 있어요.'))}`;
   }
   function logBadges(b) {

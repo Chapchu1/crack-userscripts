@@ -8,8 +8,8 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.40 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.153 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.41 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.154 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -17,6 +17,16 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 29일 모바일 유틸 4.18.41 · 위시 RP 0.5.154
+
+- 모바일 유틸의 이미지 크기 설정을 바꿔도 글 사이의 작은 아이콘은 원래 크기를 유지합니다.
+- 완성된 AI 답변에서 INFO와 코드 블록을 각각 접고 펼칠 수 있습니다. 처음에는 펼쳐져 있고, 방을 옮기거나 새로고침하면 접은 상태가 초기화됩니다.
+- 모바일 유틸의 도구바 → 정보바에서 ‘이 방의 답변 통계’를 펼치면 이 기기에서 확인된 유료 답변 수와 재생성 수, 평균·중앙값을 볼 수 있습니다. 모델별 횟수에는 이 방에서 생성된 답변 중 현재 불러왔고 모델을 확인할 수 있는 것만 포함합니다. 분기 전 방의 답변은 제외합니다. 별도로 결제 내역을 조회하지 않습니다.
+- 위시 RP의 기억 도우미 → 직접 선택에서 검색 결과를 한 번에 선택하거나 선택한 카드만 보고 해제할 수 있습니다. 직접 편집한 OOC는 선택을 바꿔도 유지됩니다. 카드 내용으로 바꾸려면 ‘선택으로 다시 만들기’를 누르세요. 2,000자 이내의 문장만 빈 입력창에 넣으며 자동 전송하지 않습니다.
+- 위시 RP의 기억·자료 → 현재상태에서 남은 약속·예정·목표를 펼치면 등록된 당사자와 기한을 확인할 수 있습니다. 기존 서사 고리를 읽어서 표시하며, 주입을 끈 항목은 따로 표시합니다.
+
+기능 비교에 참고한 글은 [Crack Mirror](https://m.dcinside.com/mini/wrtnw/312542), [RE-Member·Wiki Index](https://m.dcinside.com/mini/wrtnw/312233), [Morphe](https://m.dcinside.com/mini/wrtnw/307440), [PC Base](https://m.dcinside.com/mini/wrtnw/284521), [Input Dock](https://m.dcinside.com/mini/wrtnw/306066)입니다. 두 합본의 기존 화면과 기록을 사용하며 추가 설치가 필요 없습니다.
 
 ## 2026년 12월 27일 모바일 유틸 4.18.40
 
