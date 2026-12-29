@@ -17,6 +17,9 @@ node tests/design/mobile-blocks.cjs
 node tests/design/mobile-stats.cjs
 node tests/design/wish-manual.cjs
 node tests/design/wish-open-threads.cjs
+node tests/design/wish-thread-edit.cjs
+node tests/design/wish-memory-conflict.cjs
+node tests/design/wish-log-edits.cjs
 node tests/design/mobile-review.cjs
 node tests/design/mobile-user-note.cjs
 NOTE_MIX=1 node tests/design/mobile-user-note.cjs
@@ -77,6 +80,9 @@ Chromium을 이미 설치했다면 환경 변수 `AD_CHROME`에 실행 파일의
 - `mobile-blocks.cjs`는 완성된 답변의 개별 접기와 펼치기, 복사, 재생성 시 텍스트만 바뀌는 경우의 표시와 추가 조회, 뒤늦게 바뀐 작성자와 생성 표시, 방 이동을 확인한다.
 - `mobile-stats.cjs`는 기존 기록에서 유료 답변 비용과 모델별 횟수를 구분하고 방을 바꾸거나 분기 전후 답변을 수정해 확인한다.
 - `wish-manual.cjs`는 검색, 여러 카드 선택, 편집한 초안, 글자 수와 입력창 보호를 확인한다.
+- `wish-thread-edit.cjs`는 서사 고리 일곱 종류, 편집·닫기·다시 열기·삭제 확인, 재진입, 기존 기록 보존과 저장 실패를 확인합니다.
+- `wish-memory-conflict.cjs`는 현재상태·날짜기억·인물·추가 자료 편집 중 원문이나 복원 기준이 바뀔 때 저장본과 초안을 대조합니다.
+- `wish-log-edits.cjs`는 날짜기억 편집, 선택 연결, 중복 방지와 실패 후 재시도를 확인합니다.
 - `wish-open-threads.cjs`는 열린 약속·예정·목표만 표시되는지 확인하고 기존 기억과 전달 미리보기를 비교한다.
 
 ## 첫 전송과 응답 교정

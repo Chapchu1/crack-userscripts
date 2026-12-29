@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.155
+// @version      0.5.156
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.156 · 서사 고리 수동 저장과 기억 편집 보호 */
 /* 0.5.155 · 겹친 창의 닫기와 키보드 초점 보호 */
 /* 0.5.154 · 기억 도우미 일괄 선택과 OOC 편집 유지, 현재상태에서 남은 약속·예정·목표 확인 */
 /* 0.5.153 · 최종 검토 인용의 원문 대조와 원인 안내 */
@@ -879,7 +880,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.155'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.156'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50535,7 +50536,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.155-suite';
+  const SCRIPT_VERSION = '0.5.156-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -57101,12 +57102,20 @@ return {historyText,historyLength,historyWindow,historyView,reviewRows,storeHist
     // the pending list is rebuilt and the carrier synced, the same way as relationship edits.
     const CHANGED='서사 고리가 바뀌었습니다. 편집창을 다시 열어 주세요.',GONE='서사 고리가 바뀌었습니다. 목록을 다시 확인해 주세요.';
     async function mutate(room,change){
-      const epoch=localRestoreEpoch;
+      const epoch=localRestoreEpoch,path=location.pathname;
+      function assertCurrent(){
+        if(epoch!==localRestoreEpoch||path!==location.pathname||state.currentRoom!==room||!WUIRoomReady()||localRestoreInProgress())
+          throw Error('방 또는 복원 상태가 바뀌었습니다.');
+      }
       await withRoomExclusiveKeys([apiChatIdOf(room),'ai:'+apiChatIdOf(room)],async()=>{
-        if(epoch!==localRestoreEpoch||state.currentRoom!==room||localRestoreInProgress())throw Error('방 또는 복원 상태가 바뀌었습니다.');
-        const next=structuredClone(room);
-        assign(next,normalizeLoose(prune(change([...normalizeLoose(next.threads)],clock(next)))));
-        await saveRoom(next);Object.assign(room,next);
+        let saved;
+        await saveRoom(room,next=>{
+          assertCurrent();
+          // Preserve unrelated history, even above the automatic retention limit.
+          assign(next,normalizeLoose(change([...normalizeLoose(next.threads)],clock(next))));
+          saved=next.threads;
+        });
+        room.threads=saved;
         if(room.pending){room.pending.recallNeedsRefresh=true;replaceThreadsPendingItem(room);}
       });
       if(room.pending){try{await syncPendingCarrier(room,'threads-change');}catch(error){notify('서사 고리는 저장했지만 주입 반영은 다음 전송에서 다시 시도합니다: '+error.message,'warn',4000,{error});}}
@@ -57119,8 +57128,9 @@ return {historyText,historyLength,historyWindow,historyView,reviewRows,storeHist
     const reopen=id=>edit(id,(t,now)=>({...t,status:'open',origin:'manual',closed:null,updatedTurn:now}));
     const toggle=id=>edit(id,t=>({...t,enabled:t.enabled===false}));
     const dismiss=id=>edit(id,t=>{const v={...t};delete v.suggestClose;return v;});
-    const remove=id=>edit(id,()=>null);
     const live=id=>normalizeLoose(state.currentRoom?.threads).find(t=>t.id===id);
+    // Match the list confirmation to the same record even if the room lock is busy.
+    const remove=id=>save({ref:id,chatId:String(state.currentRoom?.chatId||''),baseline:{record:structuredClone(live(id))}},true);
     // Release: only an open item the AI opened (a user-added one never has opening evidence and keeps its close suggestion rule), and
     // only while no close suggestion waits (it would be dropped silently). It goes back to an AI item; nothing else changes.
     const releasable=t=>!!t&&t.origin==='manual'&&t.status!=='closed'&&!!t.opened?.evidence&&!t.suggestClose;
@@ -66282,9 +66292,58 @@ function buildCurrentStateText(sections) {
 }
 
 function assertNoNewLogHeadingDuplicates(oldBlocks,newBlocks){
- const count=list=>list.reduce((m,b)=>m.set(b.key,(m.get(b.key)||0)+1),new Map()),before=count(oldBlocks),after=count(newBlocks);
- const added=[...after].filter(([k,n])=>n>1&&n>(before.get(k)||0)).map(([k])=>newBlocks.find(b=>b.key===k).heading);
- if(added.length)throw Error('날짜·사건 제목이 같은 날짜로그 블록이 하나 더 생겨 저장하지 않았습니다: '+added.slice(0,5).join(', ')+(added.length>5?' 외 '+(added.length-5)+'개':'')+'. 날짜·사건 제목을 똑같이 쓴 블록은 같은 블록으로 봅니다. 다른 사건이면 한쪽의 날짜나 사건 제목을 다르게 쓰고, 같은 사건이면 이미 있는 블록에 내용을 보태 주세요.');
+ // Legacy headings can use a different separator or an ISO date for the same event.
+ const identity=b=>logEventIdentity(b.isCustomDate?
+   {...b,dateKey:'custom-'+b.fullDate.normalize('NFKC').toLowerCase().replace(/\s+/g,'')}:b);
+ const counts=new Map();
+ for(const b of oldBlocks){
+  const k=identity(b);
+  counts.set(k,(counts.get(k)||0)+1);
+ }
+ for(const b of newBlocks){
+  const k=identity(b),left=(counts.get(k)??1)-1;
+  if(left<0)throw Error('날짜와 사건 제목이 같은 기록이 이미 있어 저장하지 않았습니다. 다른 사건이면 날짜나 제목을 다르게 입력해 주세요. '+b.heading);
+  counts.set(k,left);
+ }
+}
+
+// A single-card edit has a known source span. Raw edits may reorder or insert
+// blocks, so use the same content-based matching as other whole-log updates.
+function saveEditedLog(room,slot,body,index,heading){
+ const {raw,blocks,offset}=WishMemorySafety.layout(slot.content);
+ if(index==null){
+  const next=parseDatedLogBlocks(body);
+  assertNoNewLogHeadingDuplicates(blocks,next);
+  remapLogSelectionKeysByMatch(room,blocks,next);
+  // Drop only choices belonging to entries removed by this raw edit.
+  const removed=new Set(blocks.map(b=>b.key));
+  for(const b of next)removed.delete(b.key);
+  for(const [field] of logRecallFields)room[field]=room[field].filter(key=>!removed.has(key));
+  slot.content=body;
+  return;
+ }
+ const block=blocks[index];
+ if(!block)throw Error('날짜기억 목록이 바뀌었습니다. 다시 열어 주세요.');
+ const start=offset(block.sourceStart),end=offset(block.sourceEnd);
+ const title=block.headingRaw.replace(block.heading,()=>heading.trim()||block.heading);
+ let tail=raw.slice(offset(block.headingEnd),end);
+ const content=normalizeLineBreaks(body).trim();
+ if(content!==block.body){
+  const nl=tail.includes('\r\n')?'\r\n':'\n',value=content.replace(/\n/g,nl);
+  tail=tail.trim()?tail.replace(tail.trim(),()=>value):nl+value+tail;
+ }
+ const text=raw.slice(0,start)+title+tail+raw.slice(end),next=parseDatedLogBlocks(text);
+ if(next.length!==blocks.length||next[index]?.body!==content)throw Error('날짜기억의 경계가 바뀌었습니다. 원문 편집에서 확인해 주세요.');
+ assertNoNewLogHeadingDuplicates(blocks,next);
+ const key=next[index].key;
+ if(block.key!==key){
+  // Legacy duplicates shared a key. A title edit must not deselect the sibling.
+  const updated=next.filter(b=>b.key===block.key||b.key===key).map(b=>b.key);
+  for(const [field] of logRecallFields){
+   if(room[field]?.includes(block.key))room[field]=[...new Set(room[field].flatMap(k=>k===block.key?updated:k))];
+  }
+ }
+ slot.content=text;
 }
 
 function remapUnknownLogSelectionKeys(room,oldBlocks,newBlocks){
@@ -66860,7 +66919,35 @@ function releaseTextDownloadList(dialog) {
 
 
 
-  function openLogRecallManagerDialog(room){const blocks=parseDatedLogBlocks(room.slots.find(s=>s.id==='logSummary')?.content||'');if(!blocks.length){notify('날짜 블록이 없습니다.','warn');return Promise.resolve(false);}return WUIOpenPromise('logPick',{wishRoom:room,blocks,originalText:room.slots.find(s=>s.id==='logSummary')?.content||'',draft:{lr:Object.fromEntries(blocks.map(b=>[String(b.index),{man:(room.manualLogSelectedKeys||[]).includes(b.key),pin:(room.autoLogPinnedKeys||[]).includes(b.key),ex:(room.autoLogExcludedKeys||[]).includes(b.key)}]))}});}
+  const logRecallFields=[['manualLogSelectedKeys','man'],['autoLogPinnedKeys','pin'],['autoLogExcludedKeys','ex']];
+  const logRecallStamp=room=>JSON.stringify(logRecallFields.map(([field])=>room[field]||[]));
+  function openLogRecallManagerDialog(room){
+    const originalText=room.slots.find(s=>s.id==='logSummary')?.content||'',blocks=parseDatedLogBlocks(originalText);
+    if(!blocks.length){notify('날짜 블록이 없습니다.','warn');return Promise.resolve(false);}
+    const lr=Object.fromEntries(blocks.map(b=>[b.index,Object.fromEntries(logRecallFields.map(([field,key])=>[key,!!room[field]?.includes(b.key)]))]));
+    return WUIOpenPromise('logPick',{wishRoom:room,blocks,originalText,originalSelection:logRecallStamp(room),draft:{lr},
+      editPath:location.pathname,editRoomId:String(room.chatId||''),editEpoch:localRestoreEpoch});
+  }
+  async function applyLogRecallSelection(id){
+    const d=WUI.ui.dlg(id);
+    if(!d||d.busy)return;
+    const room=d.wishRoom;
+    const validate=()=>{
+      assertEditorScope(d);
+      if(state.currentRoom!==room||!WUIRoomReady()||localRestoreInProgress()||d.leaving||WUI.ui.dlg(id)!==d||
+         room.slots.find(s=>s.id==='logSummary')?.content!==d.originalText||logRecallStamp(room)!==d.originalSelection)
+        throw Error('날짜기억이나 선택 상태가 바뀌었습니다. 창을 다시 열어 확인해 주세요.');
+    };
+    validate();
+    const choices={};
+    for(const [field,key] of logRecallFields)choices[field]=[...new Set(d.blocks.filter(b=>d.draft.lr[b.index]?.[key]).map(b=>b.key))];
+    d.busy=true;
+    try{
+      await saveRoom(room,next=>{validate();Object.assign(next,choices);});
+      Object.assign(room,choices);
+    }finally{d.busy=false;}
+    WUIResolve(id,true);
+  }
 
   function openDuplicateLogResolverDialog(room){const groups=duplicateLogDateGroups(room);if(!groups.length){notify('중복 날짜가 없습니다.');return Promise.resolve(false);}return WUIOpenPromise('dedupe',{wishRoom:room,originalText:room.slots.find(s=>s.id==='logSummary')?.content||'',originalGroups:groups,groups:groups.map(g=>({date:g.label,blocks:g.blocks.map(b=>({id:String(b.index),title:b.titleText,size:b.raw.length,body:b.raw}))})),draft:{pick:Object.fromEntries(groups.map((g,i)=>['g'+i,String(g.blocks.at(-1).index)])),txt:Object.fromEntries(groups.flatMap(g=>g.blocks.map(b=>[String(b.index),b.raw])))}});}
 
@@ -78907,7 +78994,7 @@ function v2EvidenceQuote(r){
     overlay.querySelector('[data-v2-editor-back]')?.addEventListener('click',()=>{const ed=state.v2Editor;if(ed?.type==='cog-conceal'&&ed.factId)state.v2Editor={type:'cog-fact',factId:ed.factId};else state.v2Editor=null;renderModal();});
     overlay.querySelector('[data-v2-editor-save]')?.addEventListener('click',async()=>{
       const ed=state.v2Editor,title=overlay.querySelector('[data-v2-ed-title]')?.value??'',body=overlay.querySelector('[data-v2-ed-body]')?.value??'';
-      const slotSavedDuringInjection=ed.type==='slot'&&!!room.pending;
+      await commitMemoryEdit(room,ed,room=>{
       if(ed.type==='slot'){
         const s=room.slots.find(x=>x.id===ed.slotId);
         if(s){
@@ -78917,15 +79004,15 @@ function v2EvidenceQuote(r){
             if(retentionValue!=null)s.retentionTurns=normalizeRetentionTurns(retentionValue);
           }
           if(s.group==='character')s.aliases=String(overlay.querySelector('[data-v2-ed-alias]')?.value||'').split(',').map(x=>x.trim()).filter(Boolean);
-          s.content=['currentState','logSummary'].includes(s.id)?cleanedPastedText(body):body;
+          if(s.id==='logSummary')saveEditedLog(room,s,cleanedPastedText(body));
+          else s.content=s.id==='currentState'?cleanedPastedText(body):body;
           if(s.group==='character')room.deletedCharacterKeys=(room.deletedCharacterKeys||[]).filter(key=>key!==libraryItemKey(s));
         }
       }
       else if(ed.type==='state'){const s=room.slots.find(x=>x.id==='currentState'),arr=parseCurrentStateSections(s?.content||'');if(arr[ed.index]){arr[ed.index].title=title.trim()||arr[ed.index].title;arr[ed.index].body=body;s.content=buildCurrentStateText(arr);}}
-      else if(ed.type==='log'){const s=room.slots.find(x=>x.id==='logSummary'),blocks=parseDatedLogBlocks(s?.content||'');if(blocks[ed.index]){blocks[ed.index].heading=title.trim()||blocks[ed.index].heading;blocks[ed.index].body=body;s.content=blocks.map(x=>`${x.heading}${String(x.body||'').trim()?`\n${String(x.body||'').trim()}`:''}`).join('\n\n');}}
+      else if(ed.type==='log')saveEditedLog(room,room.slots.find(x=>x.id==='logSummary'),body,ed.index,title);
       else if(ed.type==='guide'){saveGuideText(ed.slotId,body);}
-      updateSaveStatusUi('saving');
-      await saveRoom(room);
+      });
       if(ed.type==='state'){state.v2Tab='memory';state.v2MemoryView='state';}
       else if(ed.type==='log'){state.v2Tab='memory';state.v2MemoryView='log';}
       state.v2Editor=null;
@@ -83044,7 +83131,9 @@ function vSettings(){
   const saveBtn = (d, label = '저장', act = 'eSave', dis = false) => btn(label, act, { arg: d.id, cls: 'primary', icon: 'check', dis:dis||!!d.busy });
   const delBtn = d => btn('삭제', 'eDel', { arg: d.id, cls: 'danger mini', icon: 'trash' });
   function sheet(d, o) {
-    return `<div class="m3-dialog m3-ui ${d.leaving ? 'm3-leaving' : ''}" data-key="${d.id}" data-dlg="${d.id}" role="dialog" tabindex="-1" aria-modal="true" aria-label="${esc(String(o.title).replace(/<[^>]+>/g, ''))}"><div class="m3-sheet ${o.wide ? 'wide' : ''} ${esc(o.cls||'')}"><header><div class="m3-t"><b>${WSUITE.originHtml(WSUITE.sheetOrigin(d))}${o.title}</b>${o.desc ? `<small>${o.desc}</small>` : ''}</div><button type="button" class="m3-ico" data-act="closeDlg" data-arg="${d.id}" aria-label="닫기">${ic('close')}</button></header><div class="m3-dialog-body ${esc(o.bodyClass||'')}" ${o.bodyAttrs||''}>${o.body}</div>${o.foot ? `<footer>${o.foot}</footer>` : ''}</div></div>`;
+    // Do not accept edits that would be discarded when an outstanding save closes the editor.
+    const saving=d.busy&&['eThread','eThreadClose','eLog','eState','eSlot','logPick'].includes(d.type);
+    return `<div class="m3-dialog m3-ui ${d.leaving ? 'm3-leaving' : ''}" data-key="${d.id}" data-dlg="${d.id}" role="dialog" tabindex="-1" aria-modal="true" aria-label="${esc(String(o.title).replace(/<[^>]+>/g, ''))}"><div class="m3-sheet ${o.wide ? 'wide' : ''} ${esc(o.cls||'')}"${saving?' inert aria-busy="true"':''}><header><div class="m3-t"><b>${WSUITE.originHtml(WSUITE.sheetOrigin(d))}${o.title}</b>${o.desc ? `<small>${o.desc}</small>` : ''}</div><button type="button" class="m3-ico" data-act="closeDlg" data-arg="${d.id}" aria-label="닫기">${ic('close')}</button></header><div class="m3-dialog-body ${esc(o.bodyClass||'')}" ${o.bodyAttrs||''}>${o.body}</div>${o.foot ? `<footer>${o.foot}</footer>` : ''}</div></div>`;
   }
   function copySelectionRow(d,r,effective=null){
     const forced=effective?.extra?.has(r.key)||false,on=effective?effective.keys.has(r.key):!!d.draft.pick?.[r.key],open=!!d.draft.open?.[r.key];
@@ -84430,7 +84519,13 @@ function ensureRoot() {
       }
     }
     d.leaving=false;
-    if(key){d.editPath=location.pathname;d.editRoomId=String(state.currentRoom?.chatId||'');d.editEpoch=localRestoreEpoch;d.editKey=key;editorDrafts.set(key,d);}
+    if(key){
+      // A preserved draft still belongs to the room and restore generation it was opened against.
+      if(!existing||!['eState','eLog','eSlot','eThread','eThreadClose'].includes(type)||JSON.stringify(d.draft)===JSON.stringify(d.baseline?.draft)){
+        d.editPath=location.pathname;d.editRoomId=String(state.currentRoom?.chatId||'');d.editEpoch=localRestoreEpoch;
+      }
+      d.editKey=key;editorDrafts.set(key,d);
+    }
     if(!S.dialogs.includes(d))S.dialogs.push(d);
     S.wantFocus=true;paint();return d;
   }
@@ -84439,7 +84534,7 @@ function ensureRoot() {
   }
   function closeSheet(idOrD, instant, preserveDraft = false) {
     const d = typeof idOrD === 'string' ? findDlg(idOrD) : idOrD; if (!d || d.leaving) return;
-    if(d.busy&&['memoryHelperReflect','roomCopy','roomName','loreSplit','secondaryExport','secondaryReview','secondaryManage','presets','presetPicker'].includes(d.type))return;
+    if(d.busy&&['logPick','memoryHelperReflect','roomCopy','roomName','loreSplit','secondaryExport','secondaryReview','secondaryManage','presets','presetPicker'].includes(d.type))return;
     if(d.editKey&&(d.busy||d.draft?.busy))return;
     if(d.editKey&&!preserveDraft)editorDrafts.delete(d.editKey);
     if(d.type==='txtDownloads')releaseTextDownloadList(d);
@@ -84662,8 +84757,8 @@ roomCopyStage:arg=>{const [id,stage]=arg.split('|'),d=findDlg(id);if(d&&!d.busy)
 roomCopyMore:id=>{const d=findDlg(id);if(d&&!d.busy)d.draft.limit=(Number(d.draft.limit)||40)+40;},
 roomCopyPick:arg=>{const [id,mode]=arg.split('|'),d=findDlg(id);if(!d?.inventory||d.busy)return;if(mode==='none'){d.draft.pick={};return;}const rows=mode==='clearCategory'?d.inventory.rows.filter(r=>r.category===d.draft.category):roomCopyVisibleRows(d,d.draft).filter(r=>!(r.category==='relationships'&&!r.relationshipActorIds));for(const r of rows)d.draft.pick[r.key]=mode!=='clearCategory';d.preview=null;},
 loreSplitPick:arg=>{const [id,mode]=arg.split('|'),d=findDlg(id);if(!d||d.busy)return;if(mode==='none'){d.draft.pick={};return;}const q=String(d.draft.query||'').toLowerCase().trim();d.pack.entries.forEach((e,i)=>{if(!q||(e.name+'\n'+loreTextAtLevel(e,'full')).toLowerCase().includes(q))d.draft.pick['e'+i]=true;});},
-lrFlip: arg => { const [id, bid, k] = arg.split('|'), d = findDlg(id); if (!d) return; const r = d.draft.lr[bid] || (d.draft.lr[bid] = { man: false, pin: false, ex: false }); r[k] = !r[k]; if (r[k] && k === 'pin') r.ex = false; if (r[k] && k === 'ex') r.pin = false; },
-lrClear: id => { const d = findDlg(id); if (d) Object.values(d.draft.lr).forEach(r => r.man = false); },
+lrFlip: arg => { const [id, bid, k] = arg.split('|'), d = findDlg(id); if (!d || d.busy) return; const r = d.draft.lr[bid] || (d.draft.lr[bid] = { man: false, pin: false, ex: false }); r[k] = !r[k]; if (r[k] && k === 'pin') r.ex = false; if (r[k] && k === 'ex') r.pin = false; },
+lrClear: id => { const d = findDlg(id); if (d && !d.busy) Object.values(d.draft.lr).forEach(r => r.man = false); },
 dnAll: id => { const d = findDlg(id); if (d) Object.values(d.draft.dn).forEach(r => r.sel = true); },
 dnNone: id => { const d = findDlg(id); if (d) Object.values(d.draft.dn).forEach(r => r.sel = false); },
 dnYear: id => { const d = findDlg(id); if (!d) return; const y = String(d.draft.year || '').trim(); if (!y) { toast('연도를 입력해 주세요.', 'error'); return; } let n = 0; Object.values(d.draft.dn).forEach(r => { if (r.sel && r.m) { r.y = y; n++; } }); toast(n ? `${n}개에 ${y}년을 넣었습니다 · 적용을 눌러야 저장` : '선택한 날짜 블록이 없습니다.', n ? 'ok' : 'warn'); },
@@ -84678,7 +84773,13 @@ eSave: async id => {
       if (typeof AD.save !== 'function') { toast('저장 연결이 없습니다: ' + d.type, 'warn'); return; }
       d.busy=true;paint();let r;try{r=await AD.save(d,ui);}finally{d.busy=false;}if(r!==false)closeSheet(d);
     },
-eDel: id => { const d = findDlg(id); if (!d) return; ask('정말 지울까요?', d.delMsg || '지운 항목은 되돌릴 수 없습니다.', '삭제', async () => { if (typeof AD.remove !== 'function') { toast('삭제 연결이 없습니다: ' + d.type, 'warn'); return; } const r = await AD.remove(d, ui); if (r !== false) closeSheet(d, true); }); },
+eDel: id => { const d = findDlg(id); if (!d || d.busy) return; ask('정말 지울까요?', d.delMsg || '지운 항목은 되돌릴 수 없습니다.', '삭제', async () => { if (typeof AD.remove !== 'function') { toast('삭제 연결이 없습니다: ' + d.type, 'warn'); return; }
+      const protect=['eThread','eSlot','eLog','eState'].includes(d.type);
+      if(protect){d.busy=true;paint();}
+      let r;
+      try{r=await AD.remove(d,ui);}finally{if(protect)d.busy=false;}
+      if(r!==false)closeSheet(d,true);
+    }); },
 helperExample:arg=>{const [id,question]=arg.split('|'),d=findDlg(id);if(d?.session&&!d.session.busy)d.draft.question=question;},
 helperSearch:id=>{closeSheet(id,true);return WishMemoryHelper.open(S.search);},
 diagnosticFilter:a=>{S.diagnosticFilter=['all','error','warn'].includes(a)?a:'all';},
@@ -85425,16 +85526,19 @@ const WishPromptGuides=(()=>{
 
 function WUIEditor(type,id='',extra={}){
  const r=state.currentRoom,v=WUI_ADAPTER.vm();let d,ed;
- if(type==='state'){const b=v.state.sections.find(x=>x.id===String(id));ed={type:'state',index:Number(id)};d=WUI.openSheet('eState',{ref:id,canDelete:true,draft:{title:b?.title||'',body:b?.body||''}});}
- if(type==='log'){const b=parseDatedLogBlocks(r.slots.find(s=>s.id==='logSummary')?.content||'')[Number(id)];ed={type:'log',index:Number(id)};d=WUI.openSheet('eLog',{ref:id,draft:{date:b?.dateText||b?.fullDate||'',title:b?.events||'',body:b?.body||''},originalHeading:b?.heading,originalDate:b?.dateText||b?.fullDate||''});}
- if(type==='slot'){const s=r.slots.find(x=>x.id===id);if(!s)return;ed={type:'slot',slotId:id};d=WUI.openSheet('eSlot',{ref:id,kind:id==='currentState'?'stateRaw':id==='logSummary'?'logRaw':s.group==='character'?'char':'extra',draft:{title:s.title,aliases:(s.aliases||[]).join(', '),ret:String(s.retentionTurns),content:s.content}});}
+ if(type==='state'){const b=v.state.sections.find(x=>x.id===String(id));ed={type:'state',index:Number(id)};d=WUI.openSheet('eState',{ref:id,canDelete:true,baseline:{kind:type},draft:{title:b?.title||'',body:b?.body||''}});}
+ if(type==='log'){const b=parseDatedLogBlocks(r.slots.find(s=>s.id==='logSummary')?.content||'')[Number(id)];ed={type:'log',index:Number(id)};d=WUI.openSheet('eLog',{ref:id,baseline:{kind:type,heading:b?.heading},draft:{date:b?.dateText||b?.fullDate||'',title:b?.events||'',body:b?.body||''},originalHeading:b?.heading,originalDate:b?.dateText||b?.fullDate||''});}
+ if(type==='slot'){const s=r.slots.find(x=>x.id===id);if(!s)return;ed={type:'slot',slotId:id};d=WUI.openSheet('eSlot',{ref:id,baseline:{kind:type,group:s.group},kind:id==='currentState'?'stateRaw':id==='logSummary'?'logRaw':s.group==='character'?'char':'extra',draft:{title:s.title,aliases:(s.aliases||[]).join(', '),ret:String(s.retentionTurns),content:s.content}});}
  if(type==='guide')return WishPromptGuides.open(id);
  if(type==='speech'){const s=v.speech.rows.find(x=>x.id===id);ed={type:'speech-relation',speechId:id,...(extra.reviewId?{reviewId:extra.reviewId}:{})};d=WUI.openSheet('eSpeech',{ref:id,isNew:!id,...(extra.group?{group:extra.group}:{}),draft:extra.draft||(s?{speaker:s.speaker,target:s.target,address:s.address,reg:s.reg,note:s.note}:{speaker:'',target:'',address:'',reg:'honorific',note:''})});}
  if(type==='pack'){const p=visibleLorePacksForRoom(r).find(x=>x.scopeId===id);if(p?.ownerChatId&&String(p.ownerChatId)!==String(r.chatId||''))throw Error('다른 방 소유 자료집은 읽기 전용입니다. 설정 → 백업·이동 → 다른 방 자료 복사하기로 독립 사본을 만든 뒤 편집해 주세요.');ed={type:'lore-pack',packId:id};d=WUI.openSheet('ePack',{ref:id,isNew:!id,draft:{name:p?.name||'',desc:p?.description||'',auto:!!p?.autoManaged}});}
  if(type==='entry'){const p=visibleLorePacksForRoom(r).find(x=>x.scopeId===extra.pack),e=p?.entries.find(x=>x.id===id);if(!p)throw WLOG.tag(Error('자료집을 찾지 못했습니다.'),'LORE_GONE');if(p.ownerChatId&&String(p.ownerChatId)!==String(r.chatId||''))throw Error('다른 방 소유 자료 카드는 읽기 전용입니다. 설정 → 백업·이동 → 다른 방 자료 복사하기로 독립 사본을 만든 뒤 편집해 주세요.');ed={type:'lore-entry',packId:p.scopeId,entryId:id};d=WUI.openSheet('eEntry',{ref:id,pack:p.scopeId,isNew:!id,draft:{name:e?.name||'',type:e?.type||'other',triggers:(e?.triggers||[]).join(', '),full:e?loreTextAtLevel(e,'full'):'',compact:e?.inject?.compact||e?.summary?.compact||'',micro:e?.inject?.micro||e?.summary?.micro||'',on:e?.enabled!==false,anchor:!!e?.anchor,auto:!!e?.autoManaged,sp:{speaker:e?.speechRule?.speaker||'',target:e?.speechRule?.target||'',address:e?.speechRule?.address||'',reg:e?.speechRule?.register||'honorific'}}});}
  if(type==='actor'){const a=v.cog.actors.find(x=>x.id===id);ed={type:'cog-actor',actorId:id,...extra};d=WUI.openSheet('eActor',{ref:id,isNew:!id,draft:{name:a?.name||extra.draftName||'',aliases:(a?.aliases||[]).join(', '),pc:!!a?.pc,present:!!a?.present,presenceAuto:a?WishScenePresence.enabled(a):true}});}
  if(type==='fact'){const f=v.cog.facts.find(x=>x.id===id);ed={type:'cog-fact',factId:id,...extra};d=WUI.openSheet('eFact',{ref:id,isNew:!id,fromReview:extra.reviewId,draft:{label:f?.label||'',type:f?.type||'other',content:f?.content||extra.draftContent||'',mode:f?.mode||'auto',know:structuredClone(f?.know||{}),note:structuredClone(f?.note||{}),con:structuredClone(f?.con||[])}});}
- if(d?.type==='eEntry')d.originalSpeechNote=visibleLorePacksForRoom(r).find(p=>p.scopeId===extra.pack)?.entries.find(e=>e.id===id)?.speechRule?.note||'';if(!d)throw Error('지원하지 않는 편집 종류: '+type);d.wishEditor=ed;return d;
+ if(d?.type==='eEntry')d.originalSpeechNote=visibleLorePacksForRoom(r).find(p=>p.scopeId===extra.pack)?.entries.find(e=>e.id===id)?.speechRule?.note||'';if(!d)throw Error('지원하지 않는 편집 종류: '+type);if(['state','log','slot'].includes(type)){
+   Object.assign(ed,{baseline:d.baseline,editPath:d.editPath,editRoomId:d.editRoomId,editEpoch:d.editEpoch});
+ }
+ d.wishEditor=ed;return d;
 }
 function WUISpeechReview(id){
  const r=state.currentRoom,find=list=>(list||[]).find(x=>String(x?.id)===String(id)&&x.kind==='speech');
@@ -85447,7 +85551,14 @@ function WUISpeechReview(id){
  return WUIEditor('speech',row?.id||'',{reviewId:rec.id,group:'held-'+rec.id,draft});
 }
 
-  async function WUISaveEditor(d){if(d.editPath&&(d.editPath!==location.pathname||d.editRoomId!==String(state.currentRoom?.chatId||'')||d.editEpoch!==localRestoreEpoch))throw Error('편집을 시작한 방 또는 복원 기준이 바뀌었습니다. 다시 열어 주세요.');if(d.type==='promptGuide')return WishPromptGuides.save(d);if(d.type==='eRelationship')return WishRelationships.save(d);if(d.type==='eTimeline')return WishTimeline.save(d);return await WLOG.run("편집 내용 검증·저장 중",async task=>{if(['ePack','eEntry'].includes(d.type)&&d.wishEditor?.packId){const livePack=await getCharacterLibrary(d.wishEditor.packId);if(livePack?.ownerChatId&&String(livePack.ownerChatId)!==String(state.currentRoom?.chatId||''))throw Error('다른 방 소유 자료집은 현재 방에서 수정할 수 없습니다. 독립 사본으로 복사한 뒤 편집해 주세요.');}if(d.wishAdvanced){const x=d.draft,ai=loadAiSettings();saveAiSettings({...ai,apiKey:String(x.semanticGeminiApiKey||'').trim()||ai.apiKey,firebaseLocation:String(x.firebaseLocation||ai.firebaseLocation),firebaseSdkVersion:String(x.firebaseSdkVersion||ai.firebaseSdkVersion)});WUIRefreshSettings();return true;}if(d.wishSpeechParent){const p=WUI.ui.dlg(d.wishSpeechParent);if(!p)throw Error('원래 자료 편집창이 닫혔습니다.');p.draft.full=d.draft.content;return true;}if(d.type==='eEntry'&&d.draft.type==='speech'&&!String(d.draft.full||'').trim()){WUI.openSheet('eSlot',{kind:'extra',wishSpeechParent:d.id,isNew:true,draft:{title:'호칭 자료 상세 내용',content:'',ret:'0'}});notify('호칭 자료의 상세 원문도 입력해 주세요.','warn');return false;}const x=d.draft,ed=d.wishEditor||{},fields={};let action='editor-save';const set=(k,v)=>fields['[data-v2-'+k+']']=v;
+function assertEditorScope(d){
+ if(d.editPath&&(d.editPath!==location.pathname||d.editRoomId!==String(state.currentRoom?.chatId||'')||d.editEpoch!==localRestoreEpoch))
+   throw Error('편집을 시작한 방 또는 복원 기준이 바뀌었습니다. 다시 열어 주세요.');
+}
+async function WUISaveEditor(d){
+ assertEditorScope(d);
+ if(d.type==='eThread'||d.type==='eThreadClose')return WishThreads.save(d);
+ if(d.type==='promptGuide')return WishPromptGuides.save(d);if(d.type==='eRelationship')return WishRelationships.save(d);if(d.type==='eTimeline')return WishTimeline.save(d);return await WLOG.run("편집 내용 검증·저장 중",async task=>{if(['ePack','eEntry'].includes(d.type)&&d.wishEditor?.packId){const livePack=await getCharacterLibrary(d.wishEditor.packId);if(livePack?.ownerChatId&&String(livePack.ownerChatId)!==String(state.currentRoom?.chatId||''))throw Error('다른 방 소유 자료집은 현재 방에서 수정할 수 없습니다. 독립 사본으로 복사한 뒤 편집해 주세요.');}if(d.wishAdvanced){const x=d.draft,ai=loadAiSettings();saveAiSettings({...ai,apiKey:String(x.semanticGeminiApiKey||'').trim()||ai.apiKey,firebaseLocation:String(x.firebaseLocation||ai.firebaseLocation),firebaseSdkVersion:String(x.firebaseSdkVersion||ai.firebaseSdkVersion)});WUIRefreshSettings();return true;}if(d.wishSpeechParent){const p=WUI.ui.dlg(d.wishSpeechParent);if(!p)throw Error('원래 자료 편집창이 닫혔습니다.');p.draft.full=d.draft.content;return true;}if(d.type==='eEntry'&&d.draft.type==='speech'&&!String(d.draft.full||'').trim()){WUI.openSheet('eSlot',{kind:'extra',wishSpeechParent:d.id,isNew:true,draft:{title:'호칭 자료 상세 내용',content:'',ret:'0'}});notify('호칭 자료의 상세 원문도 입력해 주세요.','warn');return false;}const x=d.draft,ed=d.wishEditor||{},fields={};let action='editor-save';const set=(k,v)=>fields['[data-v2-'+k+']']=v;
  if(d.type==='guide'){set('ed-body',x.text);}
  else if(d.type==='eSlot'){set('ed-title',x.title);set('ed-body',x.content);set('ed-alias',x.aliases);}
  else if(d.type==='eState'){set('ed-title',x.title);set('ed-body',x.body);}
@@ -85464,32 +85575,91 @@ function WUISpeechReview(id){
  WUIRefreshSettings();return true;
 });}
 async function WUISyncMemoryEdit(room){if(room.pending)try{await syncPendingCarrier(room,'memory-edit');}catch(e){notify('기억은 저장됨 · 주입 재적용 대기: '+e.message,'warn',6500);}}
-function assertMemoryBaseline(room,kind,ref,baseline){
- if(!baseline||baseline.kind!==kind)return;
- if(kind==='slot'){
-  const slot=room.slots.find(s=>s.id===ref);
-  if(!slot||slot.content!==baseline.slotContent)throw Error('저장본이 바뀌었습니다. 취소로 닫고 다시 열어 주세요.');
- }else if(kind==='state'){
-  const section=parseCurrentStateSections(room.slots.find(s=>s.id==='currentState')?.content||'')[ref],before=baseline.section;
-  if(!section||!before||section.title!==before.title||section.body!==before.body)throw Error('목록이 바뀌었으니 다시 열어 주세요.');
- }else if(kind==='log'){
-  const block=parseDatedLogBlocks(room.slots.find(s=>s.id==='logSummary')?.content||'')[ref],before=baseline.block;
-  if(!block||!before||block.heading!==before.heading||block.body!==before.body)throw Error('목록이 바뀌었으니 다시 열어 주세요.');
+function assertMemoryBaseline(room,ed){
+ const before=ed.baseline;
+ if(!before||before.kind!==ed.type)return;
+ const draft=before.draft;
+ let same=false;
+ if(ed.type==='slot'){
+  const slot=room.slots.find(s=>s.id===ed.slotId);
+  same=slot&&slot.group===before.group&&slot.content===draft.content&&
+    (!['character','extra'].includes(slot.group)||slot.title===draft.title)&&
+    (slot.group!=='character'||(slot.aliases||[]).join(', ')===draft.aliases);
+ }else if(ed.type==='state'){
+  const section=parseCurrentStateSections(room.slots.find(s=>s.id==='currentState')?.content||'')[ed.index];
+  same=section&&section.title===draft.title&&section.body===draft.body;
+ }else if(ed.type==='log'){
+  const block=parseDatedLogBlocks(room.slots.find(s=>s.id==='logSummary')?.content||'')[ed.index];
+  same=block&&block.heading===before.heading&&block.body===draft.body;
  }
+ if(!same)throw Error('편집 중 원본이 바뀌어 저장하거나 삭제하지 않았습니다. 필요한 초안을 복사한 뒤 취소하고 다시 열어 주세요.');
 }
 
-async function WUIDeleteMemory(kind,id){
+// saveRoom supplies the transaction's copy after checking the stored revision.
+// Apply only the fields owned by this edit, and only once IndexedDB commits.
+async function commitMemoryEdit(live,ed,change,removing=false){
+ let saved;
+ await saveRoom(live,next=>{
+   if(live!==state.currentRoom||!WUIRoomReady()||localRestoreInProgress())throw Error('방 또는 복원 상태가 바뀌었습니다.');
+   assertEditorScope(ed);
+   assertMemoryBaseline(next,ed);
+   change(next);
+   saved=next;
+ });
+ // A setting can change after put succeeds but before the transaction completes.
+ const id=ed.type==='log'?'logSummary':ed.type==='state'?'currentState':ed.slotId;
+ const target=live.slots.find(s=>s.id===id),written=saved.slots.find(s=>s.id===id);
+ if(removing&&ed.type==='slot')live.slots=live.slots.filter(s=>s.id!==id);
+ else if(target&&written&&ed.type!=='guide'){
+   target.content=written.content;
+   if(['character','extra'].includes(written.group))target.title=written.title;
+   if(written.group==='character')target.aliases=written.aliases;
+ }
+ if(id==='logSummary')for(const [field] of logRecallFields)live[field]=saved[field];
+ if(target?.group==='character')live.deletedCharacterKeys=saved.deletedCharacterKeys;
+ if(removing)refreshAfterMemoryDeletion(live);
+}
+
+function refreshAfterMemoryDeletion(room){
+ if(room.pending){ensureDirectReleasePendingItems(room,room.pending);applyQuickItemSuppression(room.pending);}
+}
+
+// A list action has no editor draft. Capture the confirmed item before queueing.
+function deletionBaseline(room,kind,id){
+ if(kind==='slot'){
+   const slot=room.slots.find(s=>s.id===id);
+   return {kind,group:slot?.group,draft:{title:slot?.title,content:slot?.content,aliases:(slot?.aliases||[]).join(', ')}};
+ }
+ const log=kind==='log';
+ const source=room.slots.find(s=>s.id===(log?'logSummary':'currentState'))?.content||'';
+ const row=(log?parseDatedLogBlocks(source):parseCurrentStateSections(source))[Number(id)];
+ return {kind,heading:row?.heading,draft:{title:row?.title,body:row?.body}};
+}
+async function WUIDeleteMemory(kind,id,editor){
  const room=state.currentRoom;if(!room)return false;
  if(!confirm('이 기억 카드를 삭제할까요? 실제 RP 대화는 삭제하지 않습니다.'))return false;
- const before=structuredClone({slots:room.slots,pending:room.pending,pins:room.autoLogPinnedKeys,manual:room.manualLogSelectedKeys,excluded:room.autoLogExcludedKeys,deleted:room.deletedCharacterKeys});
- if(kind==='state'){const slot=room.slots.find(s=>s.id==='currentState'),rows=parseCurrentStateSections(slot?.content||'');if(!slot||!rows[Number(id)])return false;rows.splice(Number(id),1);slot.content=buildCurrentStateText(rows);}
- else if(kind==='log'){const slot=room.slots.find(s=>s.id==='logSummary'),rows=parseDatedLogBlocks(slot?.content||''),row=rows.find(b=>String(b.index)===String(id));if(!slot||!row)return false;slot.content=slot.content.slice(0,row.sourceStart)+slot.content.slice(row.sourceEnd);pruneLogSelectionKeys(room,parseDatedLogBlocks(slot.content));}
- else {const slot=room.slots.find(s=>s.id===id&&['character','extra'].includes(s.group));if(!slot)return false;if(slot.group==='character')room.deletedCharacterKeys=[...new Set([...(room.deletedCharacterKeys||[]),libraryItemKey(slot)])];room.slots=room.slots.filter(s=>s.id!==id);}
- if(room.pending){ensureDirectReleasePendingItems(room,room.pending);applyQuickItemSuppression(room.pending);}
- try{await saveRoom(room);}catch(e){room.slots=before.slots;room.pending=before.pending;room.autoLogPinnedKeys=before.pins;room.manualLogSelectedKeys=before.manual;room.autoLogExcludedKeys=before.excluded;room.deletedCharacterKeys=before.deleted;throw e;}
+ const ed=editor||{type:kind,slotId:id,index:Number(id),baseline:deletionBaseline(room,kind,id),editPath:location.pathname,editRoomId:String(room.chatId),editEpoch:localRestoreEpoch};
+ await commitMemoryEdit(room,ed,room=>{
+ if(kind==='state'){const slot=room.slots.find(s=>s.id==='currentState'),rows=parseCurrentStateSections(slot?.content||'');if(!slot||!rows[Number(id)])throw Error('삭제할 기억이 바뀌었습니다. 다시 열어 주세요.');rows.splice(Number(id),1);slot.content=buildCurrentStateText(rows);}
+ else if(kind==='log'){
+   const slot=room.slots.find(s=>s.id==='logSummary');
+   const {raw,blocks,offset}=WishMemorySafety.layout(slot?.content);
+   const row=blocks[Number(id)];
+   if(!row)throw Error('삭제할 기억이 바뀌었습니다. 다시 열어 주세요.');
+   slot.content=raw.slice(0,offset(row.sourceStart))+raw.slice(offset(row.sourceEnd));
+   const kept=blocks.filter(b=>b!==row),next=parseDatedLogBlocks(slot.content);
+   if(kept.length!==next.length)throw Error('날짜기억의 경계가 바뀌어 삭제하지 않았습니다.');
+   remapLogSelectionKeysByPairs(room,kept.map((b,i)=>[b.key,next[i].key]),next);
+ }
+ else {const slot=room.slots.find(s=>s.id===id&&['character','extra'].includes(s.group));if(!slot)throw Error('삭제할 기억이 바뀌었습니다. 다시 열어 주세요.');if(slot.group==='character')room.deletedCharacterKeys=[...new Set([...(room.deletedCharacterKeys||[]),libraryItemKey(slot)])];room.slots=room.slots.filter(s=>s.id!==id);}
+ refreshAfterMemoryDeletion(room);
+ },true);
  await WUISyncMemoryEdit(room);notify('기억 카드를 삭제했습니다.','success');renderModalIfOpen();return true;
 }
-async function WUIRemoveEditor(d){if(d.type==='eRelationship')return WishRelationships.save(d,true);if(d.type==='eTimeline')return WishTimeline.save(d,true);if(['ePack','eEntry'].includes(d.type)&&d.wishEditor?.packId){const livePack=await getCharacterLibrary(d.wishEditor.packId);if(livePack?.ownerChatId&&String(livePack.ownerChatId)!==String(state.currentRoom?.chatId||''))throw Error('다른 방 소유 자료집은 현재 방에서 삭제할 수 없습니다.');}if(d.type==='eLog')return WUIDeleteMemory('log',d.wishEditor?.index??d.ref);if(d.type==='eState')return WUIDeleteMemory('state',d.wishEditor?.index??d.ref);if(d.type==='eSlot'&&['char','extra'].includes(d.kind))return WUIDeleteMemory('slot',d.wishEditor?.slotId||d.ref);const action={eSlot:'editor-delete',eSpeech:'speech-delete-editor',ePack:'lore-pack-delete',eEntry:'lore-entry-delete',eActor:'cog-actor-delete',eFact:'cog-fact-delete',}[d.type];if(!action){notify('이 항목의 삭제는 원문 편집에서 처리해 주세요.','warn');return false;}return WUIInvoke(action,'',{},d.wishEditor);}
+async function WUIRemoveEditor(d){
+ assertEditorScope(d);
+ if(d.type==='eThread')return WishThreads.save(d,true);
+ if(d.type==='eRelationship')return WishRelationships.save(d,true);if(d.type==='eTimeline')return WishTimeline.save(d,true);if(['ePack','eEntry'].includes(d.type)&&d.wishEditor?.packId){const livePack=await getCharacterLibrary(d.wishEditor.packId);if(livePack?.ownerChatId&&String(livePack.ownerChatId)!==String(state.currentRoom?.chatId||''))throw Error('다른 방 소유 자료집은 현재 방에서 삭제할 수 없습니다.');}if(d.type==='eLog')return WUIDeleteMemory('log',d.wishEditor?.index??d.ref,d.wishEditor);if(d.type==='eState')return WUIDeleteMemory('state',d.wishEditor?.index??d.ref,d.wishEditor);if(d.type==='eSlot'&&['char','extra'].includes(d.kind))return WUIDeleteMemory('slot',d.wishEditor?.slotId||d.ref,d.wishEditor);const action={eSlot:'editor-delete',eSpeech:'speech-delete-editor',ePack:'lore-pack-delete',eEntry:'lore-entry-delete',eActor:'cog-actor-delete',eFact:'cog-fact-delete',}[d.type];if(!action){notify('이 항목의 삭제는 원문 편집에서 처리해 주세요.','warn');return false;}return WUIInvoke(action,'',{},d.wishEditor);}
 
 function openAiDialogConnection(value,typedKey,saved){
   const base=String(value||saved.openaiBaseUrl||'https://api.openai.com/v1').trim();
@@ -85759,7 +85929,7 @@ Object.assign(WUI_ADAPTER.act,{
 
  packNew:()=>WUIEditor('pack'),packEdit:id=>WUIEditor('pack',id),enNew:pack=>WUIEditor('entry','',{pack}),enEdit:arg=>{const [pack,id]=arg.split('|');return WUIEditor('entry',id,{pack});},loreConvert:()=>openLoreConversionDialog(state.currentRoom),lcRun:id=>WUILoreConvert(WUI.ui.dlg(id)),
  acNew:()=>WUIEditor('actor'),acEdit:id=>WUIEditor('actor',id),ftNew:()=>WUIEditor('fact'),ftEdit:id=>WUIEditor('fact',id),rvOpen:async id=>{await WUIInvoke('review-open',id);const e=state.v2Editor;if(e?.type==='cog-fact')WUIEditor('fact',e.factId,e);else if(e?.type==='cog-actor')WUIEditor('actor',e.actorId,e);},
- logPick:()=>openLogRecallManagerDialog(state.currentRoom),lrApply:async id=>{const d=WUI.ui.dlg(id),r=d.wishRoom;if((r.slots.find(s=>s.id==='logSummary')?.content||'')!==d.originalText)throw Error('편집 중 로그가 바뀌었습니다. 다시 열어 주세요.');for(const [field,key] of [['manualLogSelectedKeys','man'],['autoLogPinnedKeys','pin'],['autoLogExcludedKeys','ex']])r[field]=d.blocks.filter(b=>d.draft.lr[String(b.index)]?.[key]).map(b=>b.key);await saveRoom(r);WUIResolve(id,true);},
+ logPick:()=>openLogRecallManagerDialog(state.currentRoom),lrApply:applyLogRecallSelection,
  logNorm:()=>WUIInvoke('log-normalize'),dnApply:id=>WUIDateApply(WUI.ui.dlg(id)),logDedupe:()=>WUIInvoke('log-dedupe'),ddApply:id=>WUIDedupeApply(WUI.ui.dlg(id)),
  presets:()=>openDefaultExtraPresetDialog(state.currentRoom),psLoad:id=>{const d=WUI.ui.dlg(id);if(d.draft.list.length&&!confirm('현재 방 기타 항목으로 편집 중인 프리셋을 교체할까요?'))return;d.draft.list=state.currentRoom.slots.filter(s=>s.group==='extra').map(s=>({id:makeDefaultExtraPresetId(),title:s.title,content:s.content,enabled:s.enabled,ret:String(s.retentionTurns)}));},psSave:id=>WUIPresetsSave(WUI.ui.dlg(id),false),psSaveApply:id=>WUIPresetsSave(WUI.ui.dlg(id),true),
  aiSave:id=>{const d=WUI.ui.dlg(id),cfg=WUIAIConfig(d);const kept=()=>notify('저장하지 않았습니다. 입력한 내용은 창에 남아 있습니다.','info');if(!cfg.deepSeekApiKey&&loadAiSettings().deepSeekApiKey&&!confirm('DeepSeek 주소의 서버가 바뀌어 저장된 DeepSeek 키를 새 주소로 보내지 않습니다. 키 없이 저장할까요?\n취소하면 창이 그대로 남으니 키를 다시 입력해 주세요.'))return kept();const gem=normalizeAiKey(d.draft.key),ds=normalizeAiKey(d.draft.dsKey);if(gem&&((gem.match(/AIza/g)||[]).length>1||!gem.startsWith('AIza')||gem.length!==39)&&!confirm('Gemini 키는 보통 AIza로 시작하는 39자입니다. 입력한 키('+gem.length+'자)는 모양이 달라, 다른 키나 비밀번호 뒤에 이어 붙었을 수 있습니다. 그대로 저장할까요?'))return kept();if(ds&&ds.indexOf('sk-',1)>=0&&!confirm(((ds.match(/sk-/g)||[]).length>1?'DeepSeek 키 안에 sk-가 두 번 들어 있습니다':'DeepSeek 키 앞에 다른 글자가 붙어 있습니다')+'('+ds.length+'자). 다른 키나 비밀번호 뒤에 이어 붙었을 수 있습니다. 그대로 저장할까요?'))return kept();saveAiSettings(cfg);WUIRefreshSettings();d.committed=true;WUI.closeSheet(d);notify('AI/API 설정을 저장했습니다.','success');const room=state.currentRoom,u=room?.unified,stop=String(u?.lastError||''),sv=d.saved||{},newAuth=[d.draft.key,d.draft.dsKey,d.draft.vx,d.draft.fbAppCheck].some(v=>String(v||'').trim())||cfg.provider!==sv.provider||cfg.firebaseConfig!==sv.firebaseConfig;if(u&&isAiProviderReady(cfg)&&(stop==='보조 AI 연결 설정이 필요합니다.'||newAuth&&/(?:Gemini(?: Interactions)?|DeepSeek|Vertex AI|Vertex 인증|Firebase App Check) API 오류 (?:401|403)\b|API 오류 400:.*(?:API key|API_KEY)|Firebase AI Logic 호출 실패:.*\[(?:401|403)\b|Firebase AI Logic 호출 실패:.*\[400\b.*(?:API key|API_KEY)|Vertex 인증 API 오류 400\b/i.test(stop))){u.lastError='';u.failedKind='';u.retry=null;void saveRoom(room).then(()=>{if(state.currentRoom===room){U3.invalidate(room);U3.schedule(room);}}).catch(e=>console.warn('[Wish] 키 저장 뒤 정리 재개 실패',e));}},aiTest:async id=>{const d=WUI.ui.dlg(id);d.draft.test='busy';WUI.paint();try{const cfg=WUIAIConfig(d);if(cfg.provider==='manual')throw Error('외부 AI 복붙은 연결 테스트가 필요 없습니다. 저장하면 바로 사용합니다.');if(!isAiProviderReady(cfg))throw Error('인증 정보를 입력해 주세요.');const result=await callAiProvider(cfg,'연결 테스트입니다. 다른 설명 없이 OK 두 글자만 출력하십시오.','OK라고 답하십시오.',{taskKind:'test',maxOutputTokens:512,operationLabel:'AI 연결 테스트'});d.draft.test='ok';d.draft.testMsg=getAiSelectedModel(cfg)+' · '+cleanAiGeneratedText(result.text).slice(0,50);}catch(e){d.draft.test='err';d.draft.testMsg=WLOG.inline("AI 연결 테스트",e);}},aiClear:id=>{const d=WUI.ui.dlg(id),p=normalizeAiProvider(d.draft.provider);if(p==='manual'){notify('외부 AI 복붙은 저장된 인증 정보가 없습니다.','info');return;}if(!confirm(getAiProviderLabel(p)+'의 저장된 인증 정보를 삭제할까요?'))return;const next={...loadAiSettings()};next[p==='deepseek'?'deepSeekApiKey':p==='firebase'?'firebaseConfig':p==='vertex'?'vertexServiceAccount':'apiKey']='';if(p==='firebase')next.firebaseAppCheckDebugToken='';saveAiSettings(next);WUIRefreshSettings();d.committed=true;WUI.closeSheet(d);},
@@ -85850,7 +86020,7 @@ relReviewApply:id=>R31.applyRelationshipReview(id),
 
  packNew:()=>WUIEditor('pack'),packEdit:id=>WUIEditor('pack',id),enNew:pack=>WUIEditor('entry','',{pack}),enEdit:arg=>{const [pack,id]=arg.split('|');return WUIEditor('entry',id,{pack});},loreConvert:()=>openLoreConversionDialog(state.currentRoom),lcRun:id=>WUILoreConvert(WUI.ui.dlg(id)),
  acNew:()=>WUIEditor('actor'),acEdit:id=>WUIEditor('actor',id),ftNew:()=>WUIEditor('fact'),ftEdit:id=>WUIEditor('fact',id),rvOpen:async id=>{if(!await WUIInvoke('review-open',id))return;const e=state.v2Editor;if(e?.type==='cog-fact')WUIEditor('fact',e.factId,e);else if(e?.type==='cog-actor')WUIEditor('actor',e.actorId,e);},
- logPick:()=>openLogRecallManagerDialog(state.currentRoom),lrApply:async id=>{const d=WUI.ui.dlg(id),r=d.wishRoom;for(const [field,key] of [['manualLogSelectedKeys','man'],['autoLogPinnedKeys','pin'],['autoLogExcludedKeys','ex']])r[field]=d.blocks.filter(b=>d.draft.lr[String(b.index)]?.[key]).map(b=>b.key);await saveRoom(r);WUIResolve(id,true);},
+ logPick:()=>openLogRecallManagerDialog(state.currentRoom),lrApply:applyLogRecallSelection,
  logNorm:()=>WUIInvoke('log-normalize'),dnApply:id=>WUIDateApply(WUI.ui.dlg(id)),logDedupe:()=>WUIInvoke('log-dedupe'),ddApply:id=>WUIDedupeApply(WUI.ui.dlg(id)),
  presets:()=>openDefaultExtraPresetDialog(state.currentRoom),
  psRoomSave:()=>WUIPresetPicker(state.currentRoom,'save'),
