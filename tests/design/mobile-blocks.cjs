@@ -15,13 +15,21 @@ async function check(b, story) {
             });
             const style=document.createElement('style');
             style.textContent='.wrtn-codeblock{border-radius:12px;border:1px solid #545263;margin:12px 0} .wrtn-codeblock>div{background:#282633;display:flex;align-items:center;padding:0 9px;justify-content:space-between;height:36px} .wrtn-codeblock pre{padding:10px;margin:0}';
+            // The dossier and newsprint skins also push every header button to the right.
+            if (!story) style.textContent+='.wrtn-codeblock>div button{margin-left:auto!important}';
             document.head.append(style);
             document.querySelector('#compose textarea').value='아직 보내지 않은 문장';
             const md=document.querySelector('[data-role=assistant] .wrtn-markdown');
             md.innerHTML='<p>“내일 다시 이곳에서 만나자.”</p>'+
                 '<div class="wrtn-codeblock"><div><span>INFO</span><button id="copy">복사</button></div><pre id="status"><code>시간 · 저녁 여섯 시\n장소 · 항구\n예정 · 등대에 들르기</code></pre></div>'+
                 '<p>편지 뒷면에 짧은 메모가 남아 있었다.</p><pre id="memo"><code>금요일, 3번 출구</code></pre>';
-            document.querySelector('#copy').onclick=()=>window.copied=document.querySelector('#status').textContent;
+            const copy=document.querySelector('#copy');
+            if (story) {
+                copy.setAttribute('aria-label','복사');
+                copy.style.cssText='display:flex;align-items:center;background:transparent';
+                copy.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>';
+            }
+            copy.onclick=()=>window.copied=document.querySelector('#status').textContent;
             document.querySelector('[data-role=user] .wrtn-markdown').innerHTML='<pre>내가 작성한 글</pre>';
             document.querySelector('#sc').insertAdjacentHTML('beforeend',
                 '<div id="next" data-role="assistant" data-state="streaming"><div class="wrtn-markdown"><pre>작성 중</pre></div></div>'+
@@ -43,9 +51,19 @@ async function check(b, story) {
         assert.equal(await p.locator('[data-role=user],#next,#edit').getByRole('button',{name:/코드 블록/}).count(),0);
         assert(await info.isVisible()&&await memo.isVisible());
         assert.equal(await md.textContent(),raw,'the answer must not include control labels');
+        const checkHeader=async toggle=>{
+            const [head,label,copy,fold]=await Promise.all([md.locator('.wrtn-codeblock>div'),
+                md.getByText('INFO',{exact:true}),p.locator('#copy'),toggle].map(el=>el.boundingBox()));
+            const gap=fold.x-copy.x-copy.width;
+            assert(gap>=0&&gap<=16,'copy should sit next to the fold control, gap was '+gap+'px');
+            assert(label.x-head.x<=16&&head.x+head.width-fold.x-fold.width<=20,'keep INFO left and controls right');
+            assert(Math.abs(copy.y+copy.height/2-fold.y-fold.height/2)<=1,'keep both buttons on one row');
+        };
+        await checkHeader(folds.first());
         await folds.first().tap();
         await p.waitForTimeout(320);
         assert(!await info.isVisible()&&await memo.isVisible(),'fold only the first block');
+        await checkHeader(expand);
         await capture();
         await p.locator('#copy').tap();
         assert.equal(await p.evaluate(()=>window.copied),await info.textContent());
@@ -57,6 +75,13 @@ async function check(b, story) {
         assert.equal(await expand.count(),1);
         await expand.press('Enter');
         assert(await info.isVisible());
+        // During a repaint the native button can disappear before the fold button moves.
+        const labelShift=await p.locator('#copy').evaluate(button=>{
+            const label=button.previousElementSibling, left=label.getBoundingClientRect().left;
+            button.remove();
+            return label.getBoundingClientRect().left-left;
+        });
+        assert.equal(labelShift,0,'a title without a copy control should stay left during repaint');
         await folds.last().click();
         assert(!await memo.isVisible()&&await info.isVisible());
         await expand.press('Space');

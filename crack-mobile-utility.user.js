@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.42
+// @version      4.18.43
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.42' || page.__CMU_41842_BOOT_PENDING__) return;
-    page.__CMU_41842_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.43' || page.__CMU_41843_BOOT_PENDING__) return;
+    page.__CMU_41843_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.42';
+    const VERSION = '4.18.43';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -4750,6 +4750,15 @@ function cmuMain() {
       visibility:hidden !important; opacity:0 !important; pointer-events:none !important; transition:none !important;
     }
     main [data-message-group-id] pre[data-cmu-code-closed] { display:none !important; }
+    /* Give the native copy control (or its wrapper) the free space before it.
+       Some themes also give every header button an auto margin. */
+    main [data-message-group-id] .wrtn-codeblock > :is(div,header):first-child >
+      :is(button,:has(button)):has(+ button.cmu-code-toggle:last-child) {
+      margin-inline-start:auto !important;
+    }
+    main [data-message-group-id] .wrtn-codeblock > :is(div,header):first-child > button.cmu-code-toggle:last-child {
+      margin-inline-start:4px !important;
+    }
     main .cmu-code-toggle {
       display:inline-flex; align-items:center; justify-content:center; flex:none;
       gap:5px; padding:3px 9px; margin:0 4px; border:1px solid currentColor; border-radius:12px;
@@ -43848,7 +43857,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41842_BOOT_PENDING__;
+        delete page.__CMU_41843_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
