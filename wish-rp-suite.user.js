@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.157
+// @version      0.5.158
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.158 · 확인할 수 없는 항목의 반복 검토 방지와 원문 복구 진행 표시 */
 /* 0.5.157 · 인물 전용 검토 범위와 인용 오류 재개 */
 /* 0.5.156 · 서사 고리 수동 저장과 기억 편집 보호 */
 /* 0.5.155 · 겹친 창의 닫기와 키보드 초점 보호 */
@@ -881,7 +882,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.157'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.158'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50537,7 +50538,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.157-suite';
+  const SCRIPT_VERSION = '0.5.158-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -54398,7 +54399,7 @@ function repairManualAiJoin(value) {
 
 async function callManualAiRelay(systemPrompt, userPrompt, options = {}) {
     if (typeof WUI === 'undefined' || !WUI) throw new Error('Wish 화면이 준비되지 않아 외부 AI 복붙 창을 열 수 없습니다. 잠시 뒤 다시 시도해 주세요.');
-    const label = String(options.operationLabel || WLOG.current()?.operation || '보조 AI 요청').replace(/\s*요청 중$/, '');
+    const label = String(options.progressLabel || options.operationLabel || WLOG.current()?.operation || '보조 AI 요청').replace(/\s*요청 중$/, '');
     const request = buildManualAiRequest(systemPrompt, userPrompt, { ...options, operationLabel:label });
     const details = { provider:'manual', model:'외부 AI 복붙', inputChars:request.length };
     return await WLOG.run(label + ' · 외부 AI 답 기다리는 중 · 요청문 ' + request.length.toLocaleString() + '자', async () => {
@@ -54546,7 +54547,8 @@ async function callAiProvider(settings,systemPrompt,userPrompt,options={}){
     if(cfg.provider==='anthropic'&&!ownWait)options.timeoutMs=Math.max(options.timeoutMs,anthropicMaxTokens(cfg,options)*AI_ANTHROPIC_MS_PER_OUTPUT_TOKEN+60000);
     if(nativeOpenAi&&!ownWait)options.timeoutMs=Math.max(options.timeoutMs,openAiMaxTokens(cfg,options)*10+60000);
     options.timeoutMs=Math.max(1,Math.min(1340000,options.timeoutMs));
-    const label=options.operationLabel||WLOG.current()?.operation||'보조 AI 요청',inputChars=String(systemPrompt||'').length+String(userPrompt||'').length,started=Date.now();
+    // operationLabel is also the durable GPT Bridge job identity. Keep UI progress separate.
+    const label=options.progressLabel||options.operationLabel||WLOG.current()?.operation||'보조 AI 요청',inputChars=String(systemPrompt||'').length+String(userPrompt||'').length,started=Date.now();
     const details={provider:cfg.provider,model:getAiSelectedModel(cfg),inputChars,timeoutMs:options.timeoutMs,outcome:'not-applied'};
     const suffix=' · 입력 '+inputChars.toLocaleString()+'자 · 실행 제한 '+Math.ceil(options.timeoutMs/1000)+'초';
     const scope=WSUITE.host?.refinerScope?.(),checkScope=()=>((scope==null||scope===WSUITE.host?.refinerScope?.())&&(!options.shouldRun||options.shouldRun()));
@@ -59002,10 +59004,25 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       d.reviewHold.attempted===true&&!d.deferredFailure&&replayCap(d)>0&&
       Array.isArray(d.sourceManifest)&&d.sourceManifest.length>0;
   }
+  // Both versions of a rerolled answer may still be present in the manifest.
+  function sameDraftReply(row,prior,excluded){
+    if(row?.others?.some(id=>!excluded.has(id))){
+      // A normal stale-source retry would pick the first of these replies.
+      const error=draftChangedError(['선택된 답변']);
+      error.message='같은 턴에 답변이 여러 개 남아 선택한 답변을 확인할 수 없습니다. 기억과 임시본을 유지했어요. 이어갈 답변을 선택한 뒤 정리를 다시 시도해 주세요.';
+      error.noAutoRetry=true;throw error;
+    }
+    return row&&row.key===prior.key&&row.assistantId===prior.assistantId&&!excluded.has(row.key)&&!excluded.has(row.assistantId);
+  }
+  function draftHistoryMatches(history,rows,first,excluded){
+    // The expanded evidence is the prefix preceding this lane's first turn.
+    return !history||history.length===first&&history.every((row,i)=>sameDraftReply(rows[i],row,excluded));
+  }
   function heldSourcePlan(room,d,frame,list){
     const bad=()=>draftChangedError(['보류된 정리의 원문 범위']);
     if(!replayableHold(d)||d.id!==draftId(room)||String(d.chatId)!==String(room.chatId)||
       !sourceStillPresent(d.sourceManifest,frame.stable)||!draftFinished(d))throw bad();
+    const excluded=rerollLeftOutIds([...frame.messages].reverse());
     const u=room.unified,targets={},plan={memory:false,observe:false,mem:[],obs:[]};
     for(const [kind,field] of [['memory','mem'],['observe','obs']]){
       const target=d.goals[kind]?.messageId;
@@ -59014,11 +59031,12 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       const start=d.baseRoom.unified[kind+'Cursor']||'',cursor=u[kind+'Cursor']||'';
       const first=start?turnAt(list,start)+1:0,end=turnAt(list,target);
       if(!target||!old.length||start&&!first||end<first||list[end]?.key!==target||old.length!==end-first+1)throw bad();
+      if(!draftHistoryMatches(d.repairHistory?.[kind],list,first,excluded))throw bad();
       // A manifest alone cannot detect inserted turns or a reroll that still
       // leaves the old reply in the conversation. Check the ordered pairs too.
       for(let i=0;i<old.length;i++){
         const next=list[first+i],prior=old[i];
-        if(next.key!==prior.key||next.assistantId!==prior.assistantId||
+        if(!sameDraftReply(next,prior,excluded)||
           next.userText!==prior.userText||next.assistantText!==prior.assistantText)throw bad();
       }
       const pos=cursor===start?first-1:turnAt(list,cursor);
@@ -59068,7 +59086,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       if(archive?.kind!=='wish-held-source'||archive.chatId!==String(room.chatId)||archive.id!==marker.id)throw stale();
       let checkedSource;
       try{checkedSource=heldSourcePlan(room,archive.draft,fr,rows);}
-      catch(error){if(error?.code==='WISH_DRAFT_CHANGED')throw stale();throw error;}
+      catch(error){if(error?.code==='WISH_DRAFT_CHANGED'&&!error.noAutoRetry)throw stale();throw error;}
       if(JSON.stringify(checkedSource.targets)!==JSON.stringify(marker.goals))throw stale();
       return checkedSource;
     };
@@ -60064,23 +60082,20 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       assertBasis(cog,frame);
       d=advanceDraft(d,staged,p,frame);await persistDraft(room,d);return true;
     }
-    // A manifest still matches after an insertion or a reroll that keeps
-    // both replies. Verify the ordered observation range, allowing new RP after it.
-    const peopleTurns=d.packets.some(p=>p.observe&&!p.memory)?d.packets.flatMap(p=>p.observe?p.obs:[]):[];
-    const checkPeopleReplies=fr=>{
-      if(!peopleTurns.length)return;
-      const rows=fr===frame?list:turnKeys(fr),cursor=d.baseRoom.unified.observeCursor;
-      const first=cursor?turnAt(rows,cursor)+1:0;
-      const changed=()=>draftChangedError(['인물 정리의 원문 순서·선택된 답변']);
-      if(cursor&&!first)throw changed();
-      const excluded=rerollLeftOutIds([...fr.messages].reverse());
-      for(const [i,prior] of peopleTurns.entries()){
-        const row=rows[first+i];
-        if(!row||row.key!==prior.key||row.assistantId!==prior.assistantId||
-          excluded.has(row.key)||excluded.has(row.assistantId)||row.others?.some(id=>!excluded.has(id)))throw changed();
+    // Memory and observation can start at different turns. Check both
+    // ordered ranges while allowing new messages beyond their goals.
+    const checkDraftReplies=fr=>{
+      const rows=fr===frame?list:turnKeys(fr),excluded=rerollLeftOutIds([...fr.messages].reverse());
+      for(const [kind,field,label] of [['memory','mem','기억'],['observe','obs','인물']]){
+        const prior=d.packets.flatMap(p=>p[kind]?p[field]:[]);
+        if(!prior.length)continue;
+        const cursor=d.baseRoom.unified[kind+'Cursor'],first=cursor?turnAt(rows,cursor)+1:0;
+        if(cursor&&!first||!draftHistoryMatches(d.repairHistory?.[kind],rows,first,excluded)||
+          prior.some((row,i)=>!sameDraftReply(rows[first+i],row,excluded)))
+          throw draftChangedError([label+' 정리의 원문 순서·선택된 답변']);
       }
     };
-    checkPeopleReplies(frame);
+    checkDraftReplies(frame);
     const aligned=realignDraftThreadOrigins(d);
     if(aligned){assertBasis(cog,frame);await persistDraft(room,aligned);d=aligned;}
     let stateRepair=checkDraftStateRepair(d);
@@ -60371,7 +60386,10 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
             }
             if(held.length){
               d=keepHeldDraftRepairIssues(d,held);
-              if(!plan){await persistDraft(room,d);return true;}
+              // The candidate did not change. Another unnumbered review can
+              // invent a new ref forever. Use the existing one-shot lookup,
+              // never an unverified ref as authority to undo a change.
+              if(!plan)return deferOrRestore(held.map(issue=>({...withReviewQuote(issue),unlocated:true})),group);
             }
           }
           if(plan)return repairCurrentState(plan,plan.issues.map(issue=>issue.message).join(' / '));
@@ -60413,7 +60431,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const latest=stableFrame([...(await fetchAllRoomMessages(apiChatIdOf(room)))].reverse()),liveCog=await bridge().snapshotRaw(apiChatIdOf(room));assertBasis(liveCog,latest);
     if(parent)checkParent(latest,turns(latest));
     if(!sourceStillPresent(d.sourceManifest,latest.stable)){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
-    checkPeopleReplies(latest);
+    checkDraftReplies(latest);
     assertDraftPublishIdle(room,d.packets);
     const finalRoom=copy(candidate.room);delete finalRoom.unified.draft;delete finalRoom.unified.catchup;restoreDraftCatchup(finalRoom.unified,d);settleHeldSource(finalRoom.unified);delete finalRoom.unified.partialFailure;delete finalRoom.unified.batchRecovery;
     Object.assign(finalRoom.unified,{lastError:'',lastErrorCode:'',lastErrorNoAutoRetry:false,failedKind:'',retry:null,status:'원문 대조 '+d.packets.length+'묶음 '+(d.reviewRulings?.length?'완료 · AI 판정 '+d.reviewRulings.length+'건 반영':'통과')+' · '+(d.memoryChanged?(d.observeChanged?'기억·인물':'기억'):'인물')+' 이번 목표 반영 완료',lastRunAt:Date.now()});
@@ -60440,7 +60458,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
     const commitCog=await bridge().snapshotRaw(apiChatIdOf(room)),commitFrame=stableFrame([...(await fetchAllRoomMessages(apiChatIdOf(room)))].reverse());assertBasis(commitCog,commitFrame);
     if(parent)checkParent(commitFrame,turns(commitFrame));
     if(!sourceStillPresent(d.sourceManifest,commitFrame.stable)){d={...d,phase:'waiting'};await persistDraft(room,d);return false;}
-    checkPeopleReplies(commitFrame);
+    checkDraftReplies(commitFrame);
     if(room.unified.userPaused||!force&&!draftAllowed(room,d)){d={...d,phase:'paused'};await persistDraft(room,d);return false;}
     staged.remainingMemoryTurns=draftRemainingTurns(commitFrame,finalRoom.unified.memoryCursor);
     const remainingObserve=draftRemainingTurns(commitFrame,finalRoom.unified.observeCursor),savedTurns=draftSummary(d).processed;
@@ -63341,7 +63359,8 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
     reuse?.guard?.();
     if(passKey&&passKey.entries.has(passKey.key)&&rawSignature(room,cog,packs)===signature)
       return {status:'pass',packet:index,sourceKey,candidateSignature:signature};
-    const result=await callAiProvider(aiSettings,wire.system,wire.prompt,{taskKind:'extract',legacyBridgeInput:wire.legacyBridgeInput,responseMimeType:'application/json',responseJsonSchema:schema,bridgeTidy:true,bridgeCanSplit:sourcePackets.length>1,operationLabel:'기억 일관성 최종 검토 · '+(index+1)+(sourcePackets.length>1?'–'+(index+sourcePackets.length):'')+'/'+total});
+    const span=' · '+(index+1)+(sourcePackets.length>1?'–'+(index+sourcePackets.length):'')+'/'+total;
+    const result=await callAiProvider(aiSettings,wire.system,wire.prompt,{taskKind:'extract',legacyBridgeInput:wire.legacyBridgeInput,responseMimeType:'application/json',responseJsonSchema:schema,bridgeTidy:true,bridgeCanSplit:sourcePackets.length>1,operationLabel:'기억 일관성 최종 검토'+span,progressLabel:priorDecision?.locate_issues?'기억 위치 다시 확인'+span:undefined});
     if(rawSignature(room,cog,packs)!==signature)throw fail('최종 검토 도중 임시 기억이 바뀌었습니다. 변경된 내용을 다시 검토해야 합니다.');
     let review;
     try{
@@ -64060,13 +64079,15 @@ async function run(room,force='') {
         const aiSettings=loadAiSettings();if(!isAiProviderReady(aiSettings))throw Error('보조 AI 연결 설정이 필요합니다.');
         const batchLabel=[p.memory?'기억 '+p.mem.length+'턴':'',p.observe?'인물 '+p.obs.length+'턴':''].filter(Boolean).join(' · ');
         quietCheck=false;
-        unifiedStage=recovery?'보류본 별도 보관 · 원문 다시 정리 중 · '+batchLabel:
+        unifiedStage=recovery?'보류본 별도 보관 · 원문 복구 · 이번 '+batchLabel+
+          ' · 이후 기억 '+(recovery.total.memory-p.mem.length)+'턴·인물 '+(recovery.total.observe-p.obs.length)+'턴':
           (p.memory&&p.observe?'기억·인물 통합 정리':p.memory?'기억 정리':'인물 정리')+' 요청 중 · 이번 묶음 '+batchLabel;
         active.add(room.chatId);renderModalIfIdle();
         if(force)notify((recovery?'보류본 보관 · 원문 다시 정리 · ':'순차 정리 · ')+batchLabel,'success',3000);
         // JSON MIME + explicit contract avoids schema-rejection fallback making a second call.
         if(req.stateDelta)await WishEconomy.backup(room);
-        const {result,data}=await callTidyBatch(room,p,aiSettings,requestSystem,req,{operationLabel:unifiedStage});
+        const {result,data}=await callTidyBatch(room,p,aiSettings,requestSystem,req,recovery?
+          {operationLabel:'보류본 별도 보관 · 원문 다시 정리 중 · '+batchLabel,progressLabel:unifiedStage}:{operationLabel:unifiedStage});
         unifiedStage='통합 정리 응답 해석 완료';renderModalIfIdle();
         unifiedStage='통합 결과 근거·참조 검증 중';renderModalIfIdle();
         let staged,stageError,paidCandidate=data,paidRepairs=0,paidRejections=null;const paidRepairByKind={shape:0,relationship:0,person:0};

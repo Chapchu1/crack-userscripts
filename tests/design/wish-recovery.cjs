@@ -39,6 +39,8 @@ async function check(b){
         const loadAiSettings=()=>({}),isAiProviderReady=()=>true,reviewedInput=async()=>null,
           callAiProvider=async(_,system,prompt,options)=>{
             test.kinds=options.responseJsonSchema.properties.issues.items.properties.kind.enum;
+            test.labels.push(options.progressLabel||options.operationLabel);
+            test.keys.push(options.operationLabel);
             test.calls.push(JSON.parse(prompt));
             if(test.onCall)test.onCall();
             const reply=test.replies.shift();
@@ -66,7 +68,7 @@ async function check(b){
       const sig=d=>t.rawSignature(d.room,d.cog,d.packs);
       const oldHold=(d,issues=[uncertain])=>{d.reviewHold={version:1,index:0,packetKey:JSON.stringify(d.packets[0]),candidateSignature:sig(d),issues};return d};
       const fresh=(replies=[])=>{
-        Object.assign(t,{calls:[],replies,cog,onCall:null,onWrite:null,storageFail:false,edited:false,saved:null,published:null,scheduled:0});
+        Object.assign(t,{calls:[],labels:[],keys:[],replies,cog,onCall:null,onWrite:null,storageFail:false,edited:false,saved:null,published:null,scheduled:0});
         room.unified={settings:{enabled:true,memoryEnabled:true,observeEnabled:true},memoryCursor:'',observeCursor:''};
         room.slots=[{id:'currentState',content:'## 1. 기록\n기존 기록\n\n## 2. 물건\n기존 물건'},{id:'logSummary',content:'이전 날짜 원문'},{id:'extra-default',group:'extra',enabled:false}];
         room.threads=[];room.relationships=[];room.activeLorePackIds=[];
@@ -227,7 +229,7 @@ async function check(b){
       d.packets[0].mem[0].userText='변경된 원문';
       await rejects(()=>cycle(d,'retry'),'WISH_DRAFT_CHANGED');
       check(!t.published&&!t.calls.length,'stale prior version stays guarded');
-      const tenFive=(replies,split=true)=>{
+      const tenFive=(replies,split=true,held=true)=>{
         const d=fresh(replies);
         const rows=Array.from({length:10},(_,i)=>({key:'t'+(i+1),assistantId:'a'+(i+1),userText:'오늘 '+i,assistantText:'확인 '+i}));
         const a={memory:true,observe:true,mem:split?rows.slice(0,5):rows,obs:rows.slice(0,5)};
@@ -235,8 +237,32 @@ async function check(b){
         d.observeChanged=true;d.goals={memory:{messageId:'a10'},observe:{messageId:'a5'}};
         d.room.unified.memoryCursor='a10';d.room.unified.observeCursor='a5';
         d.total={memory:10,observe:5};
-        return legacy(d);
+        return held?legacy(d):d;
       };
+      // Unusable target IDs can change on every reply. No candidate was
+      // repaired, so the next check must locate rows, even on a saved draft.
+      for(const kind of ['uncertain','knowledge','event']){
+        const miss=ref=>blocked(issue({kind,ref,action:'repair'}));
+        d=tenFive([miss('unknown_1'),pass],false,false);
+        d.heldReviewIssues=[];
+        await cycle(d);
+        if(!t.published)await cycle(clone(t.saved));
+        check(t.calls.length===2&&t.calls[1].prior_decision?.locate_issues?.[0]?.ref==='unknown_1'&&
+          t.calls[1].final_candidate.current_state[0].review_ref==='@1'&&t.published,
+          kind+' switches to indexed review instead of another unnumbered request');
+        check(t.labels[0]==='기억 일관성 최종 검토 · 1/1'&&t.labels[1]==='기억 위치 다시 확인 · 1/1'&&
+          t.keys.every(label=>label==='기억 일관성 최종 검토 · 1/1'),
+          kind+' distinguishes final review from location in the provider status');
+        d=tenFive([miss('unknown_2'),miss('unknown_3')],false,false);
+        d.heldReviewIssues=[{...uncertain,kind,ref:'unknown_1'}];
+        await rejects(async()=>{
+          await cycle(d);
+          if(!t.published)await cycle(clone(t.saved));
+        },'WISH_DRAFT_REVIEW_HELD');
+        await rejects(()=>cycle(clone(t.saved)),'WISH_DRAFT_REVIEW_HELD');
+        check(!t.published&&t.saved.reviewIndex===0&&t.saved.reviewHold.attempted&&t.calls.length===2&&
+          !room.unified.memoryCursor&&sig(t.saved)===sig(d),kind+' repeated misses keep existing memory and candidate without another request');
+      }
       // An old location hint must not open a disabled or absent thread lane.
       for(const [memory,threads] of [[false,true],[true,false],[true,true]]){
         d=tenFive([pass],false);
