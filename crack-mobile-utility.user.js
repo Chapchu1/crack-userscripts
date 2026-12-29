@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.43
+// @version      4.18.44
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.43' || page.__CMU_41843_BOOT_PENDING__) return;
-    page.__CMU_41843_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.44' || page.__CMU_41844_BOOT_PENDING__) return;
+    page.__CMU_41844_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.43';
+    const VERSION = '4.18.44';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -22423,9 +22423,8 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const m = normalizeText(btn?.textContent || '').match(COMPARE_RE);
         return m ? { current: Number(m[1]), total: Number(m[2]) } : null;
     }
-    function makeBadgeCacheKey(group) {
+    function makeBadgeCacheKey(group, c = parseCompare(group)) {
         const id = groupMessageId(group);
-        const c = parseCompare(group);
         return c ? `${id}:${c.current}/${c.total}` : id;
     }
     function resolveByDomId(group) {
@@ -22775,10 +22774,19 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
         }).catch(() => { });
     }
-    // Store only an explicitly collapsed block's fingerprint while this room stays open.
-    // The native pre and its copy button stay intact, even in the collapsed state.
+    // Ordinary code keeps its per-answer fingerprint. INFO snapshots the room
+    // default on first display so a tap never moves other cards on a later repaint.
     const cmuClosedBlocks = new Map();
+    let cmuInfoView;
+    function cmuInfoViewFor(room) {
+        if (cmuInfoView?.room !== room) {
+            const key = 'cmu_info_fold_v1:' + encodeURIComponent(room);
+            cmuInfoView = {room, key, closed:readLS(key)==='1', blocks:new Map()};
+        }
+        return cmuInfoView;
+    }
     function cmuClearCodeBlocks() {
+        cmuInfoView = null;
         cmuClosedBlocks.clear();
         document.querySelectorAll('.cmu-code-toggle').forEach(b => b.remove());
         document.querySelectorAll('pre[data-cmu-code-closed]').forEach(pre => pre.removeAttribute('data-cmu-code-closed'));
@@ -22793,21 +22801,36 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             characterData: !!group.querySelector('pre[data-cmu-code-closed]')
         });
     }
+    function cmuCodeTitle(node) {
+        if (node.nodeType === 3) return node.data;
+        if (node.nodeType !== 1 || node.localName === 'button') return '';
+        return Array.from(node.childNodes,cmuCodeTitle).join('');
+    }
     function cmuSyncCodeBlocks(group) {
-        if (!group.querySelector('pre,.cmu-code-toggle') || !group.closest('main')) return;
+        const hasCode = group.querySelector('pre,.cmu-code-toggle');
+        if ((!hasCode && !cmuInfoView) || !group.closest('main')) return;
+        const busy = '[data-state="streaming"],[data-status="generating"],[data-streaming="true"],[aria-busy="true"]';
+        const marker = ':is(.wrtn-markdown,.markdown-body,.prose,.wrtn-codeblock) .animate';
+        const streaming = group.matches(busy) || group.querySelector(':is(' + busy + ',' + marker + '):not(button,button *)');
+        if (!hasCode && !streaming) return;
         const id = groupMessageId(group), room = getChatId();
+        const comparison = parseCompare(group);
+        // The same answer can acquire a comparison counter or be emptied before a reroll.
+        const answer = id + ':' + (comparison?.current || 1);
+        if (streaming && cmuInfoView?.room === room) cmuInfoView.blocks.delete(answer);
+        if (!hasCode) return;
         const role = group.dataset.messageAuthorRole || group.dataset.authorRole || group.dataset.messageRole ||
             group.dataset.role || rawRoleOf(CMU_SHARED.rooms.get(room)?.messages.get(id)) ||
             group.dataset.sgbMessageRole || group.dataset.sgbGroupRole ||
             group.querySelector('[data-sgb-message-role]')?.dataset.sgbMessageRole;
-        const busy = '[data-state="streaming"],[data-status="generating"],[data-streaming="true"],[aria-busy="true"]';
-        const marker = group.querySelector(':is(.wrtn-markdown,.markdown-body,.prose,.wrtn-codeblock) .animate');
-        const allowed = !marker && room && shouldRun() && settings.enabled !== false && isObjectId(id) &&
+        const allowed = !streaming && room && shouldRun() && settings.enabled !== false && isObjectId(id) &&
             !isUserGroupByDom(group) && (role ? isRawAssistantMessage({role}) :
                 group.querySelector('button[aria-label*="재생성"],button[aria-label*="다시 생성"],[data-cracker-model]') || findRerollButtonAnchor(group)) &&
-            !group.matches(busy) && !group.querySelector(busy + ',[contenteditable="true"],textarea');
+            !group.querySelector('[contenteditable="true"],textarea');
         const unused = new Set(group.querySelectorAll('.cmu-code-toggle'));
-        const key = allowed && makeBadgeCacheKey(group);
+        const key = allowed && makeBadgeCacheKey(group,comparison);
+        let slots, live;
+        const order = [];
         group.querySelectorAll('pre').forEach((pre,index)=>{
             if (!allowed || !pre.closest('.wrtn-markdown,.markdown-body,.prose,.wrtn-codeblock') ||
                 pre.closest('button,a,[role="dialog"],[role="menu"],[contenteditable],pre pre') ||
@@ -22816,9 +22839,28 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 return;
             }
             const block = key + ':' + index;
-            const head = pre.closest('.wrtn-codeblock')?.firstElementChild;
-            const inHead = head && !head.contains(pre) && head.matches('div,header') &&
-                head.querySelector('button:not(.cmu-code-toggle)') && pre.closest('.wrtn-codeblock').querySelector('pre') === pre;
+            const box = pre.closest('.wrtn-codeblock');
+            const head = box?.firstElementChild;
+            const header = head && !head.contains(pre) && head.matches('div,header') && box.querySelector('pre') === pre;
+            const inHead = header && head.querySelector('button:not(.cmu-code-toggle)');
+            let info, slot;
+            if (header) {
+                // The copy control may disappear or change its label independently.
+                bootObserver?.observe(head,{subtree:true,characterData:true});
+                if (/^info$/i.test(normalizeText(cmuCodeTitle(head)))) {
+                    info = cmuInfoViewFor(room);
+                    if (!slots) {
+                        slots = info.blocks.get(answer) || {headers:new WeakMap(), order:[]};
+                        info.blocks.set(answer,slots);
+                        live = new Set(Array.from(group.querySelectorAll('.wrtn-codeblock > :first-child'),h=>slots.headers.get(h)));
+                    }
+                    // Follow retained nodes when cards move. Use position only for a replaced card.
+                    const old = slots.order[order.length];
+                    slot = slots.headers.get(head) || (old && !live.has(old) ? old : {closed:info.closed});
+                    slots.headers.set(head,slot);
+                    order.push(slot);
+                }
+            }
             let btn = inHead ? head.querySelector('.cmu-code-toggle') : pre.previousElementSibling;
             if (!unused.delete(btn)) {
                 btn = document.createElement('button');
@@ -22835,17 +22877,25 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 btn.dataset.label = closed ? '펼치기' : '접기';
                 btn.setAttribute('aria-label','코드 블록 ' + btn.dataset.label);
             };
-            paint(cmuClosedBlocks.has(block) && cmuClosedBlocks.get(block)===cmuDraftHash(pre.textContent));
+            paint(info ? slot.closed : cmuClosedBlocks.has(block) && cmuClosedBlocks.get(block)===cmuDraftHash(pre.textContent));
             btn.onclick = event=>{
                 event.stopPropagation();
                 if (!group.contains(pre) || getChatId()!==room || makeBadgeCacheKey(group)!==key) return;
                 const close = !pre.hasAttribute('data-cmu-code-closed');
-                if (close) cmuClosedBlocks.set(block,cmuDraftHash(pre.textContent));
+                if (info) {
+                    slot.closed = close;
+                    info.closed = close;
+                    try {
+                        if (close) localStorage.setItem(info.key,'1');
+                        else localStorage.removeItem(info.key);
+                    } catch (_) { /* Keep the current room usable if storage is unavailable. */ }
+                } else if (close) cmuClosedBlocks.set(block,cmuDraftHash(pre.textContent));
                 else cmuClosedBlocks.delete(block);
                 paint(close);
                 cmuWatchCodeGroup(group);
             };
         });
+        if (slots) slots.order = order;
         unused.forEach(btn => btn.remove());
         cmuWatchCodeGroup(group);
     }
@@ -30097,13 +30147,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 cmuScheduleHeaderScan();
             let dirty = false;
             const structureNodes = new Set();
+            const changedCode = new Set();
             for (const mutation of mutations) {
                 if (cmuConsumeOwnedChange(mutation) || isSelfMutation(mutation))
                     continue;
                 const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
                 if (mutation.type === 'characterData') {
-                    const host = target?.closest('pre[data-cmu-code-closed]')?.closest('[data-message-group-id]');
-                    if (host) cmuSyncCodeBlocks(host);
+                    if (target?.closest('button')) continue;
+                    const host = target?.closest('pre[data-cmu-code-closed],.wrtn-codeblock > :is(div,header):first-child')?.closest('[data-message-group-id]');
+                    if (host) changedCode.add(host);
                     continue;
                 }
                 if (mutation.type === 'attributes') {
@@ -30184,6 +30236,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     structureNodes.add(node);
                 }
             }
+            changedCode.forEach(cmuSyncCodeBlocks);
             // React can report both an ancestor and its descendants in the same batch.
             const roots = Array.from(structureNodes).filter(node => {
                 for (let parent = node.parentElement; parent; parent = parent.parentElement) {
@@ -43857,7 +43910,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41843_BOOT_PENDING__;
+        delete page.__CMU_41844_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
