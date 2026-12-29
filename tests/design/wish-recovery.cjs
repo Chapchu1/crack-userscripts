@@ -41,6 +41,7 @@ async function check(b){
             test.kinds=options.responseJsonSchema.properties.issues.items.properties.kind.enum;
             test.labels.push(options.progressLabel||options.operationLabel);
             test.keys.push(options.operationLabel);
+            test.guides.push(system);
             test.calls.push(JSON.parse(prompt));
             if(test.onCall)test.onCall();
             const reply=test.replies.shift();
@@ -68,7 +69,7 @@ async function check(b){
       const sig=d=>t.rawSignature(d.room,d.cog,d.packs);
       const oldHold=(d,issues=[uncertain])=>{d.reviewHold={version:1,index:0,packetKey:JSON.stringify(d.packets[0]),candidateSignature:sig(d),issues};return d};
       const fresh=(replies=[])=>{
-        Object.assign(t,{calls:[],labels:[],keys:[],replies,cog,onCall:null,onWrite:null,storageFail:false,edited:false,saved:null,published:null,scheduled:0});
+        Object.assign(t,{calls:[],guides:[],labels:[],keys:[],replies,cog,onCall:null,onWrite:null,storageFail:false,edited:false,saved:null,published:null,scheduled:0});
         room.unified={settings:{enabled:true,memoryEnabled:true,observeEnabled:true},memoryCursor:'',observeCursor:''};
         room.slots=[{id:'currentState',content:'## 1. 기록\n기존 기록\n\n## 2. 물건\n기존 물건'},{id:'logSummary',content:'이전 날짜 원문'},{id:'extra-default',group:'extra',enabled:false}];
         room.threads=[];room.relationships=[];room.activeLorePackIds=[];
@@ -383,6 +384,64 @@ async function check(b){
       d=citationDraft([cited({source_quote:'없는 원문'}),cited({source_quote:raw})]);
       await cycle(d,'retry');
       check(t.calls.length===2&&t.published?.room.unified.reviewRulings[0].source==='t6','retry receives guidance and independently verifies corrected quote');
+      // A saved ordinary citation failure must not replay the same two
+      // completed bridge jobs. Context is a hint, never a proof or a ruling.
+      const duplicate='잠시 기다렸다.',full='현관에서 잠시 기다렸다.';
+      const relationIssue=quote=>blocked(issue({kind:'relationship',ref:'rel1',source_turn_key:'t4',source_quote:quote}));
+      function resumeCitation(replies,acrossSpeakers=false){
+        const d=tenFive(replies,false,false);
+        d.heldReviewIssues=[];
+        const row=d.packets[0].obs[3];
+        row.userText=acrossSpeakers?'방 안에서 '+duplicate:'친구를 찾았다.';
+        row.assistantText=acrossSpeakers?full:'방 안에서 '+duplicate+' '+full;
+        d.packets[0].mem[7].assistantText='다른 작업의 비공개 원문 '+duplicate;
+        Object.assign(room.unified,{lastErrorCode:'WISH_REVIEW_PROVIDER_OUTPUT',
+          lastError:'최종 검토의 원문 인용을 해당 작업 범위에서 확인하지 못했습니다. 임시 결과를 유지했습니다.',
+          draft:t.draftSummary(d)});
+        return d;
+      }
+      for(const both of [false,true]){
+        d=resumeCitation([relationIssue(duplicate),relationIssue(duplicate)],both);
+        await rejects(()=>cycle(d),'WISH_REVIEW_PROVIDER_OUTPUT');
+        const normal=t.guides.slice();
+        check(t.calls.length===2&&!t.published&&!t.calls[1].citation_matches,'ordinary citation error stays bounded');
+        d=resumeCitation([relationIssue(duplicate),relationIssue(full)],both);
+        await cycle(d,'retry');
+        check(t.calls.length===2&&t.guides.every((guide,i)=>guide!==normal[i]),
+          'explicit resume changes both rejected provider inputs');
+        const hints=t.calls[1].citation_matches;
+        check(hints?.length===2&&hints.every(h=>h.source_turn_key==='t4')&&
+          hints[0].role===(both?'USER':'ASSISTANT')&&hints[1].role==='ASSISTANT'&&
+          hints[0].before.endsWith('방 안에서 ')&&hints[1].before.endsWith('현관에서 ')&&
+          !JSON.stringify(hints).includes('비공개')&&!JSON.stringify(t.calls[1].prior_decision).includes('현관'),
+          'only in-turn speaker context is offered for a fresh quote '+both);
+        check(t.published?.room.unified.reviewRulings?.[0]?.source==='t4'&&t.saved.reviewIndex===1,
+          'accept only a rechecked unique quote on manual resume '+both);
+      }
+      d=resumeCitation([relationIssue(duplicate),relationIssue('현관에서 기다리지 않았다.')]);
+      await rejects(()=>cycle(d,'retry'),'WISH_REVIEW_PROVIDER_OUTPUT');
+      check(!t.published&&t.calls.length===2&&!room.unified.memoryCursor,'changed negation still cannot pass');
+      d=resumeCitation([relationIssue(duplicate),relationIssue(duplicate)]);
+      await rejects(()=>cycle(d,'retry'),'WISH_REVIEW_PROVIDER_OUTPUT');
+      check(!t.published&&t.calls.length===2&&!room.unified.memoryCursor,'duplicate without replayable source stays held');
+      d=resumeCitation([relationIssue(duplicate),relationIssue(full)],true);
+      d.packets[0].obs[3].userText+=' 문 앞에서 '+duplicate;
+      await cycle(d,'retry');
+      check(t.calls[1].citation_matches?.map(h=>h.role).join()==='USER,ASSISTANT','show both speakers when one repeats');
+      d=resumeCitation([relationIssue('잠시  기다렸다.'),relationIssue(full)],true);
+      for(const row of d.packets[0].obs.slice(0,2))row.assistantText='먼저 '+duplicate;
+      await cycle(d,'retry');
+      check(t.calls[1].citation_matches?.map(h=>h.source_turn_key+'/'+h.role).join()==='t4/USER,t4/ASSISTANT'&&
+        t.published?.room.unified.reviewRulings?.[0]?.source==='t4','other turns cannot crowd out named speaker context');
+      for(const firstDuplicate of [true,false]){
+        const cutoff=Object.assign(Error('출력 한도'),{code:'AI_OUTPUT_LIMIT',diagnostic:{finishReason:'MAX_TOKENS'}});
+        const pair=[relationIssue(duplicate),cutoff];
+        d=resumeCitation(firstDuplicate?pair:pair.reverse());
+        d.packets.push({memory:true,observe:false,mem:d.packets[0].mem.splice(5),obs:[]});
+        t.onCall=()=>{if(t.replies[0]===cutoff)throw t.replies.shift()};
+        await rejects(()=>cycle(d,'retry'),firstDuplicate?'AI_OUTPUT_LIMIT':'WISH_REVIEW_PROVIDER_OUTPUT');
+        check(t.calls.length===2&&!t.published&&!room.unified.memoryCursor,'no third review after output limit '+firstDuplicate);
+      }
       const older=t.WLOG.describe({code:'WISH_REVIEW_PROVIDER_OUTPUT',message:'최종 검토의 원문 인용을 해당 작업 범위에서 확인하지 못했습니다. 임시 결과를 유지했습니다.'});
       check(older.category==='원문 인용 확인'&&older.cause.includes('이전')&&older.outcome.includes('임시'),'legacy failure has help without an invented reason');
       d=tenFive([pass,pass]);

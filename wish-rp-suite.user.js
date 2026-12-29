@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.158
+// @version      0.5.159
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.159 · 중복 인용 재개 시 화자·문맥 대조와 원문 소묶음 복구 */
 /* 0.5.158 · 확인할 수 없는 항목의 반복 검토 방지와 원문 복구 진행 표시 */
 /* 0.5.157 · 인물 전용 검토 범위와 인용 오류 재개 */
 /* 0.5.156 · 서사 고리 수동 저장과 기억 편집 보호 */
@@ -882,7 +883,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.158'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.159'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50538,7 +50539,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.158-suite';
+  const SCRIPT_VERSION = '0.5.159-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -60324,7 +60325,8 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
         reviewed=await reviewDraftBatch(candidate.room,candidate.cog,candidate.packs,d.packets,d.reviewIndex,
           threadReviewContext(d).filter(issue=>!matchesDraftReviewExclusion(projection,{kind:'thread',ref:issue.ref})),
           d.repairHistory?{...d.repairHistory,focus:d.repairHistoryFocus}:null,()=>assertBasis(cog,frame),limit,priorDecision,
-          {owner:room,started:d.createdAt,id:d.id,epoch,stamp:settingStamp,guard:()=>assertBasis(cog,frame)});
+          {owner:room,started:d.createdAt,id:d.id,epoch,stamp:settingStamp,guard:()=>assertBasis(cog,frame),
+            citationRetry:retryCitation&&!locationGroup?{}:null});
       }catch(error){
         // Only these queue errors guarantee that no provider call was made.
         // Never renew a timeout after dispatch or a rejected AI response.
@@ -60337,6 +60339,15 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       }
       const {receipt,group}=reviewed;
       assertBasis(cog,frame);
+      if(reviewed.duplicate){
+        // Two ambiguous results are not a receipt. Only the archived copy
+        // carries this hold, after the live source and revision checks.
+        const issue={kind:'uncertain',ref:'',message:reviewed.duplicate.citationHint,unlocated:true};
+        const held={...d,reviewHold:reviewLocationRecord(d,reviewSignature,group,[issue],true)};
+        if(!replayableHold(held)||locationPaused())throw reviewed.duplicate;
+        d=held;
+        return restartFromSource();
+      }
       if(!['pass','qualified'].includes(receipt?.status)||receipt.packet!==d.reviewIndex||receipt.sourceKey!==JSON.stringify(group.packet)||receipt.candidateSignature!==reviewSignature)throw Error('최종 검증 결과의 원문·기억 기준이 일치하지 않습니다. 임시 결과를 유지했습니다.');
       if(reviewed.recoveredPacketLimit)d={...d,reviewPacketLimit:reviewed.recoveredPacketLimit};
       if(receipt.status==='qualified'){
@@ -62239,7 +62250,7 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
 
   // A final review cites a single message without a role. Recover display
   // differences only inside its declared turn, never by guessing another key.
-  function recoverReviewCitation(issue,rows,keys){
+  function recoverReviewCitation(issue,rows,keys,withContext=false){
     const key=issue.source_turn_key, allowed=new Set(keys);
     const messages=WishRelationships.messages('',rows);
     const named=rows.some(row=>row.key===key)?key:null;
@@ -62256,23 +62267,46 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
     const literal=primary.some(m=>m.text.includes(issue.source_quote));
     const needle=literal?issue.source_quote:fold(quote);
     const multiple='인용문이 여러 곳에 있어 한 구간으로 특정할 수 없습니다.';
+    function offsets(message,at){
+      // Recover UTF-16 offsets of the actual characters, including whitespace.
+      let start=at,end=at+needle.length;
+      if(!literal)for(const run of message.text.matchAll(/\s{2,}/g)){
+        if(run.index>=end)break;
+        if(run.index<start)start+=run[0].length-1;
+        end+=run[0].length-1;
+      }
+      return {start,end};
+    }
     let match;
     for(const message of literal?primary:messages){
       if(!allowed.has(message.turnKey))continue;
       const text=literal?message.text:fold(message.text), at=text.indexOf(needle);
       if(at<0)continue;
-      if(match||text.indexOf(needle,at+1)>=0)return {reason:multiple};
+      if(match||text.indexOf(needle,at+1)>=0){
+        if(!withContext)return {reason:multiple};
+        // Normalized uniqueness is checked across the lane, but retry context
+        // comes only from the declared turn. Prefer one hit per speaker.
+        const pair=primary.map(message=>{
+          const body=literal?message.text:fold(message.text);
+          return {message,body,at:body.indexOf(needle)};
+        }).filter(hit=>hit.at>=0).slice(0,2);
+        if(pair.length===1){
+          const {message,body,at}=pair[0],next=body.indexOf(needle,at+1);
+          if(next>=0)pair.push({message,at:next});
+        }
+        const matches=pair.map(({message,at})=>{
+          const {start,end}=offsets(message,at);
+          return {source_turn_key:message.turnKey,role:message.role.toUpperCase(),
+            before:Array.from(message.text.slice(Math.max(0,start-50),start)).slice(-24).join(''),
+            after:Array.from(message.text.slice(end,end+50)).slice(0,24).join('')};
+        });
+        return {reason:multiple,matches};
+      }
       match={message,at};
     }
     if(!match)return {reason:'한 메시지의 연속된 원문과 인용문이 일치하지 않습니다.'};
     const {message,at}=match;
-    // Recover UTF-16 offsets of the actual characters, including whitespace.
-    let start=at,end=at+needle.length;
-    if(!literal)for(const run of message.text.matchAll(/\s{2,}/g)){
-      if(run.index>=end)break;
-      if(run.index<start)start+=run[0].length-1;
-      end+=run[0].length-1;
-    }
+    const {start,end}=offsets(message,at);
     const raw=message.text.slice(start,end);
     // Preserve the existing single literal, same-lane correction. Never
     // change the turn and the characters of the quote at the same time.
@@ -63148,14 +63182,22 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
   }
   async function reviewDraftBatch(room,cog,packs,packets,index,threadContext=[],historyContext=null,beforeRetry=null,maxPackets=null,priorDecision=null,reuse=null){
     let group=groupDraftReviewPackets(packets,index,Number.isSafeInteger(maxPackets)&&maxPackets>0?maxPackets:Infinity);
-    let outputLimited=false,reviewOutputRetried=false;
+    let outputLimited=false,reviewOutputRetried=false,duplicateGroup=null,failedReviews=0;
     while(true){
       const span=group.count===1?String(index+1):String(index+1)+'–'+String(index+group.count);
       unifiedStage=(priorDecision?.locate_issues?'기억 위치 다시 확인 · ':'최종 기억 검증 · ')+'원문 묶음 '+span+'/'+packets.length;renderModalIfIdle();
       try{return {group,receipt:await reviewDraftPacket(room,cog,packs,group.packet,index,packets.length,group.packets,threadContext,historyContext,priorDecision,reuse),recoveredPacketLimit:outputLimited?group.count:undefined};}
       catch(error){
         if(priorDecision?.locate_issues)throw error;
+        if(error?.duplicateCitation&&duplicateGroup===group)return {group,duplicate:error};
+        // A split after an incomplete output also consumes a review. A
+        // rejected input size can shrink before a provider is dispatched.
+        if(reuse?.citationRetry&&error?.code!=='WISH_REQUEST_SIZE'&&++failedReviews>=2){
+          error.noAutoRetry=true;
+          throw error;
+        }
         if(error?.code==='WISH_REVIEW_PROVIDER_OUTPUT'&&!reviewOutputRetried){
+          if(error.duplicateCitation)duplicateGroup=group;
           beforeRetry?.();reviewOutputRetried=true;
           priorDecision={...priorDecision,retry_review_output:true,...(error.citationHint?{citation_error:error.citationHint}:{})};continue;
         }
@@ -63271,6 +63313,7 @@ issue에는 kind/ref/message/source_turn_key/source_quote와 아래 스키마의
 [서사 고리 진행·유지 판단 재검증]
 thread_review_context는 전체 허용 기억 원문을 대조한 교정 단계의 판단이며 자동 통과 근거가 아니다. reason과 evidence, detail의 전후를 final_candidate 및 원문과 독립적으로 대조한다. evidence는 프로그램이 해당 대화 키·역할·원문 일치를 확인한 인용이며, 다른 묶음의 키이면 그 묶음에서 따로 검토할 근거다. 이번 scope 밖에서 새 사실을 추론하지 않는다. 일부 이행 뒤 남은 핵심 조건·일정·결과가 있으면 open이 맞다. 과거 진행 경위를 보존한 문장이 있다는 이유만으로 전체 종료를 요구하지 않는다. 실제로 모든 조건이 끝났거나 진행 교정이 남은 의무를 누락·왜곡했다면 계속 blocked로 판정한다.
 `;
+    if(reuse?.citationRetry)guide+='\n[인용 재검토] 같은 턴의 USER와 ASSISTANT를 구별하고, 반복된 문장 앞뒤의 고유한 원문까지 연속 인용한다. citation_matches는 위치 단서일 뿐이다. 원문에서 한 곳으로 확인되지 않으면 추측하지 않는다.\n';
     if(packet.observe&&oOn('relationships'))guide+='\n관계의 주체·대상이나 승패가 반대라면 kind=relationship, ref=해당 relationships.id 그대로, source_turn_key와 source_quote=scope.observe의 정확한 근거를 쓴다. relationship_field에 현재 관계는 current, 전환 이력은 trajectory라고 쓰고 두 곳이 다 틀리면 지적을 나눈다. 다른 영역은 relationship_field에 빈 문자열을 쓴다.\n';
     if(rejectionChecks.length)guide+=`
 [관계 제안 철회 독립 검증 — 모든 ID에 필수]
@@ -63352,6 +63395,10 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
       if(system.length+JSON.stringify({...data,final_candidate:marked}).length+512<=WishMemorySafety.REQUEST_MAX)data.final_candidate=marked;
       else locations.clear();
     }
+    const hints=reuse?.citationRetry;
+    if(hints?.packet===packet&&hints.matches.length&&hints.matches.every(h=>source.has(h.source_turn_key))&&
+      system.length+JSON.stringify({...data,citation_matches:hints.matches}).length+512<=WishMemorySafety.REQUEST_MAX)
+      data.citation_matches=hints.matches;
     const wire=memoryWire(system,JSON.stringify(data),data);WishMemorySafety.wire(wire.system,wire.prompt);
     const aiSettings=loadAiSettings();if(!isAiProviderReady(aiSettings))throw fail('최종 검토를 위한 보조 AI 연결 설정이 필요합니다. 임시 결과를 유지했습니다.');
     const passKey=!rejectionChecks.length&&!savedRulings.length&&!priorDecision?
@@ -63390,8 +63437,18 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
       if(!!issue.source_turn_key!==!!issue.source_quote)throw citationError('인용문과 대화 번호 중 하나가 빠졌습니다.');
       let exactSource=false;
       if(issue.source_quote){
-        const proof=recoverReviewCitation(issue,[...source.values()],lane||[...source.keys()]);
-        if(proof.reason)throw citationError(proof.reason);
+        const proof=recoverReviewCitation(issue,[...source.values()],lane||[...source.keys()],!!hints);
+        if(proof.reason){
+          const error=citationError(proof.reason);
+          // Context stays off the logged error. A collision elsewhere
+          // cannot by itself trigger a replay of the named turn.
+          if(proof.matches?.length){
+            error.duplicateCitation=proof.matches.length===2;
+            hints.packet=packet;
+            hints.matches=proof.matches;
+          }
+          throw error;
+        }
         // Never correct both a numbered location and its supporting evidence.
         exactSource=proof.source_turn_key===issue.source_turn_key&&proof.quote===issue.source_quote;
         issue.source_turn_key=proof.source_turn_key;

@@ -2,11 +2,14 @@
 // IndexedDB transaction, restart and cursor handling. No provider or site calls.
 const assert=require('node:assert/strict');
 const {browser,page,run}=require('./fixture.cjs');
-async function checkReviewRetry(p,mode,before){
+async function tapReviewRetry(p){
   const button=p.locator('#wish-rp-root .m3-home-auto [data-act=unifiedRetry]');
   assert.equal(await button.innerText({timeout:6000}),'이어서 정리·검증');
   await button.tap();
   await p.waitForFunction(()=>holdTest.idle&&(holdTest.reviews||holdTest.calls.length),null,{timeout:10000});
+}
+async function checkReviewRetry(p,mode,before){
+  await tapReviewRetry(p);
   const result=await p.evaluate(async()=>{
     const t=holdTest,r=rp.state.currentRoom,saved=await t.getRoom(r.chatId),u=saved.unified;
     const cog=await t.bridge().snapshotRaw(t.apiChatIdOf(r));
@@ -25,6 +28,51 @@ async function checkReviewRetry(p,mode,before){
     {observe:'a5',analysis:before.analysis,error:'WISH_DRAFT_CHANGED',draft:true,summary:true,restart:true}:
     {observe:'u10',analysis:'u10',error:'',draft:false,summary:false,restart:false});
   return {reviews,extractions,archives,...published};
+}
+async function checkCitationRetry(p,mode){
+  await tapReviewRetry(p);
+  const read=()=>p.evaluate(async()=>{
+    const t=holdTest,r=rp.state.currentRoom,saved=await t.getRoom(r.chatId),u=saved.unified,d=await t.readDraft(r);
+    const archive=u.heldReplay&&await t.getRuntimeRecord(u.heldReplay.id);
+    // Replay may attach a hold to the archived copy. The paid draft must otherwise be intact.
+    const original=archive?.draft?{...archive.draft,reviewHold:t.original.reviewHold}:d;
+    return {scopes:t.scopes,calls:t.calls,archives:await t.archives(),replay:!!u.heldReplay,
+      unchanged:JSON.stringify(original)===JSON.stringify(t.original),
+      memory:u.memoryCursor,observe:u.observeCursor,error:u.lastErrorCode,draft:!!d,summary:!!u.draft,
+      content:saved.slots.find(s=>s.id==='currentState').content,rulings:(u.reviewRulings||[]).map(x=>[x.source,x.note])};
+  });
+  const first=await read(),mem=Array.from({length:10},(_,i)=>'u'+(i+1)),obs=mem.slice(5);
+  assert.deepEqual(first.scopes,[[mem,obs],[mem,obs]]);
+  if(mode==='citationCorrect'){
+    assert.deepEqual([first.memory,first.observe,first.error,first.draft,first.summary,first.replay,first.archives,first.calls],
+      ['u10','u10','',false,false,false,0,[]]);
+    assert.deepEqual(first.rulings,['u6','u7','u9'].map(key=>[key,'확인된 주석']));
+    return first.rulings;
+  }
+  assert.deepEqual(first.rulings,[]);
+  assert.ok(!first.content.includes('보류된잘못된내용'));
+  if(mode==='citationOther'){
+    assert.deepEqual([first.memory,first.observe,first.error,first.draft,first.summary,first.replay,first.archives,first.calls,first.unchanged],
+      ['','a5','WISH_REVIEW_PROVIDER_OUTPUT',true,true,false,0,[],true]);
+    return first.error;
+  }
+  if(mode==='citationSwitch'){
+    assert.deepEqual([first.memory,first.observe,first.error,first.draft,first.summary,first.replay,first.archives,first.calls,first.unchanged],
+      ['','a5','WISH_DRAFT_CHANGED',true,true,false,0,[],true]);
+    return first.error;
+  }
+  assert.deepEqual([first.memory,first.observe,first.error,first.draft,first.summary,first.replay,first.archives,first.unchanged],
+    ['u5','a5','',false,false,true,1,true]);
+  assert.deepEqual(first.calls,[{mem:mem.slice(0,5),obs:[],leak:false}]);
+  assert.ok(await p.evaluate(()=>holdTest.scheduled.some(s=>!s.force)),'second batch queued');
+  await p.evaluate(()=>holdTest.run(rp.state.currentRoom));
+  const last=await read();
+  assert.deepEqual(last.scopes,first.scopes);
+  assert.deepEqual(last.calls,[...first.calls,{mem:obs,obs,leak:false}]);
+  assert.deepEqual([last.memory,last.observe,last.error,last.draft,last.summary,last.replay,last.archives,last.rulings],
+    ['u10','u10','',false,false,false,1,[]]);
+  assert.ok(!last.content.includes('보류된잘못된내용')&&last.content.includes('1회에')&&last.content.includes('6회에'));
+  return last.calls;
 }
 async function checkDriftingRef(p,mode){
   const history=mode.startsWith('driftHistory');
@@ -117,12 +165,13 @@ async function check(b,mode){
         const isAiProviderReady=()=>true,callAiProvider=async(_,guide,prompt)=>{
           test.reviews++;if(test.onReview)await test.onReview(data.scope,prompt);
           if(test.pass)return {text:JSON.stringify({status:'pass',issues:[]})};
-          return {text:JSON.stringify({status:'blocked',issues:test.double?[test.block,{...test.block,message:'대상 2 불명'}]:[test.block]})};
+          return {text:JSON.stringify({status:'blocked',issues:test.issues||(test.double?[test.block,{...test.block,message:'대상 2 불명'}]:[test.block])})};
         };
       `));
     await p.waitForFunction(()=>rp.state.routeReady&&rp.state.modal);
     let result=await p.evaluate(async mode=>{
-      const t=holdTest,room=rp.state.currentRoom,driftRef=mode.startsWith('drift')&&mode!=='drift',offset=mode==='offset'||driftRef;
+      const t=holdTest,room=rp.state.currentRoom,driftRef=mode.startsWith('drift')&&mode!=='drift',citation=mode.startsWith('citation');
+      const offset=mode==='offset'||driftRef||citation;
       const ok=(cond,label)=>{if(!cond)throw Error(label+' / '+String(room.unified?.lastError||'')+' / '+JSON.stringify({
         calls:t.calls,timers:t.scheduled,same:room===rp.state.currentRoom,ready:t.canResumeReviewLocation(room),
         code:room.unified?.lastErrorCode,cursor:room.unified?.memoryCursor,review:t.reviews}));};
@@ -151,8 +200,14 @@ async function check(b,mode){
       ]).flat();
       const older=mode.startsWith('driftHistory');
       if(driftRef&&!older)t.history=t.history.slice(0,36);
+      if(citation){
+        t.history=t.history.slice(0,26); // u11 and u12 are confirmed but outside the saved draft.
+        if(mode==='citationOther'){
+          for(const i of [11,13])t.history[i].content+=' 잠시  기다렸다.';
+        }else t.history[17].content='문 앞에서 잠시 기다렸다. 현관에서 잠시 기다렸다.';
+      }
       if(people){t.history=t.history.slice(0,22);t.double=true;}
-      if(older||['driftReroll','driftMemory','driftKept','pendingSwitch','reviewRetryReroll','reviewRetryKept','reviewRetryBranch'].includes(mode))t.history.forEach((m,i)=>{
+      if(older||['driftReroll','driftMemory','driftKept','pendingSwitch','reviewRetryReroll','reviewRetryKept','reviewRetryBranch','citationSwitch'].includes(mode))t.history.forEach((m,i)=>{
         m.turnId=m._id;if(i)m.parentTurnId=t.history[i-1]._id;
       });
       const switchReply=(at=20)=>{
@@ -219,16 +274,29 @@ async function check(b,mode){
       const d=t.createDraft(room,cog,packs,frame,{plan:packet,targets:people?{observe:goal}:{memory:goal,observe:offset?goal:'u5'}});
       d.packets=[packet];d.phase='review';d.memoryChanged=!people;d.observeChanged=true;
       d.room.unified.memoryCursor=goal;d.room.unified.observeCursor=offset||people?goal:'u5';
-      if(reviewRetry||driftRef)d.cog.lastAnalysis=d.cog.tip=goal;
+      if(reviewRetry||driftRef||citation)d.cog.lastAnalysis=d.cog.tip=goal;
       if(!reviewRetry)slot(d.room).content='## 1. 출발\n보류된잘못된내용';
-      if(!driftRef)d.reviewHold={version:3,index:0,attempted:true,count:1,issues:[{kind:'uncertain',ref:'',message:'대상 불명',unlocated:true}],
+      if(!driftRef&&!citation)d.reviewHold={version:3,index:0,attempted:true,count:1,issues:[{kind:'uncertain',ref:'',message:'대상 불명',unlocated:true}],
         candidateSignature:t.rawSignature(d.room,d.cog,d.packs),packetKey:JSON.stringify(t.groupDraftReviewPackets(d.packets,0).packet)};
-      if(reviewRetry||driftRef){
-        // .156 had already marked the location attempt before the provider returned a bad citation.
+      if(reviewRetry||driftRef||citation){
+        // Only reviewRetry starts with an attempted location check.
         await t.persistDraft(room,d);
         Object.assign(room.unified,{lastErrorCode:'WISH_REVIEW_PROVIDER_OUTPUT',failedKind:'all',
           lastError:'최종 검토의 원문 인용을 해당 작업 범위에서 확인하지 못했습니다. 임시 결과를 유지했습니다.'});
         await t.saveRoom(room);
+        if(citation){
+          t.original=await t.readDraft(room);t.scopes=[];t.scheduled=[];
+          t.onReview=scope=>{
+            t.scopes.push([scope.memory,scope.observe]);
+            const corrected=mode==='citationCorrect'&&t.reviews===2;
+            if(mode==='citationSwitch'&&t.reviews===2)switchReply();
+            t.issues=['u6','u7','u9'].map((key,i)=>({...t.block,kind:i===2?'relationship':'uncertain',ref:'row_'+i,
+              memory_note:corrected?'확인된 주석':'검증되지 않은 주석',source_turn_key:key,
+              source_quote:i===2?(corrected?'현관에서 잠시 기다렸다.':'잠시 기다렸다.'):'독서 모임 '+key.slice(1)+'회에 참가했다.'}));
+          };
+          t.showHome();
+          return;
+        }
         if(driftRef){
           t.locations=[];
           if(mode==='driftDuring')t.onCall=()=>{t.onCall=null;switchReply(4);};
@@ -437,8 +505,9 @@ async function check(b,mode){
     const large=mode.startsWith('drift')&&mode!=='drift';
     if(large)result=await checkDriftingRef(p,mode);
     if(mode.startsWith('reviewRetry'))result=await checkReviewRetry(p,mode,result);
+    if(mode.startsWith('citation'))result=await checkCitationRetry(p,mode);
     console.log(large?'PASS held 15/10':'PASS held 10/5',mode,JSON.stringify(result||[]));
     assert.deepEqual(p.errors,[]);
   }finally{await p.close();}
 }
-(async()=>{const b=await browser();try{for(const mode of (process.env.HOLD_CASE||"auto manual fail abort insert edit lateInsert offset new timeout stale oldtimeout twice replayTail replayEdit compact nested single mismatch drift pendingTail pendingReplace pendingDelete pendingSwitch pendingOoc reviewRetry reviewRetryChanged reviewRetryReroll reviewRetryInsert reviewRetryAppend reviewRetryKept reviewRetryAmbiguous reviewRetryBranch driftRef driftReroll driftAmbiguous driftMemory driftKept driftHistory driftHistoryReplay driftDuring").split(" "))await check(b,mode)}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{const b=await browser();try{for(const mode of (process.env.HOLD_CASE||"auto manual fail abort insert edit lateInsert offset new timeout stale oldtimeout twice replayTail replayEdit compact nested single mismatch drift pendingTail pendingReplace pendingDelete pendingSwitch pendingOoc reviewRetry reviewRetryChanged reviewRetryReroll reviewRetryInsert reviewRetryAppend reviewRetryKept reviewRetryAmbiguous reviewRetryBranch citationOther citationReplay citationSwitch citationCorrect driftRef driftReroll driftAmbiguous driftMemory driftKept driftHistory driftHistoryReplay driftDuring").split(" "))await check(b,mode)}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
