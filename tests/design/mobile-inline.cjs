@@ -16,15 +16,20 @@ async function check(b,story) {
         '<p>옆자리에는 <img id="star" style="width:1em;height:1em"> 작은 별 하나.</p>'+
         '<p><img class="emoji" id="emoji"> 밤 10시 · 항구</p>'+
         '<p>출항 <img id="bare"> 준비 <span style="display:inline-block;width:16px"><img id="badge" width="16" height="16"></span></p>'+
+        '<p>단서 <span><img id="sized" height="16"></span> <span><img id="legacy" height="16px"></span> <span><img class="object-cover" id="avatar" height="16"></span> 확인</p>'+
+        '<p>표식 <img id="clickable" class="max-w-full cursor-pointer block" width="16" height="16">을 눌러 확인했다.</p>'+
+        '<p><span><img id="wrapped" width="840" height="380"></span></p>'+
+        '<p><img id="cover" class="object-cover" width="840" height="380"></p>'+
+        '<p><img id="tall" height="380"></p>'+
         '<p><img id="wide" width="840" height="380"></p>'+
         '<p><img id="styled" style="width:100%;height:auto"></p>'+
         '<span class="w-full block"><img id="full" class="w-full" style="height: auto"></span>'+
         '<span class="w-full block"><img class="cursor-pointer block w-full" id="scene"></span>';
-      md.querySelectorAll('img').forEach(i=>i.src=['scene','wide','styled','full'].includes(i.id)?src(840,380):src(16,16));
+      md.querySelectorAll('img').forEach(i=>i.src=['tall','scene','wide','styled','full','wrapped','cover'].includes(i.id)?src(840,380):['sized','avatar','legacy'].includes(i.id)?src(128,128):src(i.id==='clickable'?32:16,16));
       if(story)md.className='markdown-body';
       document.querySelector('textarea').value='쓰고 있던 문장';
     },story);
-    const small=()=>p.locator('#moon,#star,#emoji,#bare,#badge').evaluateAll(xs=>xs.map(i=>[i.width,i.height,getComputedStyle(i).display]));
+    const small=()=>p.locator('#moon,#star,#emoji,#bare,#badge,#clickable,#sized,#avatar,#legacy').evaluateAll(xs=>xs.map(i=>[i.width,i.height,getComputedStyle(i).display]));
     await p.evaluate(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))));
     const prior=await small();
     await run(p,'m');
@@ -34,10 +39,13 @@ async function check(b,story) {
 
     assert.ok(Math.abs(await measure()-(story?.5:1))<.005);
     const verifySizes=async()=>{
-      const sizes=await p.locator('#wide,#styled,#full,#scene').evaluateAll(xs=>xs.map(i=>i.getBoundingClientRect().width));
-      assert.equal(sizes.length,4);
+      const sizes=await p.locator('#wide,#styled,#full,#scene,#wrapped,#cover,#tall').evaluateAll(xs=>xs.map(i=>i.getBoundingClientRect().width));
+      assert.equal(sizes.length,7);
+      const tall=await p.locator('#tall').boundingBox();
+      assert.ok(Math.abs(tall.width/tall.height-840/380)<.02,'Height-only scene must keep its aspect ratio');
       // Intrinsic aspect ratio rounding can differ by a pixel from CSS percentage sizing.
-      assert(Math.max(...sizes)-Math.min(...sizes)<=1,'Four artwork sizes should agree: '+sizes);
+      assert(Math.max(...sizes)-Math.min(...sizes)<=1,'Artwork sizes should agree: '+sizes);
+      assert(await p.locator('[data-role=assistant] .wrtn-markdown,[data-role=assistant] .markdown-body').evaluate(md=>md.scrollWidth<=md.clientWidth+1));
     };
     await verifySizes();
     const wide=await p.locator('#wide').boundingBox();

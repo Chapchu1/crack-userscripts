@@ -74,7 +74,8 @@ async function run(p,k,source,transform=String) {
  }
  await p.addScriptTag({content:js});
  await p.waitForFunction(kind=>({
-    m:window.cmu, rp:window.rp, csp:window.CSPGeneratedBackgroundBlur,room:window.CrackCustomRoomBackground
+    // The actual toolbar waits for registration. The test hook exists earlier, before init().
+    m:window.cmu, rp:document.documentElement.hasAttribute('data-wish-rp-manager-ready') ? window.rp : undefined, csp:window.CSPGeneratedBackgroundBlur,room:window.CrackCustomRoomBackground
  })[kind]!==undefined,k,{timeout:12000});
  if(k==='rp'){
     await p.evaluate(()=>document.dispatchEvent(new CustomEvent('wish-rp-manager:open')));

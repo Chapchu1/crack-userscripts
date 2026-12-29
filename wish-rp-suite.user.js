@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.154
+// @version      0.5.155
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.155 · 겹친 창의 닫기와 키보드 초점 보호 */
 /* 0.5.154 · 기억 도우미 일괄 선택과 OOC 편집 유지, 현재상태에서 남은 약속·예정·목표 확인 */
 /* 0.5.153 · 최종 검토 인용의 원문 대조와 원인 안내 */
 /* 0.5.152 · 현재 관계와 과거 전환 구분, 같은 사건의 재언급과 새 변화 구별 */
@@ -878,7 +879,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.154'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.155'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50534,7 +50535,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.154-suite';
+  const SCRIPT_VERSION = '0.5.155-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -82962,10 +82963,32 @@ function vSettings(){
   const unifiedEditors='.lore-inj-modal,.crack-ext-ai-overlay,.crack-ext-ui-dialog-overlay,#rpcm-overlay,[id^="rpcm-"][id$="-backdrop"]';
   function unifiedEditorOpen(){return [...document.querySelectorAll(unifiedEditors)].some(el=>el.getClientRects().length&&!el.hidden);}
   function unifiedCaptureEscape(event){
-    if(event.key!=='Escape'||!unifiedEditorOpen())return;
+    if(event.key!=='Escape')return;
+    // Native dialogs own Escape even when replacing their contents moves focus to body.
+    if(document.getElementById('wish-local-rp')?.open){unifiedEditorKeys.add(event);return;}
+    if(!unifiedEditorOpen())return;
     const dialog=[...S.dialogs].reverse().find(d=>!d.leaving);
     if(dialog){event.preventDefault();event.stopImmediatePropagation();closeSheet(dialog);return;}
     unifiedEditorKeys.add(event);
+  }
+  const topManagerSheet=()=>[...root.querySelectorAll(':scope > .wish-dlg-layer > .m3-dialog:not(.m3-leaving)')].at(-1);
+  function cycleManagerTab(e){
+    if(!S.open||S.leaving||e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey)return;
+    // Closing a sheet can leave focus on body. Other surfaces, including native
+    // dialogs outside the manager, own their own keyboard navigation.
+    if(e.target!==document.body&&!root.contains(e.target))return;
+    const sheet=topManagerSheet();
+    if(!sheet&&unifiedEditorOpen())return;
+    const panel=sheet||root.querySelector(':scope > .m3-overlay > .m3-shell');
+    if(!panel)return;
+    // Only wrap at the edges. Leave movement between controls to the browser.
+    const controls=sheet?.querySelector('[data-approved-view]')?.shadowRoot || panel;
+    const items=[...controls.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]')];
+    const available=el=>el.tabIndex>=0&&!el.matches(':disabled')&&!el.closest('[inert]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
+    const first=items.find(available),last=items.reverse().find(available);
+    if(panel.contains(e.target)&&e.target!==panel&&e.composedPath()[0]!==(e.shiftKey?first:last))return;
+    e.preventDefault();
+    (e.shiftKey?last:first)?.focus();
   }
   const unifiedTab=(id,label,current,act,icon=chuIconFor(id,label))=>`<button type="button" data-act="${act}" data-arg="${id}" aria-pressed="${id===current}" class="${id===current?'active':''}">${ic(icon)}${esc(label)}</button>`;
   const unifiedTabs=(items,current,act)=>`<div class="m3-unified-tabs" role="group" aria-label="세부 메뉴">${items.map(([id,label])=>unifiedTab(id,label,current,act)).join('')}</div>`;
@@ -83021,7 +83044,7 @@ function vSettings(){
   const saveBtn = (d, label = '저장', act = 'eSave', dis = false) => btn(label, act, { arg: d.id, cls: 'primary', icon: 'check', dis:dis||!!d.busy });
   const delBtn = d => btn('삭제', 'eDel', { arg: d.id, cls: 'danger mini', icon: 'trash' });
   function sheet(d, o) {
-    return `<div class="m3-dialog m3-ui ${d.leaving ? 'm3-leaving' : ''}" data-key="${d.id}" data-dlg="${d.id}" role="dialog" aria-modal="true" aria-label="${esc(String(o.title).replace(/<[^>]+>/g, ''))}"><div class="m3-sheet ${o.wide ? 'wide' : ''} ${esc(o.cls||'')}"><header><div class="m3-t"><b>${WSUITE.originHtml(WSUITE.sheetOrigin(d))}${o.title}</b>${o.desc ? `<small>${o.desc}</small>` : ''}</div><button type="button" class="m3-ico" data-act="closeDlg" data-arg="${d.id}" aria-label="닫기">${ic('close')}</button></header><div class="m3-dialog-body ${esc(o.bodyClass||'')}" ${o.bodyAttrs||''}>${o.body}</div>${o.foot ? `<footer>${o.foot}</footer>` : ''}</div></div>`;
+    return `<div class="m3-dialog m3-ui ${d.leaving ? 'm3-leaving' : ''}" data-key="${d.id}" data-dlg="${d.id}" role="dialog" tabindex="-1" aria-modal="true" aria-label="${esc(String(o.title).replace(/<[^>]+>/g, ''))}"><div class="m3-sheet ${o.wide ? 'wide' : ''} ${esc(o.cls||'')}"><header><div class="m3-t"><b>${WSUITE.originHtml(WSUITE.sheetOrigin(d))}${o.title}</b>${o.desc ? `<small>${o.desc}</small>` : ''}</div><button type="button" class="m3-ico" data-act="closeDlg" data-arg="${d.id}" aria-label="닫기">${ic('close')}</button></header><div class="m3-dialog-body ${esc(o.bodyClass||'')}" ${o.bodyAttrs||''}>${o.body}</div>${o.foot ? `<footer>${o.foot}</footer>` : ''}</div></div>`;
   }
   function copySelectionRow(d,r,effective=null){
     const forced=effective?.extra?.has(r.key)||false,on=effective?effective.keys.has(r.key):!!d.draft.pick?.[r.key],open=!!d.draft.open?.[r.key];
@@ -83569,7 +83592,7 @@ async function localGraphOpen(){
     };
     return WSUITE.hybridRelations.open(room,core,editRelation);
   }
-function approvedSheet(d,kind,title){return `<div class="m3-dialog m3-ui ${d.leaving?'m3-leaving':''}" data-key="${d.id}" data-dlg="${d.id}" role="dialog" aria-modal="false" aria-label="${title}"><div data-approved-view="${kind}" data-approved-id="${d.id}" style="width:min(${kind==='cost'?560:880}px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border-radius:11px"></div></div>`;}
+function approvedSheet(d,kind,title){return `<div class="m3-dialog m3-ui ${d.leaving?'m3-leaving':''}" data-key="${d.id}" data-dlg="${d.id}" role="dialog" tabindex="-1" aria-modal="false" aria-label="${title}"><div data-approved-view="${kind}" data-approved-id="${d.id}" style="width:min(${kind==='cost'?560:880}px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border-radius:11px"></div></div>`;}
 const vUsageLedger=d=>approvedSheet(d,'cost','AI 사용량');
 const vLogCalendar=d=>approvedSheet(d,'cal','날짜로그');
 const vRelationMap=d=>approvedSheet(d,'map','인물 관계도');
@@ -84366,10 +84389,18 @@ function ensureRoot() {
     }
     if (S.focusManager) {
       S.focusManager = false;
-      if (S.open && !S.leaving && document.activeElement === document.body)
+      // The toolbar preserves pointer focus, which can leave Send active behind the manager.
+      const active=document.activeElement;
+      if (S.open && !S.leaving && !root.contains(active) &&
+          !active?.closest('dialog,[role="dialog"]') && !unifiedEditorOpen())
         root.querySelector(':scope > .m3-overlay > .m3-shell')?.focus({preventScroll:true});
     }
-    if (S.wantFocus) { S.wantFocus = false; const el = root.querySelector('.wish-dlg-layer>.m3-dialog:last-child [data-autofocus]'); if (el) el.focus({ preventScroll: true }); }
+    if (S.wantFocus) {
+      S.wantFocus = false;
+      const dialog = topManagerSheet();
+      if (dialog && !dialog.contains(document.activeElement))
+        (dialog.querySelector('[data-autofocus]') || dialog).focus({ preventScroll: true });
+    }
   }
   function paint(refreshModel = true) { if(refreshModel)modelDirty=true; if (!raf) raf = requestAnimationFrame(render); }
   function ripple(b, e) {
@@ -84877,7 +84908,15 @@ function startDrag(e) {
     document.addEventListener('click',e=>{const t=e.target.closest?.('#wish-rp-root .m3-help');if(t){e.preventDefault();showTip(t);}else if(!e.target.closest?.('#wish-ui-help-tip'))hideTip();});
     document.addEventListener('focusout',e=>{if(!e.relatedTarget?.closest?.('#wish-ui-help-tip'))hideTip();}); addEventListener('scroll',e=>{if(!e.target.closest?.('#wish-ui-help-tip'))hideTip();},true);
     document.addEventListener('keydown',unifiedCaptureEscape,true);
-    document.addEventListener('keydown', e => { if (e.key !== 'Escape'||e.defaultPrevented||unifiedEditorKeys.has(e)) return; if(tipEl){hideTip();return;} const d = [...S.dialogs].reverse().find(x => !x.leaving); if (d) { closeSheet(d); return; } if (S.quick) { closeQuick(); return; } if (S.open) close(); });
+    document.addEventListener('keydown', e => {
+      if(e.key==='Tab'&&!document.getElementById('wish-local-rp')?.open)return cycleManagerTab(e);
+      if(e.key!=='Escape'||e.defaultPrevented||unifiedEditorKeys.has(e))return;
+      if(tipEl){hideTip();return;}
+      const d=[...S.dialogs].reverse().find(x=>!x.leaving);
+      if(d){closeSheet(d);return;}
+      if(S.quick){closeQuick();return;}
+      if(S.open)close();
+    });
     document.addEventListener('pointerdown', e => { if (S.quick && !e.target.closest('#wish-rp-quick,#' + MON_ID)) closeQuick(); });
     addEventListener('resize', () => { if (S.pos || S.size) { S.pos = null; S.size = null; } if (S.open || S.quick) paint(); });
     mountMonitor();

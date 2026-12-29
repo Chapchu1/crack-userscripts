@@ -32,7 +32,11 @@ async function check(b) {
             item('a', 'prochat_1_0'), item('b', 'prochat_1_0'), item('b', 'prochat_1_0'),
             item('c', 'ultrachat_1_0'), item('d', 'ignore', { role: 'user' }),
             item('e', 'ignore', { isIntroMessage: true }), item('f', null),
-            item('1', 'ignore', { chatId: roomB })
+            item('1', 'fromparent', { chatId: roomB }),
+            item('2', 'foreign', { chat_id: roomB }),
+            item('3', 'inherited', { chatId: roomB }),
+            item('4', 'mixedroom', { chat_id: roomB }),
+            item('5', 'fromparent', { chatId: roomB }), item('6', 'foreign', { chat_id: roomB })
         ];
         for (const [id, messages] of [[R, rows], [roomB, [item('a', null, { chatMode: 'pro' })]]]) {
             await p.route(endpoint(id), r => r.fulfill({ json: { result: 'SUCCESS', data: { messages } } }));
@@ -59,7 +63,7 @@ async function check(b) {
             for (const value of values) await card.getByText(value, { exact: true }).waitFor();
         };
         await verify(['유료 답변 2개', '재생성 1개', '평균 95.5개', '중앙값 95.5개', 'Prochat 1.0 2회', 'Ultrachat 1.0 1회']);
-        assert.doesNotMatch(await card.innerText(), /ignore/i);
+        const initialModels = await card.locator('.cmu-model-counts').innerText();
         await summary.focus();
         await p.keyboard.press('Enter');
         assert.equal(await card.evaluate(el => el.open), false);
@@ -67,6 +71,25 @@ async function check(b) {
         await verify(['중앙값 95.5개']);
         assert.equal(await state(), before, '통계 열기와 접기 중 저장 내용 보존');
         assert.deepEqual(requests, [], '통계 조회 추가 요청 없음');
+        await summary.tap();
+        // Editing an inherited message can return a full row or only its changed text.
+        const changes = [
+            ['1', { ...rows.find(m => m._id === '1'.repeat(24)), content: '수정 후' }],
+            ['3', { content: '수정 후' }],
+            ['4', { chatId: R, content: '수정 후' }],
+            ['5', { chatId: R, content: '변경' }], ['6', { chat_id: null, content: '변경' }],
+            ['a', { content: '이 방에서 수정', crackerModel: 'ultrachat_1_0' }]
+        ];
+        for (const [digit, message] of changes) {
+            const url = endpoint(R).split('?')[0] + '/' + digit.repeat(24);
+            await p.route(url, r => r.fulfill({ json: { result: 'SUCCESS', data: { message } } }));
+            await p.evaluate(url => fetch(url, {method: 'PATCH', body: JSON.stringify({message:'수정'})}).then(r => r.json()), url);
+        }
+        await summary.tap();
+        await verify(['Prochat 1.0 1회', 'Ultrachat 1.0 2회']);
+        const updatedModels = await card.locator('.cmu-model-counts').innerText();
+        if (process.env.AD_SCREENSHOTS) await p.screenshot({path:path.join(process.env.AD_SCREENSHOTS,'branch.png'),scale:'css'});
+        assert.doesNotMatch([initialModels,updatedModels].join(' / '), /ignore|fromparent|inherited|foreign|mixedroom/i);
         await p.locator('.cmu-tab[data-tab=badge]').tap();
         await p.locator('.cmu-tab[data-tab=dashboard]').tap();
         await verify(['유료 답변 2개']);

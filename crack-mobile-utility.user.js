@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.41
+// @version      4.18.42
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.41' || page.__CMU_41841_BOOT_PENDING__) return;
-    page.__CMU_41841_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.42' || page.__CMU_41842_BOOT_PENDING__) return;
+    page.__CMU_41842_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.41';
+    const VERSION = '4.18.42';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -2148,7 +2148,15 @@ function cmuMain() {
         room.revision++;
         room.pages.clear(); room.firstAt = 0; room.first = null;
         if (deleted) room.messages.delete(messageId);
-        else if (message) cmuRememberMessages(chatId, [{ ...message, _id: messageId, chatId }]);
+        else if (message) {
+            // A text edit in a branch can echo the current chat ID or null.
+            // It never changes which room originally produced the answer.
+            const previous = room.messages.get(messageId);
+            const updated = { ...message, _id: messageId };
+            for (const key of ['chatId','chat_id'])
+                if (previous?.[key] && previous[key] !== chatId) updated[key] = previous[key];
+            cmuRememberMessages(chatId, [updated]);
+        }
         else room.messages.delete(messageId);
         if (getChatId() !== chatId) return affected;
         BADGE.apiPromise = null;
@@ -2648,17 +2656,25 @@ function cmuMain() {
       max-width: 100% !important;
     }
 
-    /* Cap artwork without stretching inline icons. A max-width utility by
-       itself does not mean that an image should fill the column. */
+    /* Cap wrapped artwork too. Keep a small icon's own box intact even
+       when its parent is only as wide as the icon. */
     html.cmu-enabled :is([class*="wrtn-markdown"], .markdown-body, .prose) img:not(:where(
-      .emoji, .rounded-full, [class*="size-"], .object-cover,
-      span:not(.w-full) > img:is([width], [height], [style*="width:" i], [style*="height:" i])
+      .emoji, .rounded-full, [class*="size-"]
     )) {
-      max-width: min(800px, var(--cmu-image-scale, 100%)) !important;
+      max-width: min(800px, 100%, max(2em, var(--cmu-image-scale, 100%))) !important;
+    }
+    @supports (max-height: attr(height px)) {
+      html.cmu-enabled :is([class*="wrtn-markdown"], .markdown-body, .prose) img[height]:not([width], [height$="px" i], .emoji, .rounded-full, [class*="size-"]) {
+        height: auto;
+        max-height: attr(height px);
+      }
+    }
+    html.cmu-enabled :is([class*="wrtn-markdown"], .markdown-body, .prose) img[width][height]:not(:where(.emoji, .rounded-full, [class*="size-"])) {
       height: auto;
+      aspect-ratio: attr(width type(<number>)) / attr(height type(<number>));
     }
     html.cmu-enabled :is([class*="wrtn-markdown"], .markdown-body, .prose) img:is(
-      .w-full, .max-w-full.cursor-pointer.block, [width="100%"]
+      .w-full, [width="100%"]
     ):not(:where(.emoji, .rounded-full, [class*="size-"], [style*="height:" i])) {
       max-width: min(800px, var(--cmu-image-scale, 100%)) !important;
       width: var(--cmu-image-scale, 100%) !important;
@@ -13972,7 +13988,8 @@ function cmuMain() {
         }
         const counts = new Map();
         for (const msg of CMU_SHARED.rooms.get(room)?.messages.values() || []) {
-            if (!isRawAssistantMessage(msg) || isRawPrologueMessage(msg) || (msg.chatId && msg.chatId !== room)) continue;
+            if (!isRawAssistantMessage(msg) || isRawPrologueMessage(msg) ||
+                [msg.chatId, msg.chat_id].some(id => id && id !== room)) continue;
             const token = cmiTokenOf(msg);
             if (token) counts.set(token, (counts.get(token) || 0) + 1);
         }
@@ -22758,6 +22775,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         document.querySelectorAll('pre[data-cmu-code-closed]').forEach(pre => pre.removeAttribute('data-cmu-code-closed'));
     }
     CMU_RESOURCES.cleanups.push(cmuClearCodeBlocks);
+    const cmuCodeMarkers = ['class','data-sgb-message-role','data-sgb-group-role'];
+    function cmuWatchCodeGroup(group) {
+        // A reroll may reuse a span and only add/remove .animate. Keep this
+        // watch local to groups with code, and read text changes only while folded.
+        bootObserver?.observe(group, {
+            subtree: true, attributes: true, attributeFilter: cmuCodeMarkers, attributeOldValue: true,
+            characterData: !!group.querySelector('pre[data-cmu-code-closed]')
+        });
+    }
     function cmuSyncCodeBlocks(group) {
         if (!group.querySelector('pre,.cmu-code-toggle') || !group.closest('main')) return;
         const id = groupMessageId(group), room = getChatId();
@@ -22766,10 +22792,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             group.dataset.sgbMessageRole || group.dataset.sgbGroupRole ||
             group.querySelector('[data-sgb-message-role]')?.dataset.sgbMessageRole;
         const busy = '[data-state="streaming"],[data-status="generating"],[data-streaming="true"],[aria-busy="true"]';
-        // A completed stream can lose only its marker class. Limit class
-        // observation to that node instead of monitoring the entire page.
-        const marker = group.querySelector('.wrtn-markdown .animate');
-        if (marker) bootObserver?.observe(marker, { attributes:true, attributeFilter:['class'] });
+        const marker = group.querySelector(':is(.wrtn-markdown,.markdown-body,.prose,.wrtn-codeblock) .animate');
         const allowed = !marker && room && shouldRun() && settings.enabled !== false && isObjectId(id) &&
             !isUserGroupByDom(group) && (role ? isRawAssistantMessage({role}) :
                 group.querySelector('button[aria-label*="재생성"],button[aria-label*="다시 생성"],[data-cracker-model]') || findRerollButtonAnchor(group)) &&
@@ -22811,9 +22834,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (close) cmuClosedBlocks.set(block,cmuDraftHash(pre.textContent));
                 else cmuClosedBlocks.delete(block);
                 paint(close);
+                cmuWatchCodeGroup(group);
             };
         });
         unused.forEach(btn => btn.remove());
+        cmuWatchCodeGroup(group);
     }
     function scanBadges() {
         resetBadgeCacheIfNeeded();
@@ -30067,8 +30092,25 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (cmuConsumeOwnedChange(mutation) || isSelfMutation(mutation))
                     continue;
                 const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+                if (mutation.type === 'characterData') {
+                    const host = target?.closest('pre[data-cmu-code-closed]')?.closest('[data-message-group-id]');
+                    if (host) cmuSyncCodeBlocks(host);
+                    continue;
+                }
                 if (mutation.type === 'attributes') {
-                    if (mutation.attributeName === 'class' || CMU_CODE_ATTRIBUTES.includes(mutation.attributeName)) {
+                    if (cmuCodeMarkers.includes(mutation.attributeName)) {
+                        if (mutation.attributeName === 'class') {
+                            const old = mutation.oldValue || '';
+                            const streamChanged = target.classList.contains('animate') !== /(?:^|\s)animate(?:\s|$)/.test(old);
+                            // A reused user-message wrapper can change roles without replacing its children.
+                            if (!streamChanged && !(target.localName === 'div' &&
+                                /items-end|border-y/.test(old + ' ' + target.className))) continue;
+                        }
+                        const host = target.closest('[data-message-group-id]');
+                        if (host) cmuSyncCodeBlocks(host);
+                        continue;
+                    }
+                    if (CMU_CODE_ATTRIBUTES.includes(mutation.attributeName)) {
                         const host = mutation.attributeName === 'data-message-group-id' ? target : target?.closest('[data-message-group-id]');
                         if (host) cmuSyncCodeBlocks(host);
                     }
@@ -43806,7 +43848,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41841_BOOT_PENDING__;
+        delete page.__CMU_41842_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

@@ -100,6 +100,43 @@ async function check(b, story) {
         await stream.locator('span').evaluate(el=>el.classList.remove('animate'));
         await p.waitForTimeout(450);
         assert.deepEqual([await controls(stream).count(),await controls(svgOnly).count()],[1,1],'Growing response settled and native reroll recognized');
+        // Some renderers keep the same nodes and change only text or the streaming class.
+        await folds.last().tap();
+        await memo.evaluate(pre => { pre.querySelector('code').firstChild.data = '새 약속은 토요일'; });
+        await p.waitForTimeout(420);
+        if(process.env.AD_SCREENSHOTS&&!story)
+            await p.screenshot({path:process.env.AD_SCREENSHOTS+'/blocks-refresh.png',scale:'css'});
+        assert(await memo.isVisible(),'a changed answer must reopen even without the theme text observer');
+        await late.evaluate(n=>{
+            n.insertAdjacentHTML('beforebegin',
+              '<div id="sgb" data-message-group-id="'+ '1'.repeat(24)+'"><div class="prose"><pre>개인 메모</pre></div>'+
+              '<button data-cracker-model="model">모델</button></div>'+
+              '<div id="fresh" data-role="assistant" data-message-group-id="'+ '2'.repeat(24)+'">'+
+              '<div class="wrtn-markdown"><pre>새 답변</pre><span>…</span></div></div>');
+            n.querySelector('.markdown-body').insertAdjacentHTML('beforeend','<span class="animate">작성 중</span>');
+        });
+        const sgb=p.locator('#sgb'),fresh=p.locator('#fresh');
+        await controls(sgb).waitFor();
+        await controls(fresh).waitFor();
+        await sgb.evaluate(n=>n.dataset.sgbGroupRole='user');
+        await fresh.locator('span').evaluate(el=>el.classList.add('animate'));
+        await p.waitForTimeout(420);
+        if(process.env.AD_SCREENSHOTS&&story) {
+            await late.scrollIntoViewIfNeeded();
+            await p.screenshot({path:process.env.AD_SCREENSHOTS+'/blocks-stream.png',scale:'css'});
+        }
+        assert.deepEqual([await controls(sgb).count(),await controls(late).count(),await controls(fresh).count()],[0,0,0],
+            'no folding on a late user marker, an alternate Markdown stream, or a reused stream marker');
+        await sgb.evaluate(n=>n.dataset.sgbGroupRole='assistant');
+        await late.locator('span').evaluate(el=>el.classList.remove('animate'));
+        await fresh.locator('span').evaluate(el=>el.classList.remove('animate'));
+        for (const node of [sgb,late,fresh]) await controls(node).waitFor();
+        await fresh.evaluate(n=>n.insertAdjacentHTML('afterbegin','<div class="relative mb-5 w-full"></div>'));
+        await controls(fresh).waitFor();
+        await fresh.locator('.relative').first().evaluate(n=>n.classList.add('items-end'));
+        await controls(fresh).waitFor({state:'detached'});
+        await fresh.locator('.relative').first().evaluate(n=>n.classList.remove('items-end'));
+        await controls(fresh).waitFor();
         await next.getByRole('button',{name:'코드 블록 접기'}).tap();
         await p.evaluate(()=>history.pushState({},'',location.pathname.replace(/[^/]+$/,'9'.repeat(24))));
         await next.locator('pre').waitFor();
@@ -108,4 +145,31 @@ async function check(b, story) {
         console.log('block controls',story?'story':'character','OK');
     } finally { await p.close(); }
 }
-(async()=>{const b=await browser();try{await check(b,true);await check(b,false);}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+async function checkFoldRequest(b) {
+    const p = await page(b);
+    try {
+        await p.context().setOffline(true);
+        await p.evaluate(()=>{
+            localStorage.cmu_settings_v010_beta = JSON.stringify({
+                ...JSON.parse(localStorage.cmu_settings_v010_beta), themeSkin:false, dashboard:false,
+                wideView:false, badgeChars:true, badgeTime:false, modelIcon:false, answerCost:false, pinsetEnabled:false
+            });
+            document.querySelector('.wrtn-markdown').innerHTML='<p>장면</p><pre id="memo"><code>첫 답변</code></pre>';
+        });
+        await run(p,'m');
+        // A badge lookup failed at startup. Reopening a changed block shouldn't retry the badge.
+        await p.waitForTimeout(4500);
+        await p.locator('.cmu-code-toggle').first().tap();
+        const memo = p.locator('#memo');
+        await memo.waitFor({state:'hidden'});
+        await p.waitForTimeout(450);
+        const requests=[];
+        p.on('request',req=>{if(req.url().includes('/messages')) requests.push(req.url());});
+        await memo.locator('code').evaluate(el=>{el.firstChild.data='다음 답변'});
+        await p.waitForTimeout(2400);
+        assert(await memo.isVisible());
+        assert.deepEqual(requests,[],'changing folded text must not retry badge lookups');
+        console.log('changed folded text without a messages lookup OK');
+    } finally { await p.close(); }
+}
+(async()=>{const b=await browser();try{await checkFoldRequest(b);await check(b,true);await check(b,false);}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

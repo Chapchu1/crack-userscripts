@@ -35,6 +35,16 @@ async function check(b,story){
     const box=name=>modal.getByRole('checkbox',{name,exact:true});
     const draft=modal.locator('textarea'),find=modal.getByRole('searchbox'),composer=p.locator('#compose textarea');
     await btn('직접 선택').tap();
+    // Replacing the tab's button can leave body as the key target.
+    await p.waitForTimeout(320);
+    await p.keyboard.press('Escape');
+    await modal.waitFor({state:'detached'});
+    await p.waitForTimeout(350);
+    assert(await open.isVisible(),'Escape after switching tabs must leave the manager open');
+    await open.tap();
+    await btn('직접 선택').tap();
+    await p.keyboard.press('Tab');
+    assert(await modal.evaluate(d=>d.contains(document.activeElement)));
     await find.fill('약속');
     await modal.getByText('24건',{exact:true}).waitFor();
     await box('약속 1').check();
@@ -105,7 +115,12 @@ async function check(b,story){
     assert(await p.evaluate(()=>GM_getValue(key)===seed&&sent===0));
     await p.keyboard.press('Escape');
     await modal.waitFor({state:'detached'});
-    assert(await p.locator('#wish-rp-root .m3-overlay').isVisible());
+    // The manager remains visible for 240 ms even when an Escape also closes it.
+    const manager=p.locator('#wish-rp-root > .m3-overlay');
+    await p.waitForTimeout(350);
+    assert(await manager.isVisible(),'the first Escape closes only the memory helper');
+    await p.keyboard.press('Escape');
+    await manager.waitFor({state:'detached'});
     assert.deepEqual(p.errors,[]);
     console.log('Wish manual OOC OK',story?'story + mobile':'character');
   }finally{await p.close();}

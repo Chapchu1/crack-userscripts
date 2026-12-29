@@ -14,7 +14,67 @@ async function closePanel(p) {
     await p.locator(overlay + ' [data-act="closePanel"]').tap({ timeout: 10000 });
     await p.waitForSelector(overlay, { state: 'detached', timeout: 10000 });
 }
+async function checkToolbar(b) {
+    const p = await page(b);
+    try {
+        await p.context().setOffline(true);
+        await run(p, 'm');
+        await run(p, 'rp');
+        await closePanel(p);
+        const panel = p.locator(overlay + ' .m3-shell');
+        const launcher = p.locator('#chud-wish-manager-btn');
+        const editor = p.locator('#compose textarea');
+        await launcher.waitFor({ timeout: 10000 });
+        await editor.fill(draft);
+        for (const from of [p.locator('#compose [aria-label="전송"]'), editor]) {
+            await from.focus();
+            assert.ok(await from.evaluate(el => el === document.activeElement));
+            await launcher.tap({ timeout: 10000 });
+            await panel.waitFor({ timeout: 10000 });
+            assert.ok(await panel.evaluate(el => el.contains(document.activeElement)),
+                'opening Wish from the toolbar must move focus off the hidden chat control');
+            for (const key of ['Shift+Tab', 'Tab']) {
+                await p.keyboard.press(key);
+                assert.ok(await panel.evaluate(el => el.contains(document.activeElement)));
+            }
+            // Open a sheet without a designated input. Repeated Enter must not
+            // reach the preview button underneath it.
+            await panel.locator('[data-act="preview"]').first().focus();
+            await p.keyboard.press('Enter');
+            const dialogs = p.locator('#wish-rp-root > .wish-dlg-layer > .m3-dialog');
+            await dialogs.first().waitFor();
+            await p.waitForTimeout(350);
+            if (process.env.AD_SCREENSHOTS) await p.screenshot({path:process.env.AD_SCREENSHOTS+'/preview.png',scale:'css'});
+            const inPreview = await dialogs.first().evaluate(el=>el.contains(document.activeElement));
+            await p.keyboard.press('Enter');
+            await p.waitForTimeout(350);
+            assert.deepEqual([inPreview, await dialogs.count()], [true, 1]);
+            await p.keyboard.press('Escape');
+            await dialogs.first().waitFor({state:'detached'});
+            await panel.locator('[data-act=nav][data-arg=ai]:visible').first().tap();
+            await panel.locator('[data-act=usageLedger]').first().focus();
+            await p.keyboard.press('Enter');
+            const ledger=dialogs.first();
+            await ledger.locator('[data-approved-view] button').first().waitFor({state:'attached'});
+            await p.keyboard.press('Tab');
+            const active=()=>ledger.locator('[data-approved-view]').evaluate(el=>el.shadowRoot.activeElement?.outerHTML.slice(0,110));
+            const first=await active();
+            assert.ok(first,'Tab must reach the ledger inside the open sheet');
+            await p.keyboard.press('Shift+Tab');
+            assert.ok(await active());
+            await p.keyboard.press('Tab');
+            assert.equal(await active(),first);
+            await p.keyboard.press('Escape');
+            await ledger.waitFor({state:'detached'});
+            await closePanel(p);
+            assert.equal(await editor.inputValue(), draft);
+        }
+        assert.deepEqual(p.errors, []);
+        console.log('Wish toolbar focus OK');
+    } finally { await p.close(); }
+}
 async function check(b, mode) {
+    if (mode === 'toolbar') return checkToolbar(b);
     const p = await page(b, { width: 411, height: 759, dpr: 2.625 });
     try {
         await p.evaluate(text => {
@@ -83,6 +143,16 @@ async function check(b, mode) {
         if (mode !== 'mobile') {
             assert.equal(info.chatFocused, false, 'release Android chat keyboard');
             assert.ok(info.top, 'the manager must receive touches over the old editor position');
+            const manager = p.locator(overlay + ' .m3-shell');
+            const tabInside = async (panel, key) => {
+                await p.keyboard.press(key);
+                assert.ok(await panel.evaluate(el => el.contains(document.activeElement)),
+                    key + ' must keep focus inside the top Wish dialog');
+            };
+            // Backward from the shell previously focused the obscured Send button.
+            await tabInside(manager, 'Shift+Tab');
+            await tabInside(manager, 'Tab');
+            await tabInside(manager, 'Shift+Tab');
             // A manager repaint removes unowned nodes appended to the shell.
             // Exercise the actual search field through an IME resize.
             await p.locator(overlay + ' .m3-headtools [data-act="search"]').tap({ timeout: 10000 });
@@ -93,8 +163,17 @@ async function check(b, mode) {
             assert.ok(await field.evaluate(el => el === document.activeElement), 'search must keep focus');
             assert.equal(await field.inputValue(), '검색');
             await resize(p, 759.619);
-            await p.locator('#wish-rp-root .wish-dlg-layer .m3-dialog header [data-act="closeDlg"]').tap({ timeout: 10000 });
+            const sheet = p.locator('#wish-rp-root .wish-dlg-layer .m3-dialog');
+            const close = sheet.locator('header [data-act="closeDlg"]');
+            await close.focus();
+            await tabInside(sheet, 'Shift+Tab');
+            await tabInside(sheet, 'Tab');
+            assert.ok(await close.evaluate(el => el === document.activeElement));
+            await tabInside(sheet, 'Tab');
+            assert.ok(await field.evaluate(el => el === document.activeElement));
+            await close.tap({ timeout: 10000 });
             await field.waitFor({ state: 'detached', timeout: 10000 });
+            await tabInside(manager, 'Tab');
             await closePanel(p);
         } else {
             await resize(p, 759.619);
@@ -113,7 +192,7 @@ async function check(b, mode) {
 (async () => {
     const b = await browser();
     try {
-        for (const mode of (process.argv.length > 2 ? process.argv.slice(2) : ['both', 'rp', 'mobile'])) {
+        for (const mode of (process.argv.length > 2 ? process.argv.slice(2) : ['both', 'rp', 'mobile', 'toolbar'])) {
             try { await check(b, mode); }
             catch (error) { console.error(mode, error); process.exitCode = 1; }
         }
