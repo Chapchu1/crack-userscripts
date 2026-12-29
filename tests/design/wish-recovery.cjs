@@ -23,7 +23,7 @@ async function check(b){
           activeDraftReviewProjection,inventory,draftSummary,resumeDraft,groupDraftReviewPackets};
         $&
         const bridge=()=>({snapshotRaw:async()=>cog,refresh:async()=>{}}),
-          fetchAllRoomMessages=async()=>[],stableFrame=()=>frame,sourceStillPresent=()=>!test.edited,
+          fetchAllRoomMessages=async()=>[],stableFrame=()=>frame,turnKeys=()=>list,sourceStillPresent=()=>!test.edited,
           saveMemoryCheckpoint=async()=>{},assertDraftPublishIdle=()=>{},areaSettle=()=>{},
           updateCounts=()=>{},notifyTidyResult=()=>{},draftRemainingTurns=()=>0,
           renderModalIfIdle=()=>{},visibleLorePacksForRoom=()=>[],
@@ -37,7 +37,8 @@ async function check(b){
       `)
       .replace(/async function reviewDraftPacket\([^\n]+\{/, `$&
         const loadAiSettings=()=>({}),isAiProviderReady=()=>true,reviewedInput=async()=>null,
-          callAiProvider=async(_,system,prompt)=>{
+          callAiProvider=async(_,system,prompt,options)=>{
+            test.kinds=options.responseJsonSchema.properties.issues.items.properties.kind.enum;
             test.calls.push(JSON.parse(prompt));
             if(test.onCall)test.onCall();
             const reply=test.replies.shift();
@@ -80,7 +81,7 @@ async function check(b){
           packets:[{memory:true,observe:false,mem,obs:[]}],reviewIndex:0,reviewRulings:[],resolvedRulings:[],
           heldReviewIssues:[uncertain],notices:[]};
       };
-      const cycle=(d,force='')=>t.runDraftCycle(room,cog,{messages:[],stable:[]},d.packets.flatMap(p=>p.mem),d,force);
+      const cycle=(d,force='')=>t.runDraftCycle(room,cog,{messages:[],stable:[]},d.packets.flatMap(p=>p.memory?p.mem:p.obs),d,force);
       let d=oldHold(fresh([pass]));
       Object.assign(room.unified,{lastError:'이전 오류',lastErrorCode:'WISH_DRAFT_REVIEW_HELD',lastErrorNoAutoRetry:true,userPaused:true});
       t.saved=d;
@@ -236,6 +237,62 @@ async function check(b){
         d.total={memory:10,observe:5};
         return legacy(d);
       };
+      // An old location hint must not open a disabled or absent thread lane.
+      for(const [memory,threads] of [[false,true],[true,false],[true,true]]){
+        d=tenFive([pass],false);
+        const packet=d.packets[0];
+        if(!memory){
+          packet.memory=false;packet.mem=[];d.total.memory=0;d.memoryChanged=false;
+          delete d.goals.memory;d.room.unified.memoryCursor='';
+          slot(d.room).content=slot(d.baseRoom).content;
+        }
+        if(!threads)packet.areas={memory:{threads:false}};
+        d.heldReviewIssues=[];
+        oldHold(d,[{...uncertain,kind:'promise'},{...uncertain,kind:'knowledge'}]);
+        await cycle(d,'retry');
+        const active=memory&&threads,wire=t.calls[0];
+        check(t.published&&t.calls.length===1&&t.kinds.includes('promise')===active&&
+          t.kinds.includes('thread')===active&&!!wire.final_candidate.threads===active&&
+          t.kinds.includes('knowledge')&&t.kinds.includes('relationship')&&
+          wire.prior_decision.locate_issues.map(row=>row.kind).join(',')===(active?'promise,knowledge':'knowledge'),
+          'review scope and prior hints match active lanes '+memory+'/'+threads);
+      }
+      // An unrelated later quote must not close a disabled thread ruling.
+      for(const threads of [false,true]){
+        const proof={source_turn_key:'t4',role:'ASSISTANT',quote:'확인 3'};
+        d=tenFive([{...pass,resolved_rulings:[0,1,2].map(index=>({...proof,index}))}],false);
+        d.packets[0].areas={memory:{threads}};
+        d.room.unified.reviewRulings=['promise','knowledge','thread'].map(kind=>({kind,ref:'old',note:'보류',source:'t1'}));
+        d.sourceManifest=d.packets[0].mem.map(row=>({id:row.key,role:'user'}));
+        legacy(d);
+        await cycle(d,'retry');
+        const sent=t.calls[0].saved_rulings.map(row=>row.index).join(',');
+        const kept=t.published.room.unified.reviewRulings.map(row=>row.kind).join(',');
+        check(threads?sent==='0,1,2'&&!kept:sent==='1'&&kept==='promise,thread',
+          'resolve only in-scope saved rulings at original indices '+threads+' sent='+sent+' kept='+kept);
+      }
+      for(const quote of ['앞에서 보자.','부두 앞에서 보자.']){
+        d=tenFive([{...pass,resolved_rulings:[{index:0,source_turn_key:'t5',role:'ASSISTANT',quote}]}],false);
+        d.packets[0].mem[4].assistantText='등대 앞에서 보자. 부두 앞에서 보자.';
+        d.room.unified.reviewRulings=[{kind:'promise',ref:'old',note:'약속 장소 미정',source:'t1'}];
+        d.sourceManifest=d.packets[0].mem.map(row=>({id:row.key,role:'user'}));
+        legacy(d);
+        await cycle(d,'retry');
+        check(t.published.room.unified.reviewRulings.length===(quote==='앞에서 보자.'?1:0),
+          'closing an old promise needs a unique quote from the specified speaker '+quote);
+      }
+      for(const quote of ['앞에서 보자.','부두 앞에서 보자.']){
+        d=tenFive([blocked(issue({kind:'promise',source_turn_key:'t5',source_quote:quote}))],false);
+        d.packets[0].mem[4].assistantText='등대 앞에서 보자. 부두 앞에서 보자.';
+        legacy(d);
+        if(quote==='앞에서 보자.'){
+          await rejects(()=>cycle(d,'retry'),'WISH_REVIEW_PROVIDER_OUTPUT');
+          check(!t.published&&t.saved.reviewHold&&t.calls.length===1,'repeated promise quote cannot pass active thread review');
+        }else{
+          await cycle(d,'retry');
+          check(t.published&&t.calls.length===1,'unique local context resolves an active promise citation');
+        }
+      }
       // A blocked 10/5 final review can be resumed without re-extraction.
       const raw='그는 “한  권만\n읽자”라고 말했다.';
       const cited=(change={})=>blocked(issue({kind:'current_state',ref:'state_0',candidate_quote:example,
