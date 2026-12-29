@@ -43,20 +43,20 @@ async function checkCitationRetry(p,mode){
   });
   const first=await read(),mem=Array.from({length:10},(_,i)=>'u'+(i+1)),obs=mem.slice(5);
   assert.deepEqual(first.scopes,[[mem,obs],[mem,obs]]);
-  if(mode==='citationCorrect'){
+  if(mode==='citationCorrect'||mode==='citationThreadFixed'){
     assert.deepEqual([first.memory,first.observe,first.error,first.draft,first.summary,first.replay,first.archives,first.calls],
       ['u10','u10','',false,false,false,0,[]]);
-    assert.deepEqual(first.rulings,['u6','u7','u9'].map(key=>[key,'확인된 주석']));
+    assert.deepEqual(first.rulings,(mode==='citationThreadFixed'?['u1','u3']:['u6','u7','u9']).map(key=>[key,'확인된 주석']));
     return first.rulings;
   }
   assert.deepEqual(first.rulings,[]);
   assert.ok(!first.content.includes('보류된잘못된내용'));
-  if(mode==='citationOther'){
+  if(['citationOther','citationThreadOther','citationThreadNegation'].includes(mode)){
     assert.deepEqual([first.memory,first.observe,first.error,first.draft,first.summary,first.replay,first.archives,first.calls,first.unchanged],
       ['','a5','WISH_REVIEW_PROVIDER_OUTPUT',true,true,false,0,[],true]);
     return first.error;
   }
-  if(mode==='citationSwitch'){
+  if(mode==='citationSwitch'||mode==='citationThreadSwitch'){
     assert.deepEqual([first.memory,first.observe,first.error,first.draft,first.summary,first.replay,first.archives,first.calls,first.unchanged],
       ['','a5','WISH_DRAFT_CHANGED',true,true,false,0,[],true]);
     return first.error;
@@ -200,14 +200,23 @@ async function check(b,mode){
       ]).flat();
       const older=mode.startsWith('driftHistory');
       if(driftRef&&!older)t.history=t.history.slice(0,36);
+      const thread=citation&&mode.startsWith('citationThread');
       if(citation){
         t.history=t.history.slice(0,26); // u11 and u12 are confirmed but outside the saved draft.
-        if(mode==='citationOther'){
+        if(thread){
+          t.history[5].content='현관에서 “잠시 기다렸다.”';
+          t.history[17].content='문 앞에서 “잠시 기다렸다.”';
+          if(mode==='citationThreadOther'){
+            t.history[5].content='책을 빌렸다.';
+            t.history[7].content='다른 곳에서 “잠시 기다렸다.”';
+          }
+          if(['citationThreadMixed','citationThreadShape'].includes(mode))t.history[5].content+=' 마당에서 “잠시 기다렸다.”';
+        }else if(mode==='citationOther'){
           for(const i of [11,13])t.history[i].content+=' 잠시  기다렸다.';
         }else t.history[17].content='문 앞에서 잠시 기다렸다. 현관에서 잠시 기다렸다.';
       }
       if(people){t.history=t.history.slice(0,22);t.double=true;}
-      if(older||['driftReroll','driftMemory','driftKept','pendingSwitch','reviewRetryReroll','reviewRetryKept','reviewRetryBranch','citationSwitch'].includes(mode))t.history.forEach((m,i)=>{
+      if(older||['driftReroll','driftMemory','driftKept','pendingSwitch','reviewRetryReroll','reviewRetryKept','reviewRetryBranch','citationSwitch','citationThreadSwitch'].includes(mode))t.history.forEach((m,i)=>{
         m.turnId=m._id;if(i)m.parentTurnId=t.history[i-1]._id;
       });
       const switchReply=(at=20)=>{
@@ -288,6 +297,20 @@ async function check(b,mode){
           t.original=await t.readDraft(room);t.scopes=[];t.scheduled=[];
           t.onReview=scope=>{
             t.scopes.push([scope.memory,scope.observe]);
+            if(thread){
+              // Memory #3 is outside the five observation turns. Both scopes
+              // contain #9, which must not be used to repair the #3 ruling.
+              const fixed=mode==='citationThreadFixed'&&t.reviews===2;
+              const quote=fixed?'현관에서 “잠시 기다렸다.”':
+                mode==='citationThreadMixed'&&t.reviews===1?'약속을 잊었다.':
+                mode==='citationThreadNegation'&&t.reviews===2?'기다리지 않았다.':'"잠시 기다렸다."';
+              if(mode==='citationThreadSwitch'&&t.reviews===2)switchReply();
+              t.issues=['u1','u3'].map((key,i)=>({...t.block,kind:i?'thread':'uncertain',ref:'row_'+i,
+                memory_note:fixed?'확인된 주석':'검증되지 않은 주석',source_turn_key:key,
+                source_quote:i?quote:'독서 모임 1회에 참가했다.'}));
+              if(mode==='citationThreadShape'&&t.reviews===1)delete t.issues[0].message;
+              return;
+            }
             const corrected=mode==='citationCorrect'&&t.reviews===2;
             if(mode==='citationSwitch'&&t.reviews===2)switchReply();
             t.issues=['u6','u7','u9'].map((key,i)=>({...t.block,kind:i===2?'relationship':'uncertain',ref:'row_'+i,
@@ -510,4 +533,4 @@ async function check(b,mode){
     assert.deepEqual(p.errors,[]);
   }finally{await p.close();}
 }
-(async()=>{const b=await browser();try{for(const mode of (process.env.HOLD_CASE||"auto manual fail abort insert edit lateInsert offset new timeout stale oldtimeout twice replayTail replayEdit compact nested single mismatch drift pendingTail pendingReplace pendingDelete pendingSwitch pendingOoc reviewRetry reviewRetryChanged reviewRetryReroll reviewRetryInsert reviewRetryAppend reviewRetryKept reviewRetryAmbiguous reviewRetryBranch citationOther citationReplay citationSwitch citationCorrect driftRef driftReroll driftAmbiguous driftMemory driftKept driftHistory driftHistoryReplay driftDuring").split(" "))await check(b,mode)}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{const b=await browser();try{for(const mode of (process.env.HOLD_CASE||"auto manual fail abort insert edit lateInsert offset new timeout stale oldtimeout twice replayTail replayEdit compact nested single mismatch drift pendingTail pendingReplace pendingDelete pendingSwitch pendingOoc reviewRetry reviewRetryChanged reviewRetryReroll reviewRetryInsert reviewRetryAppend reviewRetryKept reviewRetryAmbiguous reviewRetryBranch citationThreadCross citationThreadMixed citationThreadShape citationThreadFixed citationThreadNegation citationThreadOther citationThreadSwitch citationOther citationReplay citationSwitch citationCorrect driftRef driftReroll driftAmbiguous driftMemory driftKept driftHistory driftHistoryReplay driftDuring").split(" "))await check(b,mode)}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});

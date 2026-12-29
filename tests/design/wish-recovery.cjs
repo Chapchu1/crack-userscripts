@@ -433,6 +433,24 @@ async function check(b){
       await cycle(d,'retry');
       check(t.calls[1].citation_matches?.map(h=>h.source_turn_key+'/'+h.role).join()==='t4/USER,t4/ASSISTANT'&&
         t.published?.room.unified.reviewRulings?.[0]?.source==='t4','other turns cannot crowd out named speaker context');
+      for(const named of [false,true]){
+        const repeated=relationIssue('잠시  기다렸다.');
+        d=resumeCitation([repeated,repeated],true);
+        const rows=d.packets[0].obs;
+        rows[3].userText='새 대화';
+        if(!named)rows[3].assistantText='다른 답변';
+        for(const row of rows.slice(0,2))row.assistantText='다른 턴의 원문 '+duplicate;
+        let failure;
+        try{await cycle(d,'retry');}catch(e){failure=e;}
+        check(failure?.code==='WISH_REVIEW_PROVIDER_OUTPUT'&&t.calls.length===2&&!t.published,'never publish an ambiguous normalized quote '+named);
+        const row=t.WLOG.fail('기억·인물 통합 정리',failure,{outcome:'not-applied'}),info=t.WLOG.describe(row);
+        check(info.cause.includes(named?'지정한 턴과 다른 턴':'다른 턴에만')&&
+          !/잠시 기다렸다|현관|다른 턴의 원문/.test(JSON.stringify([row,info,t.calls[1].prior_decision])),
+          'diagnose collisions across turns without exposing text '+named);
+        const matches=t.calls[1].citation_matches||[];
+        check(matches.length===Number(named)&&matches.every(m=>m.source_turn_key==='t4'&&m.role==='ASSISTANT'),
+          'never suggest a speaker from another turn '+named);
+      }
       for(const firstDuplicate of [true,false]){
         const cutoff=Object.assign(Error('출력 한도'),{code:'AI_OUTPUT_LIMIT',diagnostic:{finishReason:'MAX_TOKENS'}});
         const pair=[relationIssue(duplicate),cutoff];

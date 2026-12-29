@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.159
+// @version      0.5.160
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.160 · 여러 턴에 걸친 중복 인용과 재검토 중 바뀐 오류의 원문 복구 */
 /* 0.5.159 · 중복 인용 재개 시 화자·문맥 대조와 원문 소묶음 복구 */
 /* 0.5.158 · 확인할 수 없는 항목의 반복 검토 방지와 원문 복구 진행 표시 */
 /* 0.5.157 · 인물 전용 검토 범위와 인용 오류 재개 */
@@ -883,7 +884,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.159'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.160'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50539,7 +50540,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.159-suite';
+  const SCRIPT_VERSION = '0.5.160-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -60340,7 +60341,7 @@ function afterConfirmed(list,cursor,unconfirmed=[]) {
       const {receipt,group}=reviewed;
       assertBasis(cog,frame);
       if(reviewed.duplicate){
-        // Two ambiguous results are not a receipt. Only the archived copy
+        // A rejected output and unresolved duplicate are not a receipt. Only the archived copy
         // carries this hold, after the live source and revision checks.
         const issue={kind:'uncertain',ref:'',message:reviewed.duplicate.citationHint,unlocated:true};
         const held={...d,reviewHold:reviewLocationRecord(d,reviewSignature,group,[issue],true)};
@@ -62300,7 +62301,9 @@ JSON만 출력한다. 출력 필드는 응답 스키마만 따른다.`;
             before:Array.from(message.text.slice(Math.max(0,start-50),start)).slice(-24).join(''),
             after:Array.from(message.text.slice(end,end+50)).slice(0,24).join('')};
         });
-        return {reason:multiple,matches};
+        const reason=!named?multiple:!matches.length?'인용문이 다른 턴에만 여러 곳 있습니다. 지정한 턴에서는 찾지 못했습니다.':
+          matches.length===1?'인용문이 지정한 턴과 다른 턴에 걸쳐 여러 곳에 있습니다.':'인용문이 지정한 턴 안에서 여러 곳에 있습니다.';
+        return {reason,matches};
       }
       match={message,at};
     }
@@ -63182,23 +63185,24 @@ JSON만 출력한다. 허용한 스키마 밖의 필드를 만들지 않는다.`
   }
   async function reviewDraftBatch(room,cog,packs,packets,index,threadContext=[],historyContext=null,beforeRetry=null,maxPackets=null,priorDecision=null,reuse=null){
     let group=groupDraftReviewPackets(packets,index,Number.isSafeInteger(maxPackets)&&maxPackets>0?maxPackets:Infinity);
-    let outputLimited=false,reviewOutputRetried=false,duplicateGroup=null,failedReviews=0;
+    let outputLimited=false,retriedGroup=null,failedReviews=0;
     while(true){
       const span=group.count===1?String(index+1):String(index+1)+'–'+String(index+group.count);
       unifiedStage=(priorDecision?.locate_issues?'기억 위치 다시 확인 · ':'최종 기억 검증 · ')+'원문 묶음 '+span+'/'+packets.length;renderModalIfIdle();
       try{return {group,receipt:await reviewDraftPacket(room,cog,packs,group.packet,index,packets.length,group.packets,threadContext,historyContext,priorDecision,reuse),recoveredPacketLimit:outputLimited?group.count:undefined};}
       catch(error){
         if(priorDecision?.locate_issues)throw error;
-        if(error?.duplicateCitation&&duplicateGroup===group)return {group,duplicate:error};
+        // The second review must cover the identical group. Its duplicate is
+        // still unresolved even if the first output failed a different check.
+        if(error?.duplicateCitation&&retriedGroup===group)return {group,duplicate:error};
         // A split after an incomplete output also consumes a review. A
         // rejected input size can shrink before a provider is dispatched.
         if(reuse?.citationRetry&&error?.code!=='WISH_REQUEST_SIZE'&&++failedReviews>=2){
           error.noAutoRetry=true;
           throw error;
         }
-        if(error?.code==='WISH_REVIEW_PROVIDER_OUTPUT'&&!reviewOutputRetried){
-          if(error.duplicateCitation)duplicateGroup=group;
-          beforeRetry?.();reviewOutputRetried=true;
+        if(error?.code==='WISH_REVIEW_PROVIDER_OUTPUT'&&!retriedGroup){
+          beforeRetry?.();retriedGroup=group;
           priorDecision={...priorDecision,retry_review_output:true,...(error.citationHint?{citation_error:error.citationHint}:{})};continue;
         }
         if((error?.code==='WISH_REQUEST_SIZE'||error?.bridgeResize==='incomplete')&&group.count>1){
@@ -63313,7 +63317,7 @@ issue에는 kind/ref/message/source_turn_key/source_quote와 아래 스키마의
 [서사 고리 진행·유지 판단 재검증]
 thread_review_context는 전체 허용 기억 원문을 대조한 교정 단계의 판단이며 자동 통과 근거가 아니다. reason과 evidence, detail의 전후를 final_candidate 및 원문과 독립적으로 대조한다. evidence는 프로그램이 해당 대화 키·역할·원문 일치를 확인한 인용이며, 다른 묶음의 키이면 그 묶음에서 따로 검토할 근거다. 이번 scope 밖에서 새 사실을 추론하지 않는다. 일부 이행 뒤 남은 핵심 조건·일정·결과가 있으면 open이 맞다. 과거 진행 경위를 보존한 문장이 있다는 이유만으로 전체 종료를 요구하지 않는다. 실제로 모든 조건이 끝났거나 진행 교정이 남은 의무를 누락·왜곡했다면 계속 blocked로 판정한다.
 `;
-    if(reuse?.citationRetry)guide+='\n[인용 재검토] 같은 턴의 USER와 ASSISTANT를 구별하고, 반복된 문장 앞뒤의 고유한 원문까지 연속 인용한다. citation_matches는 위치 단서일 뿐이다. 원문에서 한 곳으로 확인되지 않으면 추측하지 않는다.\n';
+    if(reuse?.citationRetry)guide+='\n[인용 재검토] 지정 턴의 USER와 ASSISTANT를 구별한다. 다른 턴에도 나오는 문장은 앞뒤 고유한 구절까지 공백과 따옴표를 원문 그대로 인용한다. citation_matches는 위치 단서일 뿐이며 불명확하면 추측하지 않는다.\n';
     if(packet.observe&&oOn('relationships'))guide+='\n관계의 주체·대상이나 승패가 반대라면 kind=relationship, ref=해당 relationships.id 그대로, source_turn_key와 source_quote=scope.observe의 정확한 근거를 쓴다. relationship_field에 현재 관계는 current, 전환 이력은 trajectory라고 쓰고 두 곳이 다 틀리면 지적을 나눈다. 다른 영역은 relationship_field에 빈 문자열을 쓴다.\n';
     if(rejectionChecks.length)guide+=`
 [관계 제안 철회 독립 검증 — 모든 ID에 필수]
@@ -63440,10 +63444,10 @@ rejected_relationship_proposals는 앞 AI가 원문에 새 PC 관계 변화가 �
         const proof=recoverReviewCitation(issue,[...source.values()],lane||[...source.keys()],!!hints);
         if(proof.reason){
           const error=citationError(proof.reason);
-          // Context stays off the logged error. A collision elsewhere
-          // cannot by itself trigger a replay of the named turn.
+          // The matcher already found multiple hits in scope. Even one
+          // local hit ties that collision to the named turn. Zero does not.
           if(proof.matches?.length){
-            error.duplicateCitation=proof.matches.length===2;
+            error.duplicateCitation=true;
             hints.packet=packet;
             hints.matches=proof.matches;
           }
