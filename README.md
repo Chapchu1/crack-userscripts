@@ -9,7 +9,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
 | Crack Mobile Utility · 모바일 유틸 | 4.18.47 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
-| Wish RP Suite · 위시 RP 매니저 | 0.5.163 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
+| Wish RP Suite · 위시 RP 매니저 | 0.5.164 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
 | Crack Profile Box (크랙 프로필 박스) | 1.2.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-profile-box.user.js) |
@@ -17,6 +17,13 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 30일 위시 RP 0.5.164
+
+- **AI·자동화 → 기록·지침 → 저장 기록 원문 대조**에서 **대조 범위 확인**을 누르면 이 방의 확정 메시지 수와 1차 요청 수가 표시됩니다. 시작에 동의하면 연결한 API로 확정 대화와 자동 기록을 보내 검사합니다. 긴 대화는 여러 구간으로 나뉘고 후보가 있을 때는 재검증 비용이 추가됩니다. 외부 AI 복붙 모드는 이 기능을 지원하지 않습니다.
+- 추측·전언을 사실로 단정했거나 본인의 다짐·제삼자의 조언을 상대의 요구로 옮긴 부분을 찾습니다. 현재상태, 날짜로그, 관계와 감정선, 서사 고리, 연표, 활성 인지 본문, 자동 카드와 이 방의 활성 자동 자료에서 조건에 맞는 문장만 대조합니다. 제목, 직접 인용, 인물별 지식 범위, 수동·고정·보호 항목은 그대로 둡니다. 직접 수정해 자동 저장본과 달라진 현재상태·날짜로그는 해당 칸 전체를 제외합니다.
+- 근거가 된 발언과 작성 역할을 대조하고 다른 구간에 반대 근거가 있는지 다시 검사합니다. AI의 오판이나 누락은 가능하므로 **최근 교정 내역**에서 수정 전후와 근거를 확인하세요. **최근 교정 되돌리기**는 이 방에서 마지막으로 저장한 교정 한 번을 복구합니다. 교정한 항목이 이후 바뀌면 덮어쓰지 않습니다.
+- **공통 추출 규칙**은 스크립트에 포함된 최신 기본문을 자동 적용합니다. 기존 0.5.162·0.5.163 기본문과 배포한 통합문은 중복을 덜어 내고 개인 추가문을 이어 붙입니다. 이전에 저장한 원문은 지침 편집 화면에서 확인할 수 있습니다. 다른 지침은 그대로 유지합니다.
 
 ## 2026년 12월 30일 위시 RP 0.5.163
 
