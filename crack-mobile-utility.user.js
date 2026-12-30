@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.45
+// @version      4.18.46
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.45' || page.__CMU_41845_BOOT_PENDING__) return;
-    page.__CMU_41845_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.46' || page.__CMU_41846_BOOT_PENDING__) return;
+    page.__CMU_41846_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.45';
+    const VERSION = '4.18.46';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -24708,6 +24708,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     const CMU_COVER = (() => {
         const selector = '[data-cqa-controls]';
         const tracked = new Set(), nearby = new Set();
+        let stripBox = null, stripParent = null;
         let box = null, frame = 0, active = false, io = null, resize = null, rescan = false;
         let floor = null, port = null, extra = 0, groupsDirty = true, lastFit = null;
         let tail = null, stack = null, overrun = 0, measuredMax = -1, tailResize = null, tailDirty = false;
@@ -25332,6 +25333,17 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function measure() {
             frame = 0;
             if (!active) return;
+            // A fixed strip can lose its place without a resize. Reuse the
+            // mount watcher only on the active composer and its moving footer.
+            const fixed = rsTrackedPopup?.isConnected && rsTrackedPopup.hasAttribute('data-cmu-rs-portal') ? rsInlineHost : null;
+            const parent = fixed?.parentElement || null;
+            if (fixed !== stripBox || parent !== stripParent) {
+                stripBox = fixed; stripParent = parent;
+                mounts.disconnect();
+                mounts.observe(document.body, { subtree: true, childList: true });
+                for (let el = fixed; el && !el.matches('main,[role=main],body'); el = el.parentElement)
+                    mounts.observe(el, { attributeFilter: ['class', 'style'] });
+            }
             const changed = rescan || !box?.isConnected || tailDirty;
             if (rescan || !box?.isConnected) {
                 rescan = false;
@@ -25383,6 +25395,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const mounts = new MutationObserver(records => {
             let dirty = false;
             for (const record of records) {
+                if (record.type === 'attributes') {
+                    scheduleRsPlacement();
+                    continue;
+                }
                 for (const node of record.addedNodes) {
                     if (node.nodeType !== 1) continue;
                     if (node.matches(selector) || node.querySelector(selector)) scan(node);
@@ -25414,6 +25430,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function reset() {
             clearFloor();
             active = false; mounts.disconnect(); io?.disconnect(); resize?.disconnect();
+            stripBox = stripParent = null;
             cancelAnimationFrame(frame); frame = 0;
             tracked.forEach(forget); box = null; rescan = false;
         }
@@ -25452,8 +25469,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         for (const type of ['input','focusin','focusout'])
             cmuListen(document, type, schedule, { capture: true, passive: true });
         cmuListen(document, 'transitionend', event => {
-            if (box && event.target?.contains?.(box)) refreshTail();
-            else schedule();
+            if (box && event.target?.contains?.(box)) {
+                refreshTail();
+                scheduleRsPlacement();
+            } else schedule();
         }, { capture: true, passive: true });
         return { sync, reset, schedule, endFor, messageEnd, toolbarGap, queueTail, refreshTail, status: () => lastFit };
     })();
@@ -30934,6 +30953,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     // Measure the visible input box, including the rounded-2xl story form.
     // Never unclip the scroll container itself or change the chat's padding.
     let rsInlineHost=null,rsTrackedPopup=null,rsMeasureFrame=0;
+    const rsTransitions=new Set();
     const rsResize=typeof ResizeObserver==='function'?new ResizeObserver(scheduleRsPlacement):null;
     function cmuRsBox(){
         const editor=findRsComposerElement();
@@ -30942,18 +30962,34 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         if(!box || box===editor||box.clientWidth<140)box=findComposerShell(editor)||editor.parentElement;
         const parent=box?.parentElement?.closest('[data-sgb-input-box],[data-cmu-theme-input-box],[class*="rounded"][class*="border"]');
         if(parent&&parent.querySelector('button,[role=button]')&&parent.clientHeight<innerHeight*.8&&!parent.querySelector('[data-message-group-id]'))box=parent;
+        // The toolbar and Wish heart can start above an inner editor.
+        // Use their shared outer shell for the strip and transcript clearance.
+        const shell=box?.closest('[data-cmu-heart-host]');
+        if(shell&&shell.clientWidth>=140)box=shell;
         return box instanceof HTMLElement && !box.matches('main,body,html,[role=main]') && !box.querySelector('[data-message-group-id]') ? box : null;
     }
     function clearRsInlineHost(){
         if(rsMeasureFrame)cancelAnimationFrame(rsMeasureFrame);
         rsMeasureFrame=0;rsResize?.disconnect();
+        rsTransitions.clear();
         rsInlineHost?.classList.remove('igx-inline-overlay-host','igx-inline-overlay-pad');
         rsInlineHost=null;rsTrackedPopup=null;
     }
+    // Style changes only fire once for a CSS slide. Draw the fixed strip
+    // with that transition until it finishes or is cancelled.
+    cmuListen(document,'transitionstart',event=>{
+        if(!rsTrackedPopup?.hasAttribute('data-cmu-rs-portal')||!event.target?.contains?.(rsInlineHost))return;
+        if(!['transform','translate','top','bottom'].includes(event.propertyName))return;
+        const slide=event.target.getAnimations?.().find(a=>a.transitionProperty===event.propertyName);
+        if(slide){rsTransitions.add(slide);scheduleRsPlacement();}
+    },true);
     function scheduleRsPlacement(){
         if(!rsMeasureFrame&&rsInlineHost&&rsTrackedPopup)rsMeasureFrame=requestAnimationFrame(()=>{
             rsMeasureFrame=0;
-            if(rsTrackedPopup?.isConnected&&shouldRun())placeCmuRsLine();
+            if(!rsTrackedPopup?.isConnected||!shouldRun())return;
+            placeCmuRsLine();
+            for(const slide of rsTransitions)if(slide.playState!=='running')rsTransitions.delete(slide);
+            if(rsTransitions.size)scheduleRsPlacement();
         });
     }
     function placeCmuRsLine(){
@@ -43949,7 +43985,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41845_BOOT_PENDING__;
+        delete page.__CMU_41846_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
