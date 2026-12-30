@@ -12,6 +12,8 @@ node tests/design/wish-notices.cjs
 node tests/design/wish-recovery.cjs
 node tests/design/wish-held-source.cjs
 node tests/design/wish-relationship-guides.cjs
+node tests/design/mobile-wish-layout.cjs
+node tests/design/mobile-shortcut.cjs
 node tests/design/mobile-inline.cjs
 node tests/design/mobile-blocks.cjs
 node tests/design/mobile-stats.cjs
@@ -84,6 +86,8 @@ Chromium을 이미 설치했다면 환경 변수 `AD_CHROME`에 실행 파일의
 
 ## 모바일 읽기와 기억 선택
 
+- `mobile-shortcut.cjs`는 대화 70개와 단축어 100개에서 한글 조합, 결과 없음, 목록 닫기, 재진입과 편집을 확인하고 편집 전 복제와 관련 없는 창 탐색을 셉니다.
+- `mobile-wish-layout.cjs`는 두 합본을 함께 켜고 AI·자동화에서 인물로 옮겼을 때 인물 14명과 인지 정보 42건이 줄어들거나 잘리는지 확인합니다.
 - `mobile-inline.cjs`는 높이만 있는 아이콘, 글 사이 아이콘, 여러 겹으로 감싼 본문 그림의 배율과 가로 넘침을 확인한다.
 - `mobile-blocks.cjs`는 완성된 답변의 개별 접기와 펼치기, 복사, 재생성 시 텍스트만 바뀌는 경우의 표시와 추가 조회, 뒤늦게 바뀐 작성자와 생성 표시, 방 이동을 확인한다. 스토리방과 캐릭터방에서 INFO 접기·펼치기 뒤 새 답변 완료, 다른 카드 다시 그리기, 헤더 텍스트 교체, 새로고침, 다른 방과 재입장까지 비교한다.
 - `mobile-stats.cjs`는 기존 기록에서 유료 답변 비용과 모델별 횟수를 구분하고 방을 바꾸거나 분기 전후 답변을 수정해 확인한다.

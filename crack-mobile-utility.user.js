@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.46
+// @version      4.18.47
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.46' || page.__CMU_41846_BOOT_PENDING__) return;
-    page.__CMU_41846_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.47' || page.__CMU_41847_BOOT_PENDING__) return;
+    page.__CMU_41847_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.46';
+    const VERSION = '4.18.47';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -13545,7 +13545,7 @@ function cmuMain() {
         `);
     }
     function cmuMemoryDialogKind(dialog) {
-        if (!dialog || dialog.id === ID.panel || dialog.closest('#cmu-message-select-copy, #rpcm-overlay, #csp-v35-root')) return '';
+        if (!dialog || dialog.id === ID.panel || dialog.closest('#cmu-message-select-copy, #wish-rp-root, #rpcm-overlay, #csp-v35-root')) return '';
         const labels = [dialog.getAttribute('aria-label')];
         for (const id of (dialog.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)) labels.push(document.getElementById(id)?.textContent);
         for (const node of dialog.querySelectorAll('h1,h2,h3,[role="heading"],[role="tab"],label,span,p,button')) {
@@ -29817,8 +29817,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return true;
         return !!(node.matches?.(CMU_ROUTER_COMPOSER_SELECTOR) || node.querySelector?.(CMU_ROUTER_COMPOSER_SELECTOR));
     }
+    function cmuPopupContext(node) {
+        // The shortcut editor observes its own search results. A nested native
+        // menu or confirmation still belongs to the general popup handler.
+        const popup = node?.closest(CMU_ROUTER_POPUP_SELECTOR + ', [data-cmu-sce-root]');
+        if (!popup || popup.hasAttribute('data-cmu-sce-root')) return false;
+        return !popup.matches('[role="listbox"]') || !popup.closest('[data-cmu-sce-root]');
+    }
     function cmuNodeTouchesPopup(node) {
-        return node instanceof Element && !!(node.matches?.(CMU_ROUTER_POPUP_SELECTOR) || node.closest?.(CMU_ROUTER_POPUP_SELECTOR) || node.querySelector?.(CMU_ROUTER_POPUP_SELECTOR));
+        return node instanceof Element && !!(node.matches(CMU_ROUTER_POPUP_SELECTOR) || cmuPopupContext(node) || node.querySelector(CMU_ROUTER_POPUP_SELECTOR));
     }
     function cmuIsNativeProfileDialog(dialog) {
         if (!settings.profileManager || !(dialog instanceof Element) || dialog.closest('.ctm-ui-root')) return false;
@@ -30268,7 +30275,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                     continue;
                 if (mutation.removedNodes.length && target?.closest?.('[data-cmu-chat-jump]'))
                     cmuComposerTools.updateJump(target);
-                if (target?.closest(CMU_ROUTER_POPUP_SELECTOR)) {
+                if (cmuPopupContext(target)) {
                     CMU_DOM_ROUTER.popupDirty = true; dirty = true;
                 }
                 const group = target?.closest('[data-message-group-id]');
@@ -31467,7 +31474,11 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         function popupLabels(root, captions) {
             const accepted = new Set(captions.map(compact));
             return [...root.querySelectorAll('button,[role="tab"],[role="button"],a,span,p,div,label,strong,b')]
-                .filter(el => !own(el) && !el.closest(EXCLUDE) && el.textContent.length < 200 && accepted.has(labelText(el)))
+                .filter(el => {
+                    const text = el.textContent;
+                    return text.length < 200 && captions.some(c => text.includes(c[0])) &&
+                        !own(el) && !el.closest(EXCLUDE) && accepted.has(labelText(el));
+                })
                 .filter(el => ![...el.children].some(child => accepted.has(labelText(child))))
                 .map(el => {
                     const control = actionable(el);
@@ -31492,9 +31503,21 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return { root, add, footer: add?.parentElement || null };
         }
         function findRoot() {
-            const tabs = [...new Set(popupLabels(document, ['내 단축어']))].filter(visible);
-            for (const tab of tabs) {
-                let node = tab.parentElement;
+            // Skip entire message trees before reading text. Tab labels can be
+            // split across spans, so start at the first word and check its parents.
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node => {
+                if (node.nodeType === Node.TEXT_NODE)
+                    return node.nodeValue.includes('내') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+                return node.matches(EXCLUDE + ', ' + OWN + ',script,style,svg') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+            });
+            while (walker.nextNode()) {
+                let tab = walker.currentNode.parentElement;
+                while (tab && !tab.matches('body,html,main') && tab.textContent.length < 200 && labelText(tab) !== '내단축어')
+                    tab = tab.parentElement;
+                if (!tab || tab.matches('body,html,main') || tab.textContent.length >= 200) continue;
+                const control = actionable(tab);
+                if (!visible(control)) continue;
+                let node = control.parentElement;
                 for (let level = 0; node && level < 20; level++, node = node.parentElement) {
                     if (node.matches('body, html, main') || node.closest(EXCLUDE)) break;
                     if (!visible(node)) continue;
@@ -31777,13 +31800,22 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             const tabs = popupLabels(S.root, TABS);
             const candidate = el => visible(el) && el !== S.root && !own(el) && !el.contains(S.footer) &&
                 !tabs.some(tab => el.contains(tab));
-            const entries = readRows();
-            for (let el = entries[0]?.row?.parentElement; el && el !== S.root; el = el.parentElement) {
+            // Layout needs a scroll box, not the per-command ownership and
+            // duplicate checks performed by readRows when editing.
+            const parent = S.root.querySelector('[data-shortcut-id],[data-command-id],[role="option"],li')?.parentElement;
+            for (let el = parent; el && el !== S.root; el = el.parentElement) {
                 if (candidate(el) && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) return el;
             }
-            return [...S.root.querySelectorAll('div,ul,[role="listbox"]')].find(el => candidate(el) &&
-                /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) ||
-                (entries[0]?.row?.parentElement && candidate(entries[0].row.parentElement) ? entries[0].row.parentElement : null);
+            let fallback = parent && candidate(parent) ? parent : null;
+            for (const el of S.root.querySelectorAll('div,ul,[role="listbox"]')) {
+                if (!candidate(el)) continue;
+                if (/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) return el;
+                // Plain div lists can have neither a role nor their own overflow yet.
+                if (!fallback && el.children.length > 1 &&
+                    [el.children[0], el.children[1]].every(row => /^[/／]/.test(norm(row.textContent))))
+                    fallback = el;
+            }
+            return fallback;
         }
         function queueFit() {
             if (allowed() && !L.frame) L.frame = requestAnimationFrame(fitPopup);
@@ -43985,7 +44017,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41846_BOOT_PENDING__;
+        delete page.__CMU_41847_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
