@@ -59,6 +59,7 @@ node tests/design/wish-presets.cjs
 node tests/design/wish-reference.cjs
 node tests/design/wish-layers.cjs
 node tests/design/wish-interface.cjs
+node tests/design/wish-actor.cjs
 node tests/design/wish-network.cjs
 node tests/design/wish-shelf.cjs
 node tests/design/wish-cap.cjs
@@ -156,12 +157,13 @@ AD_RESULT="$base/after.json" node tests/design/matrix.cjs
 - `behavior.cjs`는 편집 초안, 스토리 전환, 출석 표시, 색상·슬라이더 입력, 두 배경의 실행 순서, 저장 한도, 복원과 수동 재시도 시각 등을 확인한다.
 - `review.cjs`는 배포 코드에서 가져온 검수 함수에 모의 저장소, 시계, 서버를 연결한다. 실제 메시지를 수정하지 않고 교정 전후의 오류와 중복 전송 여부를 검사한다.
 
-위시 RP 화면 회귀 검사는 네 가지다.
+위시 RP 화면 회귀 검사는 다섯 가지다.
 
 - `wish-presets.cjs`는 지침·캐릭터 프리셋의 기존 저장본, 현재 방에서 불러오기, 저장만 하기, 방 적용 확인과 취소, 방 전환을 검사한다.
 - `wish-reference.cjs`는 실제 브라우저의 모의 방에서 물품 카드 저장·검색·종류 변경·방 재방문 결과를 IndexedDB와 대조한다.
 - `wish-layers.cjs`는 빠른 메뉴, 교정·검토창, 자료·요약 편집창을 겹쳐 열고 키보드와 터치로 닫은 뒤 초점과 입력을 확인한다.
-- `wish-interface.cjs`는 320·390·430·768px의 메인 메뉴, 15개 상세 도구, 뒤로 가기와 스크롤을 검사한다. 캐릭터방에는 모바일 유틸도 함께 띄운다.
+- `wish-actor.cjs`는 인물 14명과 정보 42개를 넣고 인물별 편집, 개명과 별칭 중복, 초안 보존, 원본 저장과 취소, 방 전환을 확인한다.
+- `wish-interface.cjs`는 320·390·430·768px의 메인 메뉴, 15개 상세 도구, 수동 인물 기록과 지침 편집, 방·분기별 초안, 뒤로 가기와 스크롤을 검사한다. 캐릭터방에는 모바일 유틸도 함께 띄운다.
 
 [전체 실측 결과](../../docs/design/matrix.md)
 

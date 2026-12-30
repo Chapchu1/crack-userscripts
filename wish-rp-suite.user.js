@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.161
+// @version      0.5.162
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,7 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
-/* 0.5.161 · 프리셋 편집, 카드 목록과 상세 도구 통합 */
+/* 0.5.162 · 인물별 인지·관계·호칭 편집과 수동 기록 정리 */
 /* 0.5.160 · 여러 턴에 걸친 중복 인용과 재검토 중 바뀐 오류의 원문 복구 */
 /* 0.5.159 · 중복 인용 재개 시 화자·문맥 대조와 원문 소묶음 복구 */
 /* 0.5.158 · 확인할 수 없는 항목의 반복 검토 방지와 원문 복구 진행 표시 */
@@ -885,7 +885,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.161'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.162'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -13749,6 +13749,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     lastSaveError: '',
     carrierSyncStatuses: new Map(),
     timelineMonthOpenByRoom: new Map(),
+    personImportByRoom: new Map(),
     personReturnSource: null,
     personCorePane: 'relationship',
     personCoreSelectedActor: '',
@@ -14120,7 +14121,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     const load = () => { spec=commonGuideEditorSpec(room, kind, variant); savedValue=spec.value(); textarea.value=savedValue; refresh(); };
     const close = () => {
       if (textarea.value !== savedValue && !confirm('저장하지 않은 지침 변경사항을 버리고 닫을까요?')) return;
-      backdrop.remove();
+      backdrop.remove();restoreFocus();
     };
     const onKeydown = event => { if (event.key === 'Escape') { event.preventDefault(); close(); } };
     load();
@@ -14148,7 +14149,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
         saveButton.disabled=true;
         try {
           await spec.save(textarea.value); savedValue=textarea.value; refresh(); notify(`${spec.title}을 저장했습니다.`, 'success', 3200);
-          backdrop.remove(); renderModalIfOpen();
+          backdrop.remove(); restoreFocus(); renderModalIfOpen();
         } catch (error) {
           saveButton.disabled=false;
           notify(`지침 저장에 실패했습니다: ${error?.message || error}`, 'error', 5200);
@@ -14156,7 +14157,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       }
     });
     backdrop.addEventListener('keydown', onKeydown);
-    setTimeout(()=>textarea.focus(), 0);
+    const restoreFocus=focusWorkDialog(backdrop,room,textarea);
   }
 
   function loadUiPrefs() {
@@ -18261,6 +18262,7 @@ ${dialogueText}`;
     backdrop.innerHTML = `<div class="rpcm-utility-dialog" role="${inline ? 'region' : 'dialog'}" aria-modal="${inline ? 'false' : 'true'}" aria-label="AI 어시스턴트"><header><div><h2>AI 어시스턴트</h2><p>저장 기억과 RP 원문으로 사실 검색·해석·감상·전개 상담을 합니다. 답변만으로 기억을 바꾸지 않습니다.</p><small class="rpcm-assistant-active-title" data-assistant-active-title></small></div><details class="rpcm-assistant-sessions"><summary title="대화 기록" aria-label="대화 기록과 세션 관리">⋯</summary><div class="rpcm-assistant-sessions-panel"><div class="rpcm-assistant-sessions-head"><strong>대화 기록</strong><button type="button" data-assistant-act="new">＋ 새 대화</button></div><div class="rpcm-assistant-sessions-list" data-assistant-sessions-list></div><small>이 방의 최근 대화 최대 30개 · 대화당 최근 80개 메시지 보존</small><div class="rpcm-assistant-sessions-foot"><button type="button" data-assistant-act="delete-current">현재 대화 삭제</button><button type="button" data-assistant-act="advanced">고급 도구</button></div></div></details><button type="button" data-assistant-act="close" aria-label="닫기" data-rpcm-close="icon">✕</button></header><div class="rpcm-assistant-controls"><label>모드<select data-assistant-mode><option value="auto">자동</option><option value="search">자료 검색</option><option value="fandom">덕질메이트</option><option value="interpret">해석</option><option value="development">전개 상담</option></select></label><label>자료 범위<select data-assistant-scope><option value="auto">자동</option><option value="memory">현재 기억만</option><option value="recent20">최근 RP 20턴</option><option value="recent50">최근 RP 50턴</option><option value="recent100">최근 RP 100턴</option><option value="related">관련 원문 검색</option><option value="full">전체 RP 정독</option></select></label></div><div class="rpcm-assistant-context" data-assistant-context hidden></div><main class="rpcm-assistant-thread" data-assistant-thread aria-live="polite"></main><footer class="rpcm-assistant-compose"><textarea data-assistant-query rows="2" placeholder="기억에 관해 궁금한 내용을 입력하세요…"></textarea><button type="button" class="primary" data-assistant-act="send">보내기</button></footer></div>`;
     (options.inlineHost || document.body).appendChild(backdrop);
     const q = sel => backdrop.querySelector(sel), thread=q('[data-assistant-thread]'), input=q('[data-assistant-query]'), send=q('[data-assistant-act="send"]');
+    const restoreFocus=inline?null:focusWorkDialog(backdrop,room,input);
     let busy=false, last=null, statusChanged=false;
     const proposalsByBubble=new WeakMap();
     const syncContext=()=>{const chip=q('[data-assistant-context]');chip.hidden=!contextRef;chip.innerHTML=contextRef?`<span>대상: ${esc(contextTitle())}</span><button type="button" data-assistant-act="unfix" aria-label="대상 고정 해제">×</button>`:'';};
@@ -18286,7 +18288,7 @@ ${dialogueText}`;
       session=memoryAssistantActiveSession(room,true);
       try{await saveSessionSelection();}catch(error){room.utilityConversations=before;room.utilityConsultHistory=oldLegacy;room.utilityActiveConversationId=oldActive;session=memoryAssistantActiveSession(room,true);showHistory();notify(`대화 삭제 실패: ${error.message}`,'error');}
     };
-    const close=()=>{backdrop.dispatchEvent(new Event('rpcm-assistant-close'));backdrop.remove();if(statusChanged && state.currentRoom===room && !inline)renderModalIfOpen();};
+    const close=()=>{backdrop.dispatchEvent(new Event('rpcm-assistant-close'));backdrop.remove();restoreFocus?.();if(statusChanged && state.currentRoom===room && !inline)renderModalIfOpen();};
     const sourceCache=new Map();
     const assistantRunConversation=async(question,forcedTool='',forcedRef='',relatedShortcut=false)=>{
       if(busy)return;
@@ -18501,7 +18503,7 @@ ${dialogueText}`;
       const task=event.target.closest('[data-utility-task]');if(task){close();const overlay=state.modal;if(overlay){showWorkView(overlay,'update',false);overlay.querySelector(`[data-update-task="${task.dataset.utilityTask}"]`)?.scrollIntoView({block:'center'});}return;}
       if(event.target.closest('[data-utility-maintenance]')){close();openMaintenanceDialog(room);}
     });
-    if (!inline || !state.modalOpening) { try { input.focus({preventScroll:true}); } catch (_) { input.focus(); } }
+    if (inline && !state.modalOpening) { try { input.focus({preventScroll:true}); } catch (_) { input.focus(); } }
     if(options.autoRun && (contextRef || ['conflict','duplicate','update','diet','loreStructure'].includes(options.tool)))run(options.query||`${contextTitle()||'저장된 기억'} ${UTILITY_TOOLS[options.tool]||'관련 자료'}를 확인해줘`,options.tool||'',contextRef);
   }
 
@@ -19962,7 +19964,7 @@ ${dialogueText}`;
     return text&&!/[\n\r.!?。！？;:]/.test(text)&&text.split(/\s+/).length<=3&&Array.from(text).length<=18?text:'';
   }
   function personReaderTabs(pane,reviewCount){
-    return `<nav class="rpcm-person-reader-tabs" aria-label="인물 상세 종류"><div role="tablist">${[['relationship','관계'],['knowledge','인지'],['speech','호칭']].map(([key,label])=>`<button type="button" role="tab" aria-selected="${pane===key}" data-person-core-tab="${key}">${label}</button>`).join('')}</div><button type="button" data-person-core-tab="review" aria-pressed="${pane==='review'}">이전 검토 ${reviewCount}</button></nav>`;
+    return `<nav class="rpcm-person-reader-tabs" aria-label="인물 상세 종류"><div role="tablist">${[['relationship','관계'],['knowledge','인지'],['speech','호칭']].map(([key,label])=>`<button type="button" role="tab" aria-selected="${pane===key}" data-person-core-tab="${key}">${label}</button>`).join('')}</div><button type="button" data-person-core-tab="review" aria-pressed="${pane==='review'}">검토 ${reviewCount}</button></nav>`;
   }
   function renderPersonProfileOverview(room,overlay,selected,pane='relationship'){
     const host=overlay.querySelector('#rpcm-person-profiles');if(!host)return;
@@ -20625,12 +20627,14 @@ ${dialogueText}`;
     const relationPanel = record => `<section class="m3-panel" data-key="rel-${esc(record.id)}" data-new-person-id="${esc(record.id)}" style="--cc:var(--m3-accent)"><div class="m3-row"><b class="m3-grow">${esc(record.person)} → ${esc(record.target)}</b>${record.inject ? badge('주입 포함') : badge('보관만')}</div>${record.official ? `<p><b>공식 관계</b><br>${esc(record.official)}</p>` : ''}${record.stance ? `<p><b>현재 의미·태도</b><br>${esc(record.stance)}</p>` : ''}${record.conflict ? `<p><b>남은 쟁점</b><br>${esc(record.conflict)}</p>` : '<p class="m3-muted">기록된 남은 쟁점 없음</p>'}${record.trajectory ? `<details class="m3-fold2 rpcm-profile-trajectory"><summary>핵심 전환 · ${String(record.trajectory).length}자 ${personCoreIcon('chev')}</summary><div class="m3-fb">${esc(record.trajectory)}</div></details>` : ''}${record.evidence ? `<details class="m3-fold2"><summary>최근 대표 근거 ${personCoreIcon('chev')}</summary><div class="m3-fb">${esc(record.evidence)}</div></details>` : ''}<div class="m3-row m3-card-actions">${personCoreButton('편집','editRelationship',record.id)}</div></section>`;
     const reviewPanel = row => `<section class="m3-panel" data-key="rv-${esc(row.id)}" style="--cc:var(--m3-accent)"><div class="m3-row">${badge(row.kind === 'knowledge' ? '인지' : row.kind === 'speech' ? '호칭·말투' : '관계·감정선')}<b class="m3-grow">${esc(row.title)}</b></div>${row.evidence ? `<blockquote class="m3-quote">${esc(row.evidence)}</blockquote>` : ''}${row.at ? `<p class="m3-muted">마지막 기록 · ${esc(row.at)}</p>` : ''}<div class="m3-row m3-card-actions">${personCoreButton('다시 활성화','restore',`${row.kind}|${row.id}`)}</div></section>`;
     const tabHtml = selected?'':personReaderTabs(pane,vm.archived.length);
-    const actorsHtml = `<div class="m3-sechead"><span class="m3-person-heading"><b>인물 ${visibleActors.length}${hiddenActors.size?` · 숨김 ${hiddenActors.size}`:''}</b><small class="m3-muted">고정 우선 · ${personAppearanceCounts.has(roomKey)?'RP 등장 턴 빈도순':'기록 빈도순 · RP 확인 후 자동 정렬'}</small></span><span class="m3-actions">${hiddenActors.size?personCoreButton(`숨긴 인물 ${hiddenActors.size}명`,'manageHidden'):''}${personCoreButton('전체 보기','selectActor','','mini' + (selected ? '' : ' is-on'))}${personCoreButton('인물 추가','addActor')}${personCoreButton('관계도','openHybridRelationMap')}${personCoreButton(`인지 주입 ${room.knowledgeInjectionEnabled ? 'ON' : 'OFF'}`,'toggleInjection','knowledge',room.knowledgeInjectionEnabled ? 'mini is-on' : 'mini')}</span></div><div class="m3-people" role="list" aria-label="인물 선택">${visibleActors.map(actor => `<div class="m3-who${selected === actor.name ? ' is-selected' : ''}" data-key="who-${esc(actor.name)}" data-new-actor="${esc(actor.name)}" role="listitem">${actor.pc ? '<span class="m3-me">PC</span>' : ''}${personPinButton(room,actor.name)}<button type="button" class="m3-person-open" data-person-core-action="selectActor" data-person-core-arg="${esc(actor.name)}" aria-pressed="${selected === actor.name}"><span class="m3-av">${esc(Array.from(actor.name)[0] || '?')}</span><b>${esc(actor.name)}</b><small>${esc(actor.aliases.join(' · ') || '별칭 없음')}</small></button><button type="button" class="m3-person-meta" data-person-core-action="editActor" data-person-core-arg="${esc(actor.name)}" aria-label="${esc(actor.name)} 표시 정보 편집">${personCoreIcon('edit')}</button></div>`).join('') || '<p class="m3-muted">등록된 인물이 없습니다.</p>'}</div>`;
+    // The two old flags can differ in saved rooms. Only coalesce the identical actions.
+    const splitInjection = !!room.knowledgeInjectionEnabled !== !!room.personStateInjectionEnabled;
+    const actorsHtml = `<div class="m3-sechead"><span class="m3-person-heading"><b>인물 ${visibleActors.length}${hiddenActors.size?` · 숨김 ${hiddenActors.size}`:''}</b><small class="m3-muted">고정 우선 · ${personAppearanceCounts.has(roomKey)?'RP 등장 턴 빈도순':'기록 빈도순 · RP 확인 후 자동 정렬'}</small></span><span class="m3-actions">${hiddenActors.size?personCoreButton(`숨긴 인물 ${hiddenActors.size}명`,'manageHidden'):''}${selected?personCoreButton('전체 보기','selectActor'):''}${personCoreButton('인물 추가','addActor')}${personCoreButton('관계도','openHybridRelationMap')}${selected&&!splitInjection?'':personCoreButton(`${splitInjection?'인지':'기록'} 주입 ${room.knowledgeInjectionEnabled ? '켬' : '끔'}`,'toggleInjection','knowledge',room.knowledgeInjectionEnabled ? 'mini is-on' : 'mini')}</span></div><div class="m3-people" role="list" aria-label="인물 선택">${visibleActors.map(actor => `<div class="m3-who${selected === actor.name ? ' is-selected' : ''}" data-key="who-${esc(actor.name)}" data-new-actor="${esc(actor.name)}" role="listitem">${actor.pc ? '<span class="m3-me">PC</span>' : ''}${personPinButton(room,actor.name)}<button type="button" class="m3-person-open" data-person-core-action="selectActor" data-person-core-arg="${esc(actor.name)}" aria-pressed="${selected === actor.name}"><span class="m3-av">${esc(Array.from(actor.name)[0] || '?')}</span><b>${esc(actor.name)}</b><small>${esc(actor.aliases.join(' · ') || '별칭 없음')}</small></button><button type="button" class="m3-person-meta" data-person-core-action="editActor" data-person-core-arg="${esc(actor.name)}" aria-label="${esc(actor.name)} 표시 정보 편집">${personCoreIcon('edit')}</button></div>`).join('') || '<p class="m3-muted">등록된 인물이 없습니다.</p>'}</div>`;
     const factsHtml = `<div class="m3-sechead"><span class="m3-title-help"><b>인지 현황</b><small class="m3-muted">정보 ${vm.facts.length}개 · 주입 포함 ${vm.facts.filter(fact => fact.cards.some(card => card.inject === true)).length}개</small></span>${personCoreButton('정보 추가','addFact')}</div><p class="m3-muted">노란 정보격차는 누가 누구에게 해당 사실을 실제로 숨기는지 기록한 내용입니다. ‘모름’ 상태만으로 은폐를 추정하지 않습니다. 정보 편집에서 숨기는 대상과 설명을 기록할 수 있습니다.</p>${vm.facts.map(factPanel).join('') || empty('인지 정보가 없습니다.')}`;
     const speech = vm.records.filter(record => record.type === 'speech');
     const relations = vm.records.filter(record => record.type === 'relationship');
     const content = selected ? '<div id="rpcm-person-profiles" class="rpcm-person-profiles"></div>'
-      : pane === 'knowledge' ? factsHtml : pane === 'speech' ? `<div class="m3-toolbar"><span class="m3-muted m3-grow">현재 호칭·말투 ${speech.length}쌍</span><div class="m3-actions">${personCoreButton('추가','addSpeech')}${personCoreButton(`호칭·말투 주입 ${room.personStateInjectionEnabled ? 'ON' : 'OFF'}`,'toggleInjection','person',room.personStateInjectionEnabled ? 'mini is-on' : 'mini')}</div></div>${speech.map(speechPanel).join('') || empty('아직 호칭·말투 기록이 없습니다.')}` : pane === 'relationship' ? `<div class="m3-toolbar"><span class="m3-muted m3-grow">관계·감정선 ${relations.length}방향</span><div class="m3-actions">${personCoreButton('추가','addRelationship')}${personCoreButton(`관계 주입 ${room.personStateInjectionEnabled ? 'ON' : 'OFF'}`,'toggleInjection','person',room.personStateInjectionEnabled ? 'mini is-on' : 'mini')}</div></div>${relations.map(relationPanel).join('') || empty('아직 관계 기록이 없습니다.')}` : `<div class="m3-sechead"><span class="m3-muted">종료한 인지·호칭·관계 기록을 확인합니다.</span></div>${room.personLastImportSummary ? `<p class="m3-muted">최근 가져오기 · ${esc(room.personLastImportSummary)}</p>` : ''}${vm.archived.map(reviewPanel).join('') || empty('검토할 항목이 없습니다.')}`;
+      : pane === 'knowledge' ? factsHtml : pane === 'speech' ? `<div class="m3-toolbar"><span class="m3-muted m3-grow">현재 호칭·말투 ${speech.length}쌍</span><div class="m3-actions">${personCoreButton('추가','addSpeech')}${splitInjection?personCoreButton(`호칭·말투 주입 ${room.personStateInjectionEnabled ? '켬' : '끔'}`,'toggleInjection','person',room.personStateInjectionEnabled ? 'mini is-on' : 'mini'):''}</div></div>${speech.map(speechPanel).join('') || empty('아직 호칭·말투 기록이 없습니다.')}` : pane === 'relationship' ? `<div class="m3-toolbar"><span class="m3-muted m3-grow">관계·감정선 ${relations.length}방향</span><div class="m3-actions">${personCoreButton('추가','addRelationship')}${splitInjection?personCoreButton(`관계 주입 ${room.personStateInjectionEnabled ? '켬' : '끔'}`,'toggleInjection','person',room.personStateInjectionEnabled ? 'mini is-on' : 'mini'):''}</div></div>${relations.map(relationPanel).join('') || empty('아직 관계 기록이 없습니다.')}` : `<div class="m3-sechead"><span class="m3-muted">종료한 인지·호칭·관계 기록을 확인합니다.</span></div>${room.personLastImportSummary ? `<p class="m3-muted">최근 가져오기 · ${esc(room.personLastImportSummary)}</p>` : ''}${vm.archived.map(reviewPanel).join('') || empty('검토할 항목이 없습니다.')}`;
     host.innerHTML = `${actorsHtml}${tabHtml}<div class="m3-sub" data-key="cog-${pane}">${content}</div>`;
     host.querySelectorAll('.m3-who [data-person-pin]').forEach(button=>button.onclick=()=>personTogglePin(room,overlay,button.dataset.personPin));
     if (selected) renderPersonProfileOverview(room,overlay,selected,pane,previousDetailOpen);
@@ -20978,10 +20982,33 @@ ${dialogueText}`;
     applyFilter();
 
     const importBox = section.querySelector('#rpcm-person-import');
-    const closeImport=()=>{state.personImportDraft=importBox.querySelector('textarea').value;importBox.hidden=true;state.personImportOpen=false;section.querySelector('#rpcm-person-import-toggle').focus({preventScroll:true});};
+    // chatId includes the branch. Keep pasted text and both disclosure states in this tab only.
+    const roomKey = String(room.chatId);
+    const draft = state.personImportByRoom.get(roomKey) || {text:'', open:false, manualOpen:false};
+    state.personImportByRoom.set(roomKey, draft);
+    const manual = section.querySelector('#rpcm-person-manual');
+    const field = importBox.querySelector('textarea');
+    const toggle = section.querySelector('#rpcm-person-import-toggle');
+    manual.open = draft.manualOpen;
+    manual.ontoggle = () => { if (manual.isConnected) draft.manualOpen = manual.open; };
+    importBox.hidden = !draft.open;
+    field.value = draft.text;
+    field.oninput = () => { draft.text = field.value; };
+    const closeImport = () => {
+      draft.text = field.value;
+      importBox.hidden = true;
+      draft.open = false;
+      toggle.focus({preventScroll:true});
+    };
     importBox.querySelectorAll('[data-person-import-close]').forEach(button=>button.onclick=closeImport);
     importBox.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeImport();}};
-    section.querySelector('#rpcm-person-import-toggle').onclick = () => { importBox.hidden = !importBox.hidden; state.personImportOpen = !importBox.hidden; if (!importBox.hidden) importBox.querySelector('textarea').focus(); };
+    toggle.onclick = () => {
+      if (!importBox.hidden) return closeImport();
+      draft.manualOpen = manual.open;
+      draft.open = true;
+      importBox.hidden = false;
+      field.focus();
+    };
     section.querySelector('#rpcm-person-export').onclick = async () => {
       const copied = await copyPlainText(personStateExportText(room));
       notify(copied ? '기존 인물정보를 복사했습니다. 인물 전용 방의 다음 요청에 함께 넣어 주세요.' : '복사에 실패했습니다.', copied ? 'success' : 'error', 4300);
@@ -21007,12 +21034,13 @@ ${dialogueText}`;
       const file = fileInput.files?.[0];
       if (!file) return;
       if (file.size > 600000) { notify('인물 결과 TXT가 너무 큽니다. 나누어 가져와 주세요.', 'warn'); return; }
-      importBox.querySelector('textarea').value = await file.text();
-      state.personImportDraft = importBox.querySelector('textarea').value;
+      const text = await file.text();
+      if (!importBox.isConnected || String(state.currentRoom?.chatId) !== roomKey) return;
+      field.value = draft.text = text;
       fileInput.value = '';
       section.querySelector('#rpcm-person-preview').click();
     };
-    section.querySelector('#rpcm-person-preview').onclick = () => openPersonStateImportPreview(room, importBox.querySelector('textarea').value);
+    section.querySelector('#rpcm-person-preview').onclick = () => openPersonStateImportPreview(room, field.value, draft);
     const editorClose = section.querySelector('.rpcm-person-core-editor-close');
     if (editorClose) editorClose.onclick = event => {
       event.preventDefault(); event.stopPropagation();
@@ -21025,9 +21053,10 @@ ${dialogueText}`;
     renderPersonCoreUi(room, overlay);
   }
 
-  function openPersonStateImportPreview(room, text) {
+  function openPersonStateImportPreview(room, text, draft) {
     const {records, errors} = parsePersonStateOutput(text);
     const backdrop = document.createElement('div');
+    backdrop.id = 'rpcm-person-preview-backdrop';
     backdrop.className = 'rpcm-person-preview-backdrop';
     backdrop.innerHTML = '<div class="rpcm-person-preview-dialog" role="dialog" aria-modal="true" aria-label="인물정보 가져오기 검토"><header><strong>🫂 인물정보 분류 미리보기</strong><button type="button" data-person-preview-close aria-label="닫기" data-rpcm-close="icon">✕</button></header><p>기존 정보는 그대로 두고 선택한 카드만 추가·갱신합니다. 종료에도 직접 근거가 필요합니다.</p><div class="rpcm-person-preview-list"></div><label class="rpcm-person-replace-option"><input type="checkbox" id="rpcm-person-archive-omitted"> 전체본에 없는 기존 항목을 이전 검토로 이동 <small>기존 기록은 삭제되지 않으며 되돌릴 수 있습니다.</small></label><footer><button type="button" class="rpcm-btn secondary" data-person-preview-close>취소</button><button type="button" class="rpcm-btn primary" id="rpcm-person-apply">선택 항목 적용</button></footer></div>';
     const list = backdrop.querySelector('.rpcm-person-preview-list');
@@ -21049,9 +21078,10 @@ ${dialogueText}`;
     }).join('');
     const apply = backdrop.querySelector('#rpcm-person-apply');
     apply.disabled = !!errors.length || !records.length;
-    backdrop.querySelectorAll('[data-person-preview-close]').forEach(button => button.onclick = () => backdrop.remove());
-    backdrop.onclick = event => { if (event.target === backdrop) backdrop.remove(); };
-    backdrop.onkeydown = event => { if (event.key === 'Escape') backdrop.remove(); };
+    const close=()=>{backdrop.remove();restoreFocus();};
+    backdrop.querySelectorAll('[data-person-preview-close]').forEach(button => button.onclick = close);
+    backdrop.onclick = event => { if (event.target === backdrop) close(); };
+    backdrop.onkeydown = event => { if (event.key === 'Escape') close(); };
     apply.onclick = async () => {
       const selected = [...backdrop.querySelectorAll('[data-person-index]:checked')].map(input => records[Number(input.dataset.personIndex)]);
       if (!selected.length) { notify('적용할 카드를 선택해 주세요.', 'warn'); return; }
@@ -21091,15 +21121,17 @@ ${dialogueText}`;
         let syncWarning = '';
         try { await rebuildPendingKnowledgeItem(room); }
         catch (syncError) { syncWarning = syncError.message || '주입 내용 동기화 오류'; }
-        backdrop.remove();
-        state.personImportDraft = '';
-        state.personImportOpen = false;
+        close();
+        if (draft.text === text) {
+          draft.text = '';
+          draft.open = false;
+        }
         notify(syncWarning ? `인물정보 ${selected.length}개는 저장됐습니다. 주입 동기화를 확인해 주세요: ${syncWarning}` : `인물정보 ${selected.length}개를 분류해 저장했습니다.`, syncWarning ? 'warn' : 'success', 5500);
         renderModalIfOpen();
       } catch (error) { notify(`인물정보 적용 실패: ${error.message}`, 'error', 6500); apply.disabled = false; }
     };
     document.body.appendChild(backdrop);
-    backdrop.querySelector('[data-person-index]')?.focus();
+    const restoreFocus=focusWorkDialog(backdrop,room,backdrop.querySelector('[data-person-index]:enabled')||backdrop.querySelector('[data-person-preview-close]'));
   }
 
   function storyTimelineInjectionItems(room) {
@@ -34563,16 +34595,10 @@ ${dialogueText}`;
         box-shadow:none!important;
       }
       @media(max-width:700px){
-        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs{
-          grid-template-columns:1fr!important;
-          justify-items:center;
-        }
-        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs>[role=tablist],
-        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs>button[data-person-core-tab="review"]{
-          grid-column:1;
-          justify-self:center;
-        }
-        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs>[role=tablist]{gap:14px!important}
+        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs{grid-template-columns:minmax(0,1fr) auto!important;gap:6px!important}
+        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs>[role=tablist]{grid-column:1;justify-self:stretch;gap:4px!important}
+        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs>[role=tablist]>button{flex:1;min-width:0}
+        html body #rpcm-overlay #rpcm-modal #rpcm-person-core .rpcm-person-reader-tabs>button[data-person-core-tab="review"]{grid-column:2;max-width:110px;overflow-wrap:anywhere}
       }
     `);
 
@@ -43772,7 +43798,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     overlay.querySelectorAll('#rpcm-modal details').forEach(node => details.set(ui2TransientKey(node), node.open));
     const controls = new Map();
     overlay.querySelectorAll('#rpcm-modal :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),textarea)').forEach(node => {
-      if (node.readOnly) return;
+      if (node.readOnly || node.id === 'rpcm-person-import-text') return;
       controls.set(ui2TransientKey(node), { value:String(node.value || ''), baseline:ui2ControlBaseline(node) });
     });
     const scrolls = new Map();
@@ -46027,8 +46053,6 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const previouslyOpenKnowledge = new Set([...overlay.querySelectorAll('.rpcm-knowledge-card[open][data-knowledge-id]')].map(node => String(node.dataset.knowledgeId || '')));
     const hadPersonProfiles = !!overlay.querySelector('.rpcm-profile');
     const previouslyOpenProfiles = new Set([...overlay.querySelectorAll('.rpcm-profile[open][data-person-name]')].map(node => String(node.dataset.personName || '')));
-    const previousPersonImportText = overlay.querySelector('#rpcm-person-import-text')?.value || state.personImportDraft || '';
-    const previousPersonImportOpen = overlay.querySelector('#rpcm-person-import')?.hidden === false || state.personImportOpen === true;
     const previouslyRawOpen = new Set([...overlay.querySelectorAll('.rpcm-slot[data-slot-id] .rpcm-edit:not([hidden])')].map(node => String(node.closest('.rpcm-slot')?.dataset.slotId || '')));
     const previouslyActiveDesktop = overlay.querySelector('.rpcm-work-nav .rpcm-jump.is-active')?.dataset.jump || 'rpcm-overview';
     const previouslyOpenSlots = new Set([...overlay.querySelectorAll('.rpcm-slot[open][data-slot-id]')].map(el => String(el.dataset.slotId || '')));
@@ -46249,9 +46273,21 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
             </div>
 
             <div class="rpcm-section" id="rpcm-section-people">
-              <div class="rpcm-section-head"><div><div class="rpcm-section-title">🫂 인물정보</div><details class="rpcm-section-details"><summary>인지 · 호칭 · 관계 관리 <b>자세히</b></summary><div class="rpcm-section-desc">[인물정보] 방의 결과를 복사해 붙여넣으면 각 카드에 분류합니다. 기존 카드는 침묵만으로 지우지 않고 적용 전에 변경사항을 검토합니다.</div></details></div><div class="rpcm-charlib-actions"><button type="button" class="rpcm-add-btn rpcm-guide-entry" data-rpcm-guide="person">${esc(commonGuideButtonLabel(room, 'person'))}</button><button class="rpcm-add-btn" id="rpcm-person-export">기존 정보 복사</button><button class="rpcm-add-btn" id="rpcm-person-import-toggle">결과 붙여넣기</button><button type="button" class="rpcm-add-btn" data-utility-shortcut="conflict">AI 충돌 후보</button><button type="button" id="rpcm-person-guide-copy" hidden></button><button type="button" id="rpcm-person-guide-toggle" hidden></button></div></div>
+              <div class="rpcm-section-title">수동 인물 기록</div>
+              <p class="m3-muted">인물·인지와 별도로 관리하는 기록입니다.</p>
+              <details id="rpcm-person-manual" class="rpcm-person-manual">
+                <summary>수동 작업</summary>
+                <p class="m3-muted">외부 AI에 지침과 기록을 복사한 뒤, 결과를 붙여넣고 확인하세요.</p>
+                <div class="rpcm-charlib-actions">
+                  <button type="button" class="rpcm-add-btn rpcm-guide-entry" data-rpcm-guide="person">지침 편집${isPersonGuideModified(room)?' · 수정됨':''}</button>
+                  <button type="button" class="rpcm-add-btn" id="rpcm-person-export">기록 복사</button>
+                  <button type="button" class="rpcm-add-btn" id="rpcm-person-import-toggle">결과 붙여넣기</button>
+                  <button type="button" class="rpcm-add-btn" data-utility-shortcut="conflict">AI 충돌 검토</button>
+                  <button type="button" id="rpcm-person-guide-copy" hidden></button><button type="button" id="rpcm-person-guide-toggle" hidden></button>
+                </div>
               <section class="rpcm-person-guide-panel" id="rpcm-person-guide-panel" hidden><div><strong>인물정보 지침 <span id="rpcm-person-guide-modified"></span></strong><button type="button" class="rpcm-btn secondary" id="rpcm-person-guide-reset">기본값 복원</button><button type="button" class="rpcm-btn secondary" id="rpcm-person-guide-save">저장</button></div><textarea id="rpcm-person-guide-text" spellcheck="false"></textarea></section>
-              <div class="rpcm-person-import" id="rpcm-person-import" hidden><div class="rpcm-person-paste-head"><label for="rpcm-person-import-text">인물 결과 TXT</label><button type="button" class="rpcm-btn secondary" data-person-import-close aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></div><textarea id="rpcm-person-import-text" spellcheck="false" placeholder="[[WISH_PERSON_V1]]&#10;{...}&#10;[[/WISH_PERSON_V1]]"></textarea><div><input id="rpcm-person-import-file" type="file" accept=".txt,text/plain" hidden><button type="button" class="rpcm-btn secondary" id="rpcm-person-import-file-button">TXT 파일 선택</button><button type="button" class="rpcm-btn secondary" data-person-import-close>닫기</button><button type="button" class="rpcm-btn primary" id="rpcm-person-preview">분류 미리보기</button></div></div>
+              <div class="rpcm-person-import" id="rpcm-person-import" hidden><div class="rpcm-person-paste-head"><label for="rpcm-person-import-text">인물 결과 TXT</label><button type="button" class="rpcm-btn secondary" data-person-import-close aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></div><textarea id="rpcm-person-import-text" spellcheck="false" placeholder="[[WISH_PERSON_V1]]&#10;{...}&#10;[[/WISH_PERSON_V1]]"></textarea><div><input id="rpcm-person-import-file" type="file" accept=".txt,text/plain" hidden><button type="button" class="rpcm-btn secondary" id="rpcm-person-import-file-button">TXT 파일 선택</button><button type="button" class="rpcm-btn primary" id="rpcm-person-preview">미리보기</button></div></div>
+              </details>
               <div id="rpcm-person-core" class="rpcm-person-core" aria-label="인물·인지"></div>
               <details class="rpcm-person-advanced" ${state.personAdvancedOpen ? 'open' : 'hidden'}><summary>카드 편집 <button type="button" class="rpcm-person-core-editor-close">읽기 화면으로</button></summary><div class="rpcm-person-advanced-content">
               <div class="rpcm-person-edit-context" id="rpcm-person-edit-context" hidden><strong></strong><button type="button" class="rpcm-btn secondary">편집 마치고 인물 카드로</button></div>
@@ -46310,13 +46346,6 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     renderKnowledgePanel(room, overlay);
     renderPersonPanel(room, overlay);
     if (hadPersonProfiles) overlay.querySelectorAll('.rpcm-profile[data-person-name]').forEach(node => { node.open = previouslyOpenProfiles.has(String(node.dataset.personName || '')); });
-    const personImportBox = overlay.querySelector('#rpcm-person-import');
-    if (personImportBox) {
-      personImportBox.hidden = !previousPersonImportOpen;
-      const textField = overlay.querySelector('#rpcm-person-import-text');
-      textField.value = previousPersonImportText;
-      textField.oninput = () => { state.personImportDraft = textField.value; };
-    }
     overlay.querySelectorAll('.rpcm-knowledge-card[data-knowledge-id]').forEach(node => { if (previouslyOpenKnowledge.has(node.dataset.knowledgeId)) node.open = true; });
     overlay.querySelectorAll('.rpcm-work-nav .rpcm-jump').forEach(button => {
       const active = button.dataset.jump === previouslyActiveDesktop;
@@ -50708,7 +50737,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.161-suite';
+  const SCRIPT_VERSION = '0.5.162-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -56855,7 +56884,17 @@ function open(id,fromMap=null){
       const room=state.currentRoom,old=normalize(room.relationships).find(r=>r.id===id);
       if(fromMap&&id&&!old)throw Error('관계가 변경되었습니다. 관계도를 다시 열어 주세요.');
       const draft=old?editableHistory(old):{speaker:fromMap?.seed.speaker||'',target:fromMap?.seed.target||'',current:'',trajectory:'',unresolved:'',manual:true,pinned:false,enabled:true};
-      return WUI.openSheet('eRelationship',{ref:id,isNew:!old,room,epoch:localRestoreEpoch,revision:room.relationshipRevision||0,draft,
+      // Use the linked actor's current name in the existing name-based editor.
+      const nameHint={},linkedActors={};
+      if(old)for(const side of ['speaker','target']){
+        const actorId=old[side+'ActorId'];
+        if(!actorId)continue;
+        const actor=state.v2Cognition?.actors?.find(a=>a.id===actorId&&!a.archived);
+        draft[side]=actor?.name||'';
+        if(actor)linkedActors[side]={id:actor.id,name:actor.name};
+        else nameHint[side]='이전 이름 ‘'+old[side]+'’ · 연결된 인물이 없습니다. 이름을 직접 확인해 주세요.';
+      }
+      return WUI.openSheet('eRelationship',{ref:id,isNew:!old,nameHint,linkedActors,room,epoch:localRestoreEpoch,revision:room.relationshipRevision||0,draft,
         ...(fromMap?{mapGuard:fromMap.guard,group:JSON.stringify([fromMap.group,id||'',draft.speaker,draft.target])}:{})});
     }
     async function save(d,remove=false){
@@ -56866,7 +56905,22 @@ function open(id,fromMap=null){
         const rows=normalize(next.relationships).filter(r=>r.id!==d.ref);
         if(!remove){const value={...d.draft,...storeHistory({trajectoryArchive:[]},String(d.draft.trajectory||'').trim()),id:d.ref||'rel-'+crypto.randomUUID(),updatedAt:Date.now()},previous=next.relationships.find(r=>r.id===d.ref);
           if(previous&&(['speaker','target','current','trajectory','unresolved'].some(k=>String(previous[k]||'')!==String(value[k]||''))||JSON.stringify(previous.trajectoryArchive||[])!==JSON.stringify(value.trajectoryArchive||[])))value.lastEvidence=[]; // Old quote remains in history; it is not proof of a manual rewrite.
-          for(const side of ['speaker','target']){const matches=(state.v2Cognition?.actors||[]).filter(a=>!a.archived&&[a.name,...(a.aliases||[])].some(n=>speechNameKey(n)===speechNameKey(value[side])));if(matches.length>1)throw Error('이름이 중복된 인물입니다. 고유 이름을 사용해 주세요.');const a=matches[0];if(a){value[side]=a.name;value[side+'ActorId']=a.id;value[side+'PC']=!!a.isPlayer;value[side+'Aliases']=[...(a.aliases||[])];}else{delete value[side+'ActorId'];value[side+'PC']=false;value[side+'Aliases']=[];}}
+          const actors=(state.v2Cognition?.actors||[]).filter(a=>!a.archived);
+          for(const side of ['speaker','target']){
+            // An unchanged participant is already identified. Resolve names only for new selections.
+            const link=d.linkedActors?.[side];
+            let a;
+            if(link&&value[side]===link.name){
+              a=actors.find(actor=>actor.id===link.id);
+              if(!a||a.name!==link.name)throw Error('연결된 인물이 변경되었습니다. 관계를 다시 열어 주세요.');
+            }else{
+              const matches=actors.filter(actor=>[actor.name,...(actor.aliases||[])].some(n=>speechNameKey(n)===speechNameKey(value[side])));
+              if(matches.length>1)throw Error('이름이 중복된 인물입니다. 고유 이름을 사용해 주세요.');
+              a=matches[0];
+            }
+            if(a){value[side]=a.name;value[side+'ActorId']=a.id;value[side+'PC']=!!a.isPlayer;value[side+'Aliases']=[...(a.aliases||[])];}
+            else{delete value[side+'ActorId'];value[side+'PC']=false;value[side+'Aliases']=[];}
+          }
           rows.push(value);
           if(d.heldId){const e=(next.relationshipHeld||[]).find(x=>x.id===d.heldId);if(!e)throw Error('이미 처리된 보류 제안입니다.');const sealed={...e,sig:d.heldRecord.sig};if(WishHeld.keyJson('A',sealed)!==WishHeld.keyJson('A',d.heldRecord))throw Error('보류 제안이 바뀌었습니다. 다시 열어 주세요.');next.relationshipHeld=mergeHeld(next.relationshipHeld,rows,[d.heldId]).held;next.relationshipHeldResolved=WishHeld.resolve(next.relationshipHeldResolved||[],[sealed],'applied',Date.now());}
         }next.relationships=rows;
@@ -81431,6 +81485,15 @@ body[data-theme="dark"] .m3-ui,body[data-theme="dark"] #wish-rp-monitor{--m3-she
 .m3-sheet>header small{display:block;font-size:12px;color:var(--m3-muted);margin-top:2px}
 .m3-dialog-body{padding:16px 18px;overflow:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--m3-line) transparent}
 .m3-dialog-body>*{animation:none}
+#wish-rp-root .m3-sheet.m3-actor{height:min(610px,100%)}
+#wish-rp-root .m3-actor>.m3-dialog-body{flex:1;min-width:0;padding:0 14px 14px}
+#wish-rp-root .m3-actor .m3-actor-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;padding:4px;position:sticky;top:0;z-index:2;background:var(--m3-card2);box-shadow:0 0 0 3px var(--m3-sheet);margin:10px 0 14px}
+#wish-rp-root .m3-actor .m3-actor-tabs button{padding:6px 1px;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+#wish-rp-root .m3-actor .m3-fold2{margin-top:14px}
+#wish-rp-root .m3-actor .m3-fold2 .m3-card-actions{display:flex;gap:8px;flex-wrap:wrap}
+#wish-rp-root .m3-actor .m3-cardbody p{white-space:pre-wrap;overflow-wrap:anywhere}
+#wish-rp-root .m3-actor>footer>.m3-btn{flex:1;justify-content:center}
+
 #wish-rp-root .m3-rule-editor-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 10px}
 #wish-rp-root .m3-rule-editor-tools>.m3-btn{justify-content:center;min-width:0;min-height:38px;padding:7px 5px;font-size:11.5px;white-space:nowrap}
 .m3-dialog-body>*:nth-child(1){animation-delay:.05s}.m3-dialog-body>*:nth-child(2){animation-delay:.09s}.m3-dialog-body>*:nth-child(3){animation-delay:.13s}.m3-dialog-body>*:nth-child(4){animation-delay:.17s}.m3-dialog-body>*:nth-child(5){animation-delay:.21s}.m3-dialog-body>*:nth-child(n+6){animation-delay:.25s}
@@ -83034,8 +83097,8 @@ function mRelationships() {
     ${rows.map(r => `<section class="m3-panel m3-speech" data-key="sp-${esc(r.id)}" style="--cc:${COL.speech}"><div class="m3-row"><b class="m3-grow">${esc(r.speaker)}<span class="m3-arrow"> → </span>${esc(r.target)}</b>${reg(r) ? kind(reg(r), COL.speech) : ''}${r.src === 'lore' ? tag('자료집 기본') : ''}</div><p class="m3-say">${r.address?'“'+esc(r.address)+'”'+(/[가-힣]$/.test(String(r.address))&&(String(r.address).charCodeAt(String(r.address).length-1)-0xAC00)%28?'이라고':'라고')+' 부름':'호칭 미확정 · 말투만 기록'}${r.note ? `<small>${esc(r.note)}</small>` : ''}${r.src === 'lore' ? `<small>${esc(r.pack || '자료집')}에서 옴 · 같은 방향을 이 방에서 추가하면 이 방 값이 우선</small>` : ''}</p><div class="m3-row m3-card-actions">${btn(r.src==='lore'?'원본 편집':'편집',r.src==='lore'?'spSourceEdit':'spEdit',{arg:r.id,cls:'mini',icon:'edit'})}${r.src==='room'&&r.prot?unlockBtn('spRelease',r.id):''}${btn(r.src==='lore'?'원본 삭제':'삭제',r.src==='lore'?'spSourceDel':'spDel',{arg:r.id,cls:'danger mini'})}</div></section>`).join('') || empty('아직 호칭·말투 기록이 없습니다.')}`;
   }
   function mChar() {
-    return `${`<div class="m3-toolbar"><span class="m3-muted m3-grow">캐릭터 ${V.chars.rows.length}명 · 이름·별칭이 나오면 자동으로 켭니다</span><div class="m3-actions">${tog('자동 감지', 'chars.autoDetect', V.chars.autoDetect)}${btn('캐릭터 프리셋', 'charPresets', {cls:'mini'})}${btn('캐릭터 추가', 'charNew', { cls: 'mini', icon: 'plus' })}${chip('주입','pol.char',V.pol.char)}</div></div>`}
-    ${V.chars.rows.map(c => card('ch-' + c.id, esc(c.title), c.pin ? '사용자 고정' : c.match ? `“${esc(c.match)}” 감지 · 문맥에 따라 자동 포함` : `${fmt(c.size)}자 · 문맥에 따라 자동 포함`, `${(c.aliases || []).length ? `<div class="m3-aka">별칭 ${c.aliases.map(a => tag(esc(a))).join('')}</div>` : ''}<p>${esc(c.content)}</p>`, btn('편집', 'charEdit', { arg: c.id, cls: 'mini', icon: 'edit' }) + btn('삭제', 'charDel', { arg: c.id, cls: 'danger mini' }), chip('주입', 'char.enabled:' + c.id, c.enabled), COL.char)).join('') || empty('캐릭터 설정이 없습니다.')}`;
+    return `${`<div class="m3-toolbar"><span class="m3-muted m3-grow">캐릭터 ${V.chars.rows.length}명 · 자동 감지는 등록된 이름·별칭으로 설정을 찾습니다.</span><div class="m3-actions">${tog('자동 감지', 'chars.autoDetect', V.chars.autoDetect)}${btn('캐릭터 프리셋', 'charPresets', {cls:'mini'})}${btn('캐릭터 추가', 'charNew', { cls: 'mini', icon: 'plus' })}${chip('주입','pol.char',V.pol.char)}</div></div>`}
+    ${V.chars.rows.map(c => card('ch-' + c.id, esc(c.title), c.pin ? '사용자 고정' : c.match ? `“${esc(c.match)}” 감지 · 문맥에 따라 자동 포함` : `${fmt(c.size)}자 · 문맥에 따라 자동 포함`, `${(c.aliases || []).length ? `<div class="m3-aka">별칭 ${c.aliases.map(a => tag(esc(a))).join('')}</div>` : ''}<p>${esc(c.content)}</p>`, btn('편집', 'charEdit', { arg: c.id, cls: 'mini', icon: 'edit' }) + btn('삭제', 'charDel', { arg: c.id, cls: 'danger mini' }), chip('주입', 'char.enabled:' + c.id, c.enabled), COL.char)).join('') || empty('직접 추가하거나 프리셋으로 가져오세요. 설정을 자동으로 작성하지 않습니다.')}`;
   }
   function mExtra() {
     return `${`<div class="m3-toolbar"><span class="m3-muted m3-grow">OOC·문체·진행 규칙 ${V.extras.rows.length}개</span><div class="m3-actions">${btn('첫 턴 설정 제거','freshRemove',{cls:'quiet mini'})}${btn('지침 프리셋', 'presets', { cls: 'mini', feat: 'presets' })}${btn('지침 추가', 'xNew', { cls: 'mini', icon: 'plus' })}${chip('주입','pol.extra',V.pol.extra)}</div></div>`}
@@ -83111,7 +83174,7 @@ function vLore() {
     return `${pageHead('인물 '+help(helpSections([['인물·인지','누가 무엇을 알고 모르는지, 누구에게 숨기는지를 관리합니다. 인지 주입 버튼과 각 정보의 포함·제외 설정을 따릅니다.'],['호칭·말투','화자→상대별 현재 호칭과 말투를 관리합니다. 호칭·말투 주입을 켜면 매턴 포함하며 과거 호칭보다 현재값을 우선합니다.'],['지금 정리','확인 화면의 인지·호칭·말투 지금 정리와 같은 기능입니다. 외부 AI API로 미처리 확정 대화를 읽어 인물·인지·호칭·말투·관계·감정선·은폐를 함께 갱신합니다.']])), `<span class="m3-actions">${btn('정리 설정', 'unifiedRoute', { arg: 'ai:automation', cls: 'quiet mini', icon: 'set' })}${btn('지금 정리', 'autoPeople', { cls: 'mini', icon: 'refresh' })}</span>`)}
     <div class="m3-toolbar">${btn('인물별 기록 찾기','personDossierOpen',{cls:'mini',icon:'search'})}${S.cog==='relationships'?'':btn('관계도','relationMap',{cls:'mini',icon:'relation'})}</div>${S.cog==='people'?npcPresenceControls():''}
     ${unifiedTabs([['people','인물·인지'],['cards','정보 카드'],['speech','호칭·말투'],['relationships','관계·감정선'],['char','캐릭터 설정'],['review',`검토 ${cardReview+V.reviews.length}`]],S.cog,'cogSub')}
-    <div class="m3-sub" data-key="cog-${S.cog}">${S.cog==='cards'?suiteBody('peopleCards')+btn('인물 상세','managerPeople',{cls:'mini',icon:'edit'}):S.cog==='char'?mChar():S.cog === 'relationships' ? mRelationships() : S.cog === 'speech' ? mSpeech() : S.cog === 'review' ? `${suiteBody('review')}<div class="m3-sechead"><span class="m3-muted">이전 버전에서 보류한 후보입니다. 새 통합 정리는 직접 근거가 있는 변경만 적용합니다</span>${V.reviews.length ? btn('모두 제외', 'rvClear', { cls: 'quiet mini' }) : ''}</div>${V.reviews.map(reviewPanel).join('')}` :
+    <div class="m3-sub" data-key="cog-${S.cog}">${S.cog==='cards'?suiteBody('peopleCards'):S.cog==='char'?mChar():S.cog === 'relationships' ? mRelationships() : S.cog === 'speech' ? mSpeech() : S.cog === 'review' ? `${suiteBody('review')}<div class="m3-sechead"><span class="m3-muted">이전 버전에서 보류한 후보입니다. 새 통합 정리는 직접 근거가 있는 변경만 적용합니다</span>${V.reviews.length ? btn('모두 제외', 'rvClear', { cls: 'quiet mini' }) : ''}</div>${V.reviews.map(reviewPanel).join('')}` :
       `<div class="m3-sechead"><b>인물 ${c.actors.length}</b><span class="m3-actions">${btn('인물 추가', 'acNew', { cls: 'mini', icon: 'plus' })}${chip('인지 주입','cogInclude',V.pol.cog!=='off')}</span></div>
       <div class="m3-people">${c.actors.map(a => `<div class="m3-who" data-key="who-${esc(a.id)}">${a.pc ? '<span class="m3-me">PC</span>' : ''}${a.present ? '<span class="m3-here">현장</span>' : ''}<button type="button" class="m3-person-open" data-act="acEdit" data-arg="${esc(a.id)}"><span class="m3-av">${esc(String(a.name || '?')[0])}</span><b>${esc(a.name)}</b><small>${esc((a.aliases || []).join(' · ') || '별칭 없음')}</small></button></div>`).join('') || '<p class="m3-muted">등록된 인물이 없습니다.</p>'}</div>
       <div class="m3-sechead"><span class="m3-title-help"><b>인지 현황</b><small class="m3-muted">정보 ${c.facts.length}개 · 이번 턴 선택 ${pick}개</small></span>${btn('정보 추가', 'ftNew', { cls: 'mini', icon: 'plus' })}</div>
@@ -83574,24 +83637,63 @@ function recordExcerpt(text,q){text=String(text||'');const lower=text.toLowerCas
 
 function personOptions(){return [...V.cog.actors.map(a=>['actor:'+a.id,a.name]),...V.chars.rows.filter(c=>!V.cog.actors.some(a=>[a.name,...(a.aliases||[])].includes(c.title))).map(c=>['char:'+c.id,c.title+' · 캐릭터 설정'])];}
 
-function personRecords(key){
+function personRecords(key,linkedOnly=false){
     const actor=key.startsWith('actor:')?V.cog.actors.find(a=>'actor:'+a.id===key):null;
     const character=key.startsWith('char:')?V.chars.rows.find(c=>'char:'+c.id===key):null;
     const person=actor||character;if(!person)return {person:null,rows:[]};
-    const names=[person.name||person.title,...(person.aliases||[])].map(x=>String(x).trim().toLowerCase()).filter(Boolean),exact=x=>names.includes(String(x||'').trim().toLowerCase());
+    const normalize=linkedOnly?speechNameKey:name=>String(name||'').trim().toLowerCase();
+    const names=[person.name||person.title,...(person.aliases||[])].map(normalize).filter(Boolean);
+    const unique=new Set(names),exact=name=>unique.has(normalize(name));
+    // Only unambiguous names may link a record without an actor ID.
+    if(linkedOnly){
+      for(const other of V.cog.actors){
+        if(other.id===actor.id)continue;
+        for(const n of [other.name,...(other.aliases||[])])unique.delete(normalize(n));
+      }
+    }
     const rows=[];
     for(const r of recordIndex()){
       if(r.k==='인지'){
         if(!actor)continue;const f=r.fact,k=f.know?.[actor.id]||'unverified',cons=(f.con||[]).filter(c=>c.h===actor.id||c.t===actor.id);
         if(k==='unverified'&&!cons.length)continue;
         const name=id=>V.cog.actors.find(a=>a.id===id)?.name||id;
-        rows.push({...r,copy:(L.know[k]||k)+'\n'+r.copy+cons.map(c=>'\n'+name(c.h)+' → '+name(c.t)+'에게 숨김 · '+c.scope+(c.pub?' · 공개용 '+c.pub:'')).join(''),match:'저장된 인지·은폐'});continue;
+        rows.push({...r,status:L.know[k]||k,copy:(linkedOnly?'':(L.know[k]||k)+'\n')+r.copy+cons.map(c=>'\n'+name(c.h)+' → '+name(c.t)+'에게 숨김 · '+c.scope+(c.pub?' · 공개용 '+c.pub:'')).join(''),match:'저장된 인지·은폐'});continue;
       }
+      if(linkedOnly&&r.k!=='관계·감정선'&&r.k!=='호칭·말투')continue;
       const direct=r.k==='관계·감정선'||r.k==='호칭·말투'?((actor&&r.speakerActorId)?r.speakerActorId===actor.id:exact(r.speaker))||((actor&&r.targetActorId)?r.targetActorId===actor.id:exact(r.target)):r.k==='캐릭터'?exact(r.title)||(r.aliases||[]).some(exact):false;
+      if(linkedOnly){if(direct)rows.push(r);continue;}
       const text=[r.title,r.copy,...(r.aliases||[])].join(' ').toLowerCase();
       if(direct||names.some(n=>text.includes(n)))rows.push({...r,match:direct?'이름·별칭 연결':'관련 검색 결과'});
     }
     return {person,actor,rows};
+  }
+
+function actorSheet(d){
+    const x=d.draft,tab=d.actorTab||'base';
+    const actor=!d.isNew&&V.cog.actors.find(a=>a.id===d.ref);
+    const kinds={facts:'인지',relations:'관계·감정선',speech:'호칭·말투'};
+    const rows=actor?personRecords('actor:'+d.ref,true).rows:[];
+    const nav=d.isNew?'':'<div class="m3-unified-tabs m3-actor-tabs" role="group" aria-label="인물 설정">'+
+      [['base','기본'],['facts','인지'],['relations','관계'],['speech','호칭']].map(([key,label])=>{
+        const count=key==='base'?'':' '+rows.filter(r=>r.k===kinds[key]).length;
+        return `<button type="button" class="${tab===key?'active':''}" aria-pressed="${tab===key}" data-act="actorTab" data-arg="${key}">${label}${count}</button>`;
+      }).join('')+'</div>';
+    const title=d.isNew?'인물 추가':esc(actor?.name||x.name);
+    if(tab!=='base'){
+      const list=rows.filter(r=>r.k===kinds[tab]);
+      const body=list.map(r=>card('actor-'+d.id+'-'+r.key,esc(r.title),r.act==='spSourceEdit'?'자료집 기본':esc(r.status||''),
+        `<p class="wp-th-pre">${esc(r.copy)}</p>`,btn(r.act==='spSourceEdit'?'원본 편집':'편집',r.act,{arg:r.arg,cls:'mini',icon:'edit'}))).join('');
+      return sheet(d,{title,cls:'m3-actor',body:nav+(body||empty('연결된 '+kinds[tab]+' 기록이 없습니다.'))});
+    }
+    const tools=d.isNew?'':fold('actor-tools-'+d.id,'인물 관리',`
+      ${unlockOk(d)?'<p class="m3-muted">'+UNLOCK_HELP+'</p>':''}
+      <div class="m3-card-actions">${unlockFoot(d,'acRelease',d.ref)}${delBtn(d)}</div>`);
+    const body=nav+field('이름',inp(D(d,'name'),x.name||''))+field('별칭',inp(D(d,'aliases'),x.aliases||''),'여러 개는 쉼표로 구분')+
+      `<div class="m3-stack">${tog('내 캐릭터 (PC)',D(d,'pc'),x.pc)}
+      ${tog('현장 자동 감지',D(d,'presenceAuto'),x.presenceAuto,'인물 정리 때 등장과 퇴장을 확인합니다.')}
+      ${tog('지금 현장에 있음',D(d,'present'),x.present,x.presenceAuto?'직접 바꾸려면 자동 감지를 끄세요.':'현장 인물을 기준으로 인지 정보를 고릅니다.').replace('<input ',x.presenceAuto?'<input disabled ':'<input ')}
+      </div>`+tools;
+    return sheet(d,{title,cls:'m3-actor',body,foot:closeBtn(d,'취소')+saveBtn(d)});
   }
 
 function personDossierSheet(d){
@@ -84606,7 +84708,7 @@ eSlot(d) {
     },
 eState(d) { const x = d.draft; return sheet(d, { title: '현재상태 섹션 편집', desc: '이 섹션만 고칩니다', body: `${field('제목', inp(D(d, 'title'), x.title || ''))}${field('본문', ta(D(d, 'body'), x.body || '', '', '200'))}`, foot: `${d.canDelete === false ? '' : delBtn(d)}${SP}${closeBtn(d, '취소')}${saveBtn(d)}` }); },
 eLog(d) { const x = d.draft; return sheet(d, { title: '날짜로그 블록 편집', desc: '날짜와 사건 제목이 같으면 같은 블록으로 봅니다', body: `<div class="m3-grid2">${field('날짜', inp(D(d, 'date'), x.date || ''))}${field('사건 제목', inp(D(d, 'title'), x.title || ''))}</div>${field('본문', ta(D(d, 'body'), x.body || '', '', '180'))}${x.pin !== undefined ? `<div class="m3-stack">${tog('항상 호출', D(d, 'pin'), x.pin, '관련도와 상관없이 매번 넣음')}${tog('자동 호출에서 제외', D(d, 'ex'), x.ex, '직접 고를 때만 들어감')}</div>` : ''}`, foot: `${delBtn(d)}${SP}${closeBtn(d, '취소')}${saveBtn(d)}` }); },
-eRelationship(d) {const x=d.draft;return sheet(d,{title:d.isNew?'관계·감정선 추가':'관계·감정선 편집',desc:'주체 → 대상 방향의 감정·태도입니다. 역방향은 별도 기록합니다.',body:`<div class="m3-grid2">${field('주체',inp(D(d,'speaker'),x.speaker))}${field('대상',inp(D(d,'target'),x.target))}</div>${field('현재 관계·감정의 깊이 · 700자',ta(D(d,'current'),x.current))}${field('핵심 변화 · 전체 원문',ta(D(d,'trajectory'),x.trajectory),'긴 이력도 내용 그대로 나눠 보관합니다. 주입에는 최근·관련 전환을 선택하며, 이 편집창에서는 전체 내용을 수정합니다.')}${field('남은 쟁점 · 400자',ta(D(d,'unresolved'),x.unresolved))}${tog('이 관계 주입 사용',D(d,'enabled'),x.enabled!==false,'끄면 이 관계만 주입 후보에서 제외합니다. 저장값은 유지됩니다.')}${tog('수동 보호',D(d,'manual'),x.manual,'켜면 AI가 이 방향을 수정하지 않습니다.')}${tog('항상 주입 후보에 포함',D(d,'pinned'),x.pinned,'꺼져 있으면 현재 맥락의 CHAR 이름·별칭으로 선택합니다.')}`,foot:`${!d.isNew?delBtn(d):''}${SP}${closeBtn(d,'취소')}${saveBtn(d)}`});},
+eRelationship(d) {const x=d.draft;return sheet(d,{title:d.isNew?'관계·감정선 추가':'관계·감정선 편집',desc:'주체 → 대상 방향의 감정·태도입니다. 역방향은 별도 기록합니다.',body:`<div class="m3-grid2">${field('주체',inp(D(d,'speaker'),x.speaker),esc(d.nameHint?.speaker||''))}${field('대상',inp(D(d,'target'),x.target),esc(d.nameHint?.target||''))}</div>${field('현재 관계·감정의 깊이 · 700자',ta(D(d,'current'),x.current))}${field('핵심 변화 · 전체 원문',ta(D(d,'trajectory'),x.trajectory),'긴 이력도 내용 그대로 나눠 보관합니다. 주입에는 최근·관련 전환을 선택하며, 이 편집창에서는 전체 내용을 수정합니다.')}${field('남은 쟁점 · 400자',ta(D(d,'unresolved'),x.unresolved))}${tog('이 관계 주입 사용',D(d,'enabled'),x.enabled!==false,'끄면 이 관계만 주입 후보에서 제외합니다. 저장값은 유지됩니다.')}${tog('수동 보호',D(d,'manual'),x.manual,'켜면 AI가 이 방향을 수정하지 않습니다.')}${tog('항상 주입 후보에 포함',D(d,'pinned'),x.pinned,'꺼져 있으면 현재 맥락의 CHAR 이름·별칭으로 선택합니다.')}`,foot:`${!d.isNew?delBtn(d):''}${SP}${closeBtn(d,'취소')}${saveBtn(d)}`});},
 eThread(d) {const x=d.draft;return sheet(d,{title:d.isNew?'서사 고리 직접 추가':'서사 고리 편집',desc:d.isNew?'직접 추가한 항목은 AI가 고치거나 닫지 않습니다.':unlockOk(d)?UNLOCK_HELP:d.manual?'':'고치면 직접 관리하는 항목이 되어 AI가 내용을 바꾸거나 닫지 않습니다.',body:`<div class="m3-grid2">${field('종류',selc(D(d,'kind'),x.kind,WishThreads.KINDS.map(k=>[k,WishThreads.kindLabel(k)])))}${field('기한·계기 · 선택',inp(D(d,'due'),x.due||''))}</div>${field('제목',inp(D(d,'title'),x.title||'','예: 하쿠에게 한 대가 경고'))}${field('내용',ta(D(d,'detail'),x.detail||'','','120'),WishThreads.FULL_KINDS.has(x.kind)?"끝에 '지금: …'을 쓰면 매 턴 목록에는 그 부분만 들어갑니다.":'')}${field('누가 → 누구 · 쉼표로 구분',inp(D(d,'who'),x.who||''))}${tog('매 턴 넣기',D(d,'enabled'),x.enabled!==false)}`,foot:`${!d.isNew?delBtn(d):''}${unlockFoot(d,'thRelease',d.ref)}${SP}${closeBtn(d,'취소')}${saveBtn(d)}`});},
     eTimeline(d) {const x=d.draft,others=V.timeline.rows.filter(c=>c.id!==d.ref);return sheet(d,{title:d.isNew?'연표 카드 직접 추가':'연표 카드 편집',desc:d.isNew?'직접 추가한 카드는 AI가 고치지 않습니다.':unlockOk(d)?UNLOCK_HELP:d.manual?'':'고치면 직접 관리하는 카드가 되어 AI가 내용을 바꾸지 않습니다.',body:`<div class="m3-grid2">${field('때',inp(D(d,'when'),x.when||'','예: 3월 2일 · 제국력 312년 봄 · 날짜 미상'))}${field('위치',selc(D(d,'pos'),x.pos,[['0','맨 앞'],...others.map((c,k)=>[String(k+1),'「'+c.title+'」 뒤'])]))}</div>${field('제목',inp(D(d,'title'),x.title||'','12자 안팎'))}${field('계기; 바뀐 것',inp(D(d,'line'),x.line||'','계기; 바뀐 것 · 60자 이하'))}${field('관련 이름',inp(D(d,'names'),x.names||'','쉼표로 구분'))}`,foot:`${!d.isNew?delBtn(d):''}${unlockFoot(d,'tlRelease')}${SP}${closeBtn(d,'취소')}${saveBtn(d)}`});},
 eThreadClose(d) {const x=d.draft,types=WishThreads.closeTypes(d.kind);if(x.type&&!types.includes(x.type))types.push(x.type);return sheet(d,{title:'서사 고리 닫기',desc:esc(d.baseline?.record?.title||d.threadTitle||''),body:`${field('어떻게 끝났나요',selc(D(d,'type'),x.type,types.map(t=>[t,WishThreads.closeWord(d.kind,t)])))}${field('끝난 내용',ta(D(d,'how'),x.how||'','','90'))}${field('날짜 · 선택',inp(D(d,'date'),x.date||'','예: 8월 29일'))}`,foot:`${SP}${closeBtn(d,'취소')}${saveBtn(d,'닫힘으로 저장')}`});},
@@ -84616,7 +84718,7 @@ eEntry(d) {
       const x = d.draft;
       return sheet(d, { title: d.isNew ? '자료 추가' : `${esc(x.name)} 편집`, desc: x.auto ? '자동 카드 · 직접 고치면 수동 보호로 바뀝니다' : unlockOk(d)?UNLOCK_HELP:'', wide: true, body: `<div class="m3-grid2">${field('이름', inp(D(d, 'name'), x.name || ''))}${field('종류', selc(D(d, 'type'), x.type, Object.entries(L.lore)))}</div>${field('호출 키워드 · 쉼표로 구분', inp(D(d, 'triggers'), x.triggers || ''))}${x.type === 'speech' && x.sp ? `<div class="m3-grid2">${field('화자', inp(D(d, 'sp.speaker'), x.sp.speaker || ''))}${field('상대', inp(D(d, 'sp.target'), x.sp.target || ''))}</div><div class="m3-grid2">${field('부르는 말', inp(D(d, 'sp.address'), x.sp.address || ''))}${field('말투', selc(D(d, 'sp.reg'), x.sp.reg, Object.entries(L.reg)))}</div>` : `${field('전체', ta(D(d, 'full'), x.full || '', '', '110'), '앵커이거나 깊게 찾을 때')}<div class="m3-grid2">${field('요약', ta(D(d, 'compact'), x.compact || '', '', '70'), '보통 관련 호출')}${field('한 줄', ta(D(d, 'micro'), x.micro || '', '', '70'), '넓게 찾을 때')}</div>`}<div class="m3-stack">${tog('사용', D(d, 'on'), x.on)}${tog('앵커 · 항상 참고', D(d, 'anchor'), x.anchor, '관련도와 상관없이 매턴 전체 내용을 넣음')}</div>`, foot: `${!d.isNew ? delBtn(d) : ''}${unlockFoot(d,'enRelease',d.pack+'|'+d.ref)}${SP}${closeBtn(d, '취소')}${saveBtn(d)}` });
     },
-eActor(d) { const x = d.draft; return sheet(d, { title: d.isNew ? '인물 추가' : `${esc(x.name)} 편집`, desc:unlockOk(d)?UNLOCK_HELP:'', body: `${field('이름', inp(D(d, 'name'), x.name || ''))}${field('별칭 · 쉼표로 구분', inp(D(d, 'aliases'), x.aliases || ''))}<div class="m3-stack">${tog('사용자 캐릭터 (PC)', D(d, 'pc'), x.pc)}${tog('현장 여부 자동 감지',D(d,'presenceAuto'),x.presenceAuto,'등장·퇴장에 따라 자동 변경')}${tog('지금 현장에 있음', D(d, 'present'), x.present, x.presenceAuto?'자동 결과 · 수동 변경은 위 옵션 OFF':'직접 설정 · 현장 인물 기준으로 인지를 고릅니다').replace('<input ',x.presenceAuto?'<input disabled ':'<input ')}<p class="m3-muted">통합 갱신의 인물 묶음이 켜져 있어야 자동으로 바뀝니다. 확정된 대화를 설정 주기마다 확인하며, 최신 1턴은 다음 답변 뒤 반영됩니다. 이름 언급만으로 현장에 있다고 판단하지 않습니다.</p></div>`, foot: `${!d.isNew ? delBtn(d) : ''}${unlockFoot(d,'acRelease',d.ref)}${SP}${closeBtn(d, '취소')}${saveBtn(d)}` }); },
+eActor:actorSheet,
 eFact(d){
       const x = d.draft;
       const html = sheet(d, { title: d.isNew ? '인지 정보 추가' : '인지 정보 편집', desc: unlockOk(d) ? UNLOCK_HELP : '', body: `<div class="wp-fact-top">${field('이름', inp(D(d, 'label'), x.label || ''))}${field('종류', selc(D(d, 'type'), x.type, Object.entries(L.fact)))}${field('RP 주입', selc(D(d, 'mode'), x.mode, [['auto', '자동 · 필요할 때만'], ['always', '항상 넣기'], ['exclude', '넣지 않기']]))}</div>${field('내용', ta(D(d, 'content'), x.content || '', '', '90'))}
@@ -85101,6 +85203,12 @@ kvPick:a=>WishKoofr.pick(a),
 kvRemove:id=>WishKoofr.remove(id),
 kvRoomPick:a=>WishKoofr.roomPick(a),
 kvRoomAccept:id=>WishKoofr.roomAccept(id),
+actorTab:(tab,button)=>{
+    const d=findDlg(button.closest('[data-dlg]').dataset.dlg);
+    if(!d||d.busy||d.actorTab===tab)return;
+    d.actorTab=tab;
+    button.closest('.m3-dialog-body').scrollTop=0;
+  },
 personDossier:arg=>openSheet('personDossier',{draft:{person:arg||personOptions()[0]?.[0]||'',category:'all',limit:40}}),
 recordsMore:id=>{const d=findDlg(id);if(d)d.draft.limit=(Number(d.draft.limit)||40)+40;},
 usageLedger:localUsageOpen,
@@ -87995,6 +88103,14 @@ html body #wish-rp-root .m3-main .m3-unified-tabs:has(>button:nth-child(2):last-
   }
   html body #wish-rp-root .m3-main :is(.m3-toolbar,.m3-card-actions,.ws-card-foot):has(>button:first-child+button:last-child)>button{width:100%;justify-content:center;margin:0;min-height:38px;padding-inline:5px;white-space:normal;word-break:keep-all}
 }
+html body #wish-rp-root #rpcm-modal #rpcm-person-manual{
+  margin:10px 0 16px;padding:10px 12px;border:1px solid var(--m3-line);border-radius:12px;background:var(--m3-card)
+}
+html body #wish-rp-root #rpcm-modal #rpcm-person-manual>summary{cursor:pointer;color:var(--m3-accent);font-weight:600}
+html body #wish-rp-root #rpcm-modal #rpcm-person-manual>.rpcm-charlib-actions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+html body #wish-rp-root #rpcm-modal #rpcm-person-manual .rpcm-add-btn{min-width:0!important;white-space:normal!important;padding-inline:4px!important;min-height:38px}
+html body #wish-rp-root #rpcm-modal #rpcm-person-core>.m3-sechead:first-child>.m3-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+html body #wish-rp-root #rpcm-modal #rpcm-person-core>.m3-sechead:first-child>.m3-actions>button{justify-content:center;min-width:0;padding-inline:3px;white-space:normal}
 html body #wish-rp-root #rpcm-overlay #rpcm-modal .rpcm-update-intro-actions{
   width:100%!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px!important;align-items:stretch!important
 }
