@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.44
+// @version      4.18.45
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.44' || page.__CMU_41844_BOOT_PENDING__) return;
-    page.__CMU_41844_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.45' || page.__CMU_41845_BOOT_PENDING__) return;
+    page.__CMU_41845_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.44';
+    const VERSION = '4.18.45';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -12808,7 +12808,7 @@ function cmuMain() {
       }
       .cmu-output-dialog .cmu-output-trigger > img { grid-column: 1; grid-row: 1; width: 18px; height: 18px; }
       .cmu-output-dialog .cmu-output-trigger > span:first-of-type {
-        grid-column: 2; grid-row: 1; min-width: 0 !important; white-space: normal !important;
+        grid-column: var(--cmu-output-label-columns, 2) !important; grid-row: 1; min-width: 0 !important; white-space: normal !important;
         overflow-wrap: anywhere; font-size: 13px !important; line-height: 1.35 !important;
       }
       .cmu-output-dialog .cmu-output-trigger > span:nth-of-type(2) {
@@ -16808,11 +16808,13 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             CMU_DRAFT.roomId === room && CMU_DRAFT.input === input && input?.isConnected &&
             cmuDraftEnabled() && cmuDraftRoomId() === room && isChatInputElement(input) && !cmuUserNoteGuardActive();
     }
-    function cmuDraftVacant(input) {
+    function cmuDraftVacant(input, trim = false) {
         // Do not select the contents of a live composition, even if formatted
         // draft serialization sees an empty paragraph or only a placeholder.
         const raw = /^(INPUT|TEXTAREA)$/.test(input.tagName) ? input.value : input.textContent;
-        return !/[^\s\u200B]/.test(raw) && cmuDraftIsBlank(cmuDraftReadText(input));
+        // Whitespace alone can clear a stored draft, but it is still user input
+        // and must never be overwritten by an incoming restoration.
+        return !(trim ? /[^\s\u200B]/ : /[^\u200B\uFEFF]/).test(raw) && cmuDraftIsBlank(cmuDraftReadText(input));
     }
     async function cmuDraftApplyText(input, text, room, token) {
         const current = () => cmuDraftCanRestore(input, room, token);
@@ -17093,38 +17095,71 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }, delay);
         });
     }
-    function cmuDraftSync() {
-        clearTimeout(CMU_DRAFT.syncTimer);
-        CMU_DRAFT.syncTimer = setTimeout(() => {
-            const newRoomId = cmuDraftRoomId();
-            if (CMU_DRAFT.roomId !== newRoomId) {
-                cmuDraftFlush('route-change');
-                cmuDraftClearPending('route-change');
-                CMU_DRAFT.composing = false;
-                CMU_DRAFT.roomId = newRoomId;
-                CMU_DRAFT.input = null;
-                CMU_DRAFT.restoredInput = null;
-                CMU_DRAFT.restoreAttemptedInput = null;
-                CMU_DRAFT.restoreToken += 1;
-                CMU_DRAFT.lastSavedHash = '';
+    function cmuDraftBindInput(input) {
+        const previous = CMU_DRAFT.input;
+        const replaced = previous && !previous.isConnected;
+        // Focus can arrive well before the debounced DOM scan. Only hand off
+        // live unsent text, never a different room's or a pending send's draft.
+        const unsaved = CMU_DRAFT.saveTimer || CMU_DRAFT.composing;
+        const carry = replaced && !CMU_DRAFT.pending && CMU_DRAFT.restoreAttemptedInput === previous
+            ? cmuDraftReadText(previous) : '';
+        if (replaced) cmuDraftFlush('input-replaced');
+        CMU_DRAFT.composing = false;
+        CMU_DRAFT.input = input;
+        CMU_DRAFT.restoredInput = null;
+        CMU_DRAFT.restoreAttemptedInput = null;
+        cmuDraftScheduleRestore();
+        if (cmuDraftIsBlank(carry)) return;
+        const room = CMU_DRAFT.roomId;
+        const resume = () => {
+            if (CMU_DRAFT.input !== input || CMU_DRAFT.roomId !== room || CMU_DRAFT.pending ||
+                CMU_DRAFT.restoring || CMU_DRAFT.restoreAttemptedInput === input ||
+                document.activeElement !== input || !cmuDraftCanRestore(input, room, CMU_DRAFT.restoreToken)) return;
+            // Confirmation can remove the draft before the old editor is cleared.
+            if (!unsaved) {
+                const saved = cmuDraftLoad(room);
+                if (saved?.pendingSend || saved?.text !== carry) return;
             }
+            if (cmuDraftVacant(input)) cmuDraftApplyText(input, carry, room, CMU_DRAFT.restoreToken);
+            if (!cmuDraftVacant(input)) CMU_DRAFT.restoreAttemptedInput = input;
+        };
+        if (document.activeElement === input) resume();
+        else input.addEventListener('focusin', resume, { once:true });
+    }
+    function cmuDraftSyncRoom(editing = false) {
+        const newRoomId = cmuDraftRoomId();
+        if (CMU_DRAFT.roomId === newRoomId) return;
+        // pushState/replaceState already flushed the old room. Once editing
+        // starts, the DOM may hold the new room's first keystroke.
+        if (editing) cmuDraftCancelSave();
+        else cmuDraftFlush('route-change');
+        cmuDraftClearPending('route-change');
+        CMU_DRAFT.composing = false;
+        CMU_DRAFT.roomId = newRoomId;
+        CMU_DRAFT.input = null;
+        CMU_DRAFT.restoredInput = null;
+        CMU_DRAFT.restoreAttemptedInput = null;
+        CMU_DRAFT.restoreToken += 1;
+        CMU_DRAFT.lastSavedHash = '';
+    }
+    function cmuDraftSync(immediate = false) {
+        clearTimeout(CMU_DRAFT.syncTimer);
+        const sync = () => {
+            cmuDraftSyncRoom();
             if (!cmuDraftEnabled())
                 return;
             const input = findChatInput();
             if (!(input instanceof Element))
                 return;
             if (CMU_DRAFT.input !== input) {
-                if (CMU_DRAFT.input && !CMU_DRAFT.input.isConnected) cmuDraftFlush('input-replaced');
-                CMU_DRAFT.composing = false;
-                CMU_DRAFT.input = input;
-                CMU_DRAFT.restoredInput = null;
-                CMU_DRAFT.restoreAttemptedInput = null;
-                cmuDraftScheduleRestore();
+                cmuDraftBindInput(input);
             }
             else if (!CMU_DRAFT.restoreBusy && !CMU_DRAFT.restoredInput && CMU_DRAFT.restoreAttemptedInput !== input) {
                 cmuDraftScheduleRestore();
             }
-        }, 40);
+        };
+        if (immediate) sync();
+        else CMU_DRAFT.syncTimer = setTimeout(sync, 40);
     }
     function cmuDraftSettingsChanged(key) {
         if (key !== 'draftAutoSave')
@@ -17145,6 +17180,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         CMU_DRAFT.roomId = cmuDraftRoomId();
         cmuDraftCleanupOld();
         function userEdit(input) {
+            cmuDraftSyncRoom(true);
             if (CMU_DRAFT.restoreAttemptedInput !== input || CMU_DRAFT.restoreBusy)
                 CMU_DRAFT.restoreToken += 1;
             if (CMU_DRAFT.input !== input) {
@@ -17196,10 +17232,10 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 // Some mobile editors omit compositionstart. Retain a trailing
                 // save but never delete the last draft on an interim blank.
                 cmuDraftCancelSave();
-                if (!cmuDraftVacant(input)) cmuDraftScheduleSave('partial-input');
+                if (!cmuDraftVacant(input, true)) cmuDraftScheduleSave('partial-input');
                 return;
             }
-            if (cmuDraftVacant(input)) {
+            if (cmuDraftVacant(input, true)) {
                 cmuDraftCancelSave();
                 if (CMU_DRAFT.pending) CMU_DRAFT.pending.sawComposerEmpty = true;
                 else cmuDraftDelete(CMU_DRAFT.roomId, 'input-cleared');
@@ -17258,8 +17294,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 cmuDraftSync();
         }, true);
         cmuListen(document, 'focusin', e => {
-            if (isChatInputElement(e.target))
-                cmuDraftSync();
+            if (!isChatInputElement(e.target)) return;
+            // Bind a replacement to its current room before the first beforeinput.
+            cmuDraftSync(!!CMU_DRAFT.input && !CMU_DRAFT.input.isConnected);
         }, true);
         cmuDraftSync();
     }
@@ -43795,7 +43832,9 @@ html body .cmu-output-dialog .cmu-output-trigger:not(:has(>img,>span)){
  width:100%!important;max-width:100%!important;padding-inline:6px!important;
  word-break:keep-all!important;overflow-wrap:anywhere!important;white-space:normal!important
 }
-html body .cmu-output-dialog .cmu-output-trigger:not(:has(>img))>span:first-of-type{grid-column:1/3!important}
+/* Keep :has() on the trigger. A descendant span selector also invalidates
+   every message badge in Chromium when the composer counter changes. */
+html body .cmu-output-dialog .cmu-output-trigger:not(:has(>img)){--cmu-output-label-columns:1/3}
 html body .cmu-output-dialog .cmu-output-trigger :is(div,span){max-width:100%!important;min-width:0!important}
 html body :is([data-cmu-choice-ui=drawer],.cmu-output-dialog){isolation:isolate}
 /* Keep original portal stacking when the page sets one. */
@@ -43910,7 +43949,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41844_BOOT_PENDING__;
+        delete page.__CMU_41845_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
