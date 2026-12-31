@@ -91,6 +91,18 @@ async function checkFooter(b,path){
     const host=document.querySelector('#composer-host'),strip=document.querySelector('#igx-live-popup');
     const bar=document.querySelector('#chud-sidebar'),out=[];
     const gap=()=>bar.getBoundingClientRect().top-strip.getBoundingClientRect().bottom;
+    // Simulate a change to the footer inset when the native shortcut menu closes.
+    // Check the first paint as well as the settled position.
+    const footer = host.firstElementChild;
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    for (const inset of ['16px','']) {
+      footer.style.paddingBottom = inset;
+      await frame();
+      out.push(gap());
+      await frame();
+      out.push(gap());
+    }
     for(const el of [host.firstElementChild,host])for(const move of ['none','translateY(-16px)','none']){
       el.style.transform=move;
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));

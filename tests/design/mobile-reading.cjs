@@ -2162,9 +2162,63 @@ async function editScroll(b, story) {
     } finally { await p.close(); }
 }
 
+// A native shortcut menu can hide the transcript from assistive technology
+// until after the list disappears. Edge can resize during that interval.
+async function shortcutBack(b, whole) {
+    const p = await chat(b, { reverse: true, edge: whole ? 'reverse' : 'standard' });
+    try {
+        await p.evaluate(() => { freeScroll(0); jump(); });
+        const input = p.locator('#compose textarea');
+        await input.tap();
+        await p.keyboard.insertText('/');
+        const draft = await input.inputValue();
+        await p.evaluate(whole => {
+            const target = whole ? document.querySelector('main') : document.querySelector('#latest').parentElement;
+            const picker = document.createElement('div');
+            picker.id = 'commands';
+            picker.style.cssText = 'position:fixed;bottom:245px;left:8px;width:390px;z-index:100';
+            picker.innerHTML = '<div><button role="tab">제작자 단축어</button><button role="tab">내 단축어</button></div>' +
+                '<div style="overflow:auto"><div data-command-id="one">/여행 <button id="more">더보기</button></div></div>' +
+                '<div><button>+ 단축어 추가</button></div>';
+            document.body.append(picker);
+            picker.querySelector('#more').onclick = () => {
+                const menu = document.createElement('div');
+                menu.setAttribute('role','menu');
+                menu.style.cssText = 'position:fixed;top:80px;left:200px;z-index:110';
+                menu.innerHTML = '<button role="menuitem">고정 해제</button>';
+                document.body.append(menu);
+                menu.firstChild.focus();
+                target.setAttribute('aria-hidden','true');
+                menu.onclick = () => { menu.remove(); target.removeAttribute('aria-hidden'); };
+            };
+        }, whole);
+        await p.getByRole('button',{name:/단축어 편집/}).waitFor({ timeout: 3500 });
+        if (whole) await wheel(p, -430);
+        const before = await measure(p);
+        await p.locator('#more').tap();
+        await p.evaluate(() => { visualViewport.height = 747; visualViewport.dispatchEvent(new Event('resize')); });
+        await p.waitForTimeout(250);
+        await p.evaluate(() => {
+            document.querySelector('#commands').remove();
+            visualViewport.height = 759;
+            visualViewport.dispatchEvent(new Event('resize'));
+        });
+        await p.waitForTimeout(330);
+        await p.getByRole('menuitem').tap();
+        const closed = await measure(p, 360);
+        const end = await wheel(p, 1100);
+        console.log('shortcut back', whole, { before, closed, end });
+        assert.ok(Math.abs(closed.y - before.y) < 2 && Math.abs(closed.gap - before.gap) < 2, 'closing the menu must keep the reading position');
+        assert.ok(end.gap >= 4 && end.gap < 48 && (whole ? Math.abs(end.y) : end.remaining) < 2, 'no blank scroll range after shortcut menu');
+        assert.equal(await input.inputValue(), draft);
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
 (async () => {
     const b = await browser();
     try {
+        for (const whole of [false,true]) await shortcutBack(b, whole);
         for (const story of [true,false]) await editScroll(b, story);
         for (const edge of ['nested','reverse']) {
             await streamHandoff(b, edge);
