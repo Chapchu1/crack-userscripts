@@ -627,7 +627,8 @@ async function directRect(b) {
     }
 }
 
-(async () => {
+module.exports = { coverPage };
+if (require.main === module) (async () => {
     const b = await browser();
     try {
         await coverReopen(b);

@@ -8,7 +8,7 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 
 | 스크립트 | 버전 | 설치 |
 |---|---:|---|
-| Crack Mobile Utility · 모바일 유틸 | 4.18.51 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
+| Crack Mobile Utility · 모바일 유틸 | 4.18.52 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-mobile-utility.user.js) |
 | Wish RP Suite · 위시 RP 매니저 | 0.5.169 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/wish-rp-suite.user.js) |
 | Crack TXT → ChatGPT 전송기 (모바일) | 1.3.3 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-txt-chatgpt-mobile.user.js) |
 | ✨ Crack Muse Writer (AI 답변 커스텀) | 5.3.0 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-muse-writer.user.js) |
@@ -17,6 +17,12 @@ Tampermonkey에서 바로 설치하고 GitHub를 통해 자동 업데이트할 �
 | Crack Custom Room · 내 이미지 배경 | 4.3.10 | [설치하기](https://raw.githubusercontent.com/Chapchu1/crack-userscripts/main/crack-custom-room-background.user.js) |
 
 배경·테마 스크립트는 사용하는 배경 방식에 맞는 하나를 선택하세요. 기본 테마 36개와 추가 테마 44개를 제공하며, 캐릭터 장식과 채팅창 이미지는 자동으로 불러옵니다. 이미지 ZIP을 따로 설치할 필요가 없습니다. [테마 설치 안내](THEMES-INSTALL.md)
+
+## 2026년 12월 31일 모바일 유틸 4.18.52
+
+- 모바일 Edge에서 단축어 더보기로 초점이 옮겨간 뒤, 키보드가 닫혔는데도 이전 화면 높이가 다시 들어와 목록과 메뉴가 위아래로 튀던 현상을 줄였습니다. 입력창이 제자리로 돌아오고 화면 하단을 실제로 누를 수 있을 때만 적용합니다.
+- 좁은 화면에서 더보기를 누른 손가락 아래로 메뉴가 이동해도 그 탭으로 명령까지 실행되지 않게 했습니다. 원하는 명령은 메뉴가 열린 뒤 따로 누르면 됩니다.
+- 키보드를 다시 열 때 단축어 창의 높이와 위치를 함께 맞춰 첫 줄이 잠깐 잘리는 문제를 수정했습니다. 입력 내용과 단축어 저장 방식은 그대로입니다.
 
 ## 2026년 12월 31일 모바일 유틸 4.18.51 · 위시 RP 0.5.169
 

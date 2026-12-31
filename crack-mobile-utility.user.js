@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.51
+// @version      4.18.52
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.51' || page.__CMU_41851_BOOT_PENDING__) return;
-    page.__CMU_41851_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.52' || page.__CMU_41852_BOOT_PENDING__) return;
+    page.__CMU_41852_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.51';
+    const VERSION = '4.18.52';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -31840,7 +31840,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         // The native row menu is portalled outside the picker. Its original
         // position can predate a keyboard resize or our own picker translation.
-        let more = null, pendingTrigger = null;
+        let more = null, pendingTrigger = null, openingTouch = null;
         const rowId = el => {
             const row = el.closest('[data-shortcut-id],[data-command-id]');
             return row?.dataset.shortcutId || row?.dataset.commandId;
@@ -31934,16 +31934,18 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                 if (rect.right > boxRect.left && rect.left < boxRect.right && rect.top <= boxRect.top && boxRect.top - rect.top <= 96)
                     edge = Math.min(edge, rect.top);
             }
-            const top = v.top + 8, bottom = Math.min(v.measuredBottom ?? v.bottom, edge) - 6;
+            const top = v.top + 8, bottom = Math.min(placement.limit, edge) - 6;
             const available = Math.floor(bottom - top);
             if (available < 40 || boxRect.width < 100) return;
             return { v, top, bottom, available, box, host, radio };
         }
         // Native positioning runs in animation frames too. A second rAF would
         // paint the old correction on top of the new coordinates for one frame.
-        // Only move the two surfaces here, leaving sizing to the layout pass.
+        // Measure the new height before translating, including on the first
+        // frame after the composer moves. Otherwise the list jumps twice.
         function alignPopup(bounds) {
             const { v, top, bottom } = bounds;
+            fitStyle(S.root, 'max-height', `${bounds.available}px`);
             const saved = L.styles.get(S.root)?.get('translate');
             if (L.shift && saved && (S.root.style.getPropertyValue('translate') !== saved.applied || S.root.style.getPropertyPriority('translate') !== 'important')) L.shift = null;
             if (!L.shift) {
@@ -31992,7 +31994,6 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             L.compact = compactLayout;
             fitStyle(S.root, 'box-sizing', 'border-box');
             fitStyle(S.root, 'min-height', '0px');
-            fitStyle(S.root, 'max-height', `${available}px`);
             fitStyle(S.root, 'min-width', '0px');
             fitStyle(S.root, 'max-width', `${Math.max(100, v.width - 16)}px`);
             fitStyle(S.root, 'display', 'flex');
@@ -32382,7 +32383,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
         }
         function detachRoot() {
-            pendingTrigger = null;
+            openingTouch = pendingTrigger = null;
             releaseMore(allowed() && !visible(S.root));
             releaseFit();
             removeDecorations();
@@ -32568,7 +32569,23 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             }
             listen(document, 'scroll', e => { if (more || !S.root?.contains(elOf(e.target))) queueFit(); }, true);
             listen(document, 'keyup', e => { if (e.key === '/' && isEditor(elOf(e.target))) discover(); }, true);
+            // A row menu can open on pointerdown, then move a command under
+            // the finger before Chrome sends click. Its ARIA link may arrive
+            // later and even the original icon may have been replaced.
+            listen(document, 'pointerdown', e => {
+                openingTouch = null;
+                if (e.pointerType !== 'touch' || !L.list?.contains(e.target)) return;
+                const trigger = elOf(e.target)?.closest('[aria-haspopup="menu"]');
+                if (trigger) openingTouch = { trigger, id: e.pointerId };
+            }, true);
             listen(document, 'click', e => {
+                const touch = openingTouch;
+                openingTouch = null;
+                if (touch && e.pointerType === 'touch' && e.pointerId === touch.id &&
+                    L.list?.contains(touch.trigger) && touch.trigger.getAttribute('aria-expanded') === 'true' &&
+                    !touch.trigger.contains(e.target)) {
+                    e.preventDefault(); e.stopImmediatePropagation(); return;
+                }
                 const el = elOf(e.target)?.closest('button,[role="button"]');
                 if (el && !own(el) && (/단축어/.test(el.getAttribute('aria-label') || '') || labelText(el) === '/')) discover();
             }, true);
@@ -34506,10 +34523,32 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return { known: true, requested, effective, min, max, limited: Math.abs(effective - requested) > .5,
                 reference: 'viewport', source: live ? 'current' : 'last-keyboard', mode: S.dock ? 'top-layer' : 'native' };
         }
+        // After focus leaves the editor, Edge can replay the previous IME
+        // viewport even though the entire closed composer is reachable.
+        // Only the shortcut popup may use the restored layout in this case.
+        function restoredPopupSurface(v, input, box) {
+            if (!v.keyboard || v.geometry || v.resizedLayout || editable(document.activeElement) ||
+                document.activeElement?.isContentEditable || document.hidden || !edgeAuto() || !automatic() || !coverScreen(v.width) || siteWidget() ||
+                Math.abs(v.scale - 1) > .01 || v.top < -2 || v.top > 32 || Math.abs(v.left) > 2 ||
+                Math.abs(window.innerHeight - document.documentElement.clientHeight) > 2) return false;
+            // A quick tap can leave our own geometry request pending after blur.
+            if (keyboardOverlayMode() && !(K.owner === input && !K.seen && v.imeHeight === 0)) return false;
+            const unit = v.width / 1080, height = v.layoutLimit;
+            if (!standardClosedCover(height / unit, box.getBoundingClientRect().bottom / unit)) return false;
+            if (v.imeHeight) {
+                const rect = keyboardRect();
+                if (!rect || !coverImeMatches(rect.height, unit) || Math.abs(rect.left) > 2 ||
+                    Math.abs(rect.right - v.width) > 2 || Math.abs(rect.bottom - height) > 2) return false;
+            }
+            return coverReachable(v.width, height);
+        }
         function placement() {
             const input = options.composer?.();
             const context = input && (S.host?.isConnected && S.box?.contains(input) ? { host: S.host, box: S.box } : findContext(input));
-            return context ? { ...context, viewport: viewport(false) } : null;
+            if (!context) return null;
+            const v = viewport(false);
+            const limit = restoredPopupSurface(v, input, context.box) ? v.layoutLimit : v.measuredBottom;
+            return { ...context, viewport: v, limit };
         }
         return { sync, schedule, reset, owns, cancelFollow, report, calibration, placement, view: (calibrated = true) => viewport(calibrated && !!options.enabled?.()), dispose() {
             if (S.disposed) return;
@@ -44213,7 +44252,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41851_BOOT_PENDING__;
+        delete page.__CMU_41852_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }

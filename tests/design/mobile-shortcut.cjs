@@ -135,20 +135,120 @@ async function exercise(b,rich,withWish=false){
   assert.deepEqual(p.errors,[]);
  }finally{await p.close();}
 }
+// Edge can replay the old visual viewport after focus has already moved to
+// the menu. The input box and its padded host have returned to full height.
+async function coverMenu(p,{resize,editor},mode){
+ const empty=mode==='coverEmpty';
+ const short=405.33334,full=759.619;
+ await p.locator('#compose').evaluate(el=>el.style.height='169.5px');
+ const frame=()=>p.evaluate(()=>{
+  const rect=id=>document.getElementById(id).getBoundingClientRect();
+  const box=rect('compose'),list=rect('picker'),menu=rect('shortcut-menu'),button=rect('more0');
+  return [box.top,list.top,list.bottom,menu.top,Math.max(menu.top-button.bottom,button.top-menu.bottom)].map(Math.round);
+ });
+ if(empty)await p.evaluate(()=>{navigator.virtualKeyboard.boundingRect=new DOMRect()});
+ await editor.tap();await resize(short);
+ await p.keyboard.insertText('/');
+ await p.locator('.cmu-sce-entry').waitFor();
+ await p.evaluate(()=>{
+  window.popupFrames=[];
+  const sample=()=>{
+   const box=document.getElementById('compose').getBoundingClientRect(),r=document.getElementById('picker').getBoundingClientRect();
+   popupFrames.push([Math.round(box.top),Math.round(r.top),Math.round(r.bottom)]);
+   if(!window.stopSampling)requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+ });
+ if(mode.startsWith('coverTouch')){
+  // A multi-line draft leaves less room than a menu on either side
+  // of the top row. Opening on pointerdown can put an action under the tap.
+  await p.locator('#compose').evaluate(el=>el.style.height='292px');
+  await resize(short);await resize(short);
+  if(mode==='coverTouchReplace')await p.locator('#more0').evaluate(button=>{
+   button.innerHTML='<span style="display:block;height:16px">…</span>';
+  });
+  await p.locator('#more0').tap();
+  await p.waitForTimeout(200);
+  assert.deepEqual(await p.evaluate(()=>actionsDone),[],'opening tap also selected a command');
+  await resize(full);
+  await p.getByRole('menuitem',{name:'고정 해제'}).tap();
+  assert.deepEqual(await p.evaluate(()=>actionsDone),[['more0','고정 해제']]);
+  assert.equal(await editor.textContent(),'/');
+  assert.deepEqual(p.errors,[]);
+  return;
+ }
+ await p.locator('#more0').tap();
+ await p.waitForFunction(()=>document.activeElement.id==='shortcut-menu'&&document.getElementById('compose').getBoundingClientRect().bottom>730);
+ await resize(full);await resize(full);
+ const closed=await frame();
+ assert.equal(closed[0]-closed[2],34,'preserve the 28px host padding and 6px gap');
+ assert.equal(closed[4],6);
+ for(const pan of [0,12/2.625]){
+  await p.evaluate(y=>{visualViewport.offsetTop=y},pan);
+  for(const height of [short,435,486.86,525]){
+   await resize(height);await resize(height);
+   assert.deepEqual(await frame(),closed,'stale visual viewport moved the menu and list at '+height);
+  }
+  await resize(full);await resize(full);
+  assert.deepEqual(await frame(),closed);
+ }
+ const frames=await p.evaluate(()=>{visualViewport.offsetTop=0;return popupFrames.slice()});
+ assert.deepEqual(frames.filter(([y,top,bottom])=>y===closed[0]&&(top!==closed[1]||bottom!==closed[2])),[],
+  'the first frame over the closed composer must use the new height');
+ if(!empty){
+  await p.evaluate(()=>{navigator.virtualKeyboard.boundingRect=new DOMRect(0,406,305,353)});
+  await resize(short);await resize(short);
+  assert.ok((await frame())[2]<=400,'a partial keyboard is not a retained full-width keyboard');
+  await p.evaluate(()=>{navigator.virtualKeyboard.boundingRect=new DOMRect()});
+  await resize(short);await resize(short);
+  assert.deepEqual(await frame(),closed,'keyboard geometry clearing after blur must not move the menu');
+  await p.evaluate(()=>{
+   const field=document.createElement('div');
+   field.id='filter';field.contentEditable='plaintext-only';
+   document.body.append(field);field.focus({preventScroll:true});
+  });
+  await resize(short);await resize(short);
+  assert.ok((await frame())[2]<=400,'another text editor can reopen the keyboard');
+  await p.evaluate(()=>{document.getElementById('filter').remove();document.getElementById('shortcut-menu').focus({preventScroll:true})});
+ }
+ await p.evaluate(()=>{
+  const hit=document.elementFromPoint.bind(document);
+  document.elementFromPoint=(x,y)=>y>405?null:hit(x,y);
+ });
+ await resize(short);await resize(short);
+ assert.ok((await frame())[2]<=400,'genuinely clipped page must keep its viewport limit');
+ await p.evaluate(()=>{delete document.elementFromPoint});
+ await resize(full);
+ await p.keyboard.press('Escape');
+ assert.equal(await p.locator('#shortcut-menu').count(),0);
+ await editor.tap();await resize(short);await resize(short);await p.waitForTimeout(180);
+ const [top,bottom,box]=await p.evaluate(()=>{
+  const r=document.getElementById('picker').getBoundingClientRect();
+  return [r.top,r.bottom,document.getElementById('compose').getBoundingClientRect().top];
+ });
+ assert.ok(top>=7 && bottom<=box-5,'keyboard reopening must not cover either edge');
+ const tops=await p.evaluate(()=>{window.stopSampling=true;return popupFrames.map(row=>row[1])});
+ assert.ok(Math.min(...tops)>=7,'reopening must not clip the header for one frame');
+ assert.equal(await editor.textContent(),'/');
+ assert.deepEqual(await p.evaluate(()=>actionsDone),[]);
+ assert.deepEqual(p.errors,[]);
+}
 // Keep the native popup and its separate menu under site control. Exercise
 // both orders of the portal mount and the button's ARIA link.
 async function nativeMenu(b,mode,width=390){
- const p=await page(b,{width,height:500,path:width===320?'/stories/'+C+'/episodes/'+R:undefined});
+ const cover=mode.startsWith('cover');
+ const p=await page(b,cover?{width:411,height:759,dpr:2.625}:{width,height:500,path:width===320?'/stories/'+C+'/episodes/'+R:undefined});
  try{
   p.setDefaultTimeout(4000);
   await p.context().setOffline(true);
+  const keyboard=cover&&await require('./mobile-keyboard.cjs').coverPage(p);
   await p.evaluate(mode=>{
    const style=document.createElement('style');
    style.textContent=`
     body{margin:0;background:#161619;color:white;font-family:system-ui}
     main{height:100dvh;overflow:hidden}
-    #compose{position:fixed;bottom:12px;left:8px;margin:0;width:calc(100% - 16px);height:148px;box-sizing:border-box;background:#272935}
-    #compose textarea{color:white;height:30px;min-height:30px} #compose>div:last-child button{padding:1px;height:25px}
+    ${mode.startsWith('cover')?'':`#compose{position:fixed;bottom:12px;left:8px;margin:0;width:calc(100% - 16px);height:148px;box-sizing:border-box;background:#272935}
+    #compose textarea{color:white;height:30px;min-height:30px} #compose>div:last-child button{padding:1px;height:25px}`}
     #picker{position:fixed;left:8px;bottom:168px;width:calc(100% - 16px);height:312px;display:flex;flex-direction:column;background:#212125;border:1px solid #777;border-radius:12px;overflow:hidden;z-index:6000}
     #picker button,#actions button{border:0;color:inherit;font:13px system-ui;background:none;padding:7px 5px}
     #picker .tabs,#picker .bottom,#commands>div{display:flex;align-items:center;justify-content:space-between;min-height:40px;padding:0 6px}
@@ -171,7 +271,7 @@ async function nativeMenu(b,mode,width=390){
    if(mode==='scale')picker.style.transform='scale(.5)';
    if(['mount','search','replace','reveal','reopen'].includes(mode)){picker.style.top='12px';picker.style.bottom='auto'}
    picker.innerHTML='<div class="tabs"><button role="tab" aria-selected="true">전체</button><button role="tab">제작자 단축어</button><button role="tab">내 단축어</button><button role="tab">단축어 허브</button></div><div id="commands"></div>';
-   const commands=picker.querySelector('#commands'),input=document.querySelector('#compose textarea');
+   const commands=picker.querySelector('#commands'),input=document.querySelector('#compose textarea,#compose .__chat_input_textarea');
    window.actionsDone=[];
    function draw(mine){
     commands.innerHTML=Array.from({length:mine?42:2},(_,i)=>
@@ -183,7 +283,7 @@ async function nativeMenu(b,mode,width=390){
    draw(true);
    if(mode==='replace'||mode==='reveal')window.nextPicker=picker.cloneNode(true);
    input.addEventListener('input',()=>{
-    if(input.value!=='/')return;
+    if((input.value??input.textContent)!=='/')return;
     if(mode==='wrapper'){
      const host=document.createElement('div');
      host.style.cssText='position:fixed;inset:0;transform:translateZ(0)';
@@ -200,12 +300,13 @@ async function nativeMenu(b,mode,width=390){
     const btn=e.target.closest('[aria-haspopup=menu]');
     if(!btn)return;
     e.preventDefault();
+    if(mode==='coverTouchReplace')btn.textContent='…';
     const pop=document.createElement('div');
     pop.id='actions';pop.setAttribute('data-radix-popper-content-wrapper','');
     pop.innerHTML='<div id="shortcut-menu" role="menu" tabindex="-1" data-state="open" aria-labelledby="'+btn.id+'"><button role="menuitem">수정</button><button role="menuitem">고정 해제</button><button role="menuitem">삭제</button></div>';
     btn.setAttribute('aria-expanded','true');btn.setAttribute('aria-controls','shortcut-menu');
     if(mode==='async')await new Promise(resolve=>setTimeout(resolve,90));
-    if(mode==='lateId'){
+    if(mode==='lateId'||mode==='coverTouchLateId'){
      btn.removeAttribute('aria-controls');
      setTimeout(()=>btn.setAttribute('aria-controls','shortcut-menu'),100);
     }
@@ -236,6 +337,7 @@ async function nativeMenu(b,mode,width=390){
     if(mode==='instant')queueMicrotask(window.unmount);
    });
   },mode);
+  if(cover)return await coverMenu(p,keyboard,mode);
   await run(p,'m');
   if(mode==='coexist'){
    await run(p,'rp',undefined,js=>js.replace('WUI=createWishUI(WUI_ADAPTER);','$& window.closeWish=()=>WUI.close();'));
@@ -502,7 +604,7 @@ async function nativeMenu(b,mode,width=390){
   await exercise(b,true,true);
   for(const mode of ['tabs','hidden','move','scroll','orphan','other','async','lateId',
                      'clipped','recycle','closed','relink','overlay','edge','owner','close','header','footer','idchange','instant',
-                     'mount','search','paint','wrapper','flip','dismiss','layout','coexist','transition','wide','scale','replace','reveal','prehidden','preoff','lateFocus','reopen']){
+                     'mount','search','paint','wrapper','flip','dismiss','layout','coexist','transition','wide','scale','replace','reveal','prehidden','preoff','lateFocus','reopen','cover','coverEmpty','coverTouch','coverTouchLateId','coverTouchReplace']){
    const narrow=['async','lateId','overlay','clipped','edge','wrapper','search','wide','scale'].includes(mode);
    await nativeMenu(b,mode,narrow?320:390);
    console.log('PASS shortcut',mode);
