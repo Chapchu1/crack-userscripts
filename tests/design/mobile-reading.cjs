@@ -2094,9 +2094,78 @@ async function streamInfo(b, edge) {
     } finally { await p.close(); }
 }
 
+// A long reply edit can stay open without focus. After scrolling the gutter,
+// swiping the editable text must still reach the site's action bar.
+async function editScroll(b, story) {
+    const p = await page(b, {width:411,height:759,path:story && '/stories/111111111111111111111111/episodes/222222222222222222222222'});
+    try {
+        await p.context().setOffline(true);
+        await p.evaluate(() => {
+            const group = document.querySelector('[data-role=assistant]');
+            group.insertAdjacentHTML('beforeend','<button id="edit">수정</button>');
+            document.querySelector('[data-role=user] p').style.height = '1300px';
+            document.querySelector('#compose textarea').value = '보내기 전';
+            document.querySelector('#edit').onclick = () => {
+                group.innerHTML = '<div class="ProseMirror tiptap" contenteditable="true" style="background:#403f42;border-radius:14px;line-height:1.6;padding:12px;margin:0 24px">' +
+                    Array.from({length:26}, (_,i) => '<p>['+(i+1)+'] 긴 이야기가 시작되었다. 지난 대화 내용을 확인했다.</p>').join('') +
+                    '<p id="lastInfo">INFO 마지막 항목</p></div><div style="display:flex;justify-content:center"><button id="done">수정 완료</button><button id="cancelEdit">취소</button></div>';
+            };
+            sc.scrollTop = sc.scrollHeight;
+        });
+        await run(p,'m');
+        await p.locator('#edit').tap();
+        const edit = p.locator('#sc .ProseMirror');
+        const original = await edit.textContent();
+        await p.waitForTimeout(480);
+        await p.evaluate(() => Element.prototype.scrollTo.call(sc, {top:sc.scrollHeight}));
+        const session = await p.context().newCDPSession(p);
+        const remaining = () => p.evaluate(() => sc.scrollHeight-sc.clientHeight-sc.scrollTop);
+        async function swipe(x,from,to) {
+            for (let i=0;i<=8;i++) {
+                await session.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',
+                    touchPoints:[{x,y:from+(to-from)*i/8}]});
+                await p.waitForTimeout(20);
+            }
+            await p.waitForTimeout(150);
+            await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+            await p.waitForTimeout(350);
+        }
+        for (let i=0;i<(story?5:2);i++) await swipe(12,155,478);
+        const start = await remaining();
+        assert.ok(start > 500 && await p.evaluate(() => !!document.elementFromPoint(190,465).closest('.ProseMirror')));
+        if (story) {
+            assert.ok(await edit.locator('p').first().evaluate(el => {
+                const r = el.getBoundingClientRect(), v = sc.getBoundingClientRect();
+                return r.top >= v.top && r.bottom <= v.bottom;
+            }), 'first paragraph in view');
+            for (let i=0;i<6;i++) await swipe(190,465,130);
+        } else {
+            await p.mouse.move(190,330);
+            await p.mouse.wheel(0,400);
+            await p.waitForTimeout(340);
+            await p.mouse.wheel(0,400);
+            await p.waitForTimeout(340);
+        }
+        const end = await remaining();
+        console.log('reply edit',story?'touch':'wheel',{start,end});
+        if (process.env.EDIT_SCREEN) await p.screenshot({path:process.env.EDIT_SCREEN+(story?'-touch':'-wheel')+'.png'});
+        assert.ok(end < 2, 'reply controls still out of reach by '+end+'px');
+        for (const id of ['lastInfo','done','cancelEdit']) {
+            assert.ok(await p.locator('#'+id).evaluate(el => {
+                const box = el.getBoundingClientRect();
+                return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+            }), id+' hidden behind composer');
+        }
+        assert.equal(await edit.textContent(),original);
+        assert.equal(await p.locator('#compose textarea').inputValue(),'보내기 전');
+        assert.deepEqual(p.errors,[]);
+    } finally { await p.close(); }
+}
+
 (async () => {
     const b = await browser();
     try {
+        for (const story of [true,false]) await editScroll(b, story);
         for (const edge of ['nested','reverse']) {
             await streamHandoff(b, edge);
             await streamInfo(b, edge);

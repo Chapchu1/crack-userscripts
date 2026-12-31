@@ -32,7 +32,7 @@ async function genericList(b){
   assert.deepEqual(p.errors,[]);
  }finally{await p.close();}
 }
-async function exercise(b,rich){
+async function exercise(b,rich,withWish=false){
  const p=await page(b,{width:390,height:750,path:rich?'/stories/'+C+'/episodes/'+R:undefined});
  try{
   await p.context().setOffline(true);
@@ -56,7 +56,7 @@ async function exercise(b,rich){
     const text=rich?input.textContent:input.value;
     if(!text.startsWith('/')||text.length>3){popup.remove();return;}
     if(!popup.isConnected)document.body.append(popup);
-    list.innerHTML=text==='/'?entries:'<p>매칭되는 단축어가 없어요</p>';
+    list.innerHTML=text==='/'||text==='/여'||text==='/여행'?entries:'<p>매칭되는 단축어가 없어요</p>';
    });
    // Count actual work on unrelated DOM, leaving all native results intact.
    const query=document.querySelectorAll, clone=Element.prototype.cloneNode;
@@ -71,6 +71,10 @@ async function exercise(b,rich){
    Element.prototype.cloneNode=function(...args){if(list.contains(this))counts.copies++;return clone.apply(this,args);};
   },rich);
   await run(p,'m');
+  if(withWish){
+   await run(p,'rp',undefined,js=>js.replace('WUI=createWishUI(WUI_ADAPTER);','$& window.closeWish=()=>WUI.close();'));
+   await p.evaluate(()=>closeWish());
+  }
   const input=p.locator('#compose .__chat_input_textarea'),entry=p.getByRole('button',{name:/단축어 편집/});
   await input.tap();await p.waitForTimeout(1200);
   await p.evaluate(()=>counts={copies:0,chat:0,panels:0});
@@ -78,15 +82,43 @@ async function exercise(b,rich){
   await entry.waitFor();await p.waitForTimeout(1100);
   const open=await p.evaluate(()=>{const prev=counts;counts={copies:0,chat:0,panels:0};return prev;});
   const cdp=await p.context().newCDPSession(p);
-  for(const ch of ['ㅅ','수','숙']){
-   await cdp.send('Input.imeSetComposition',{text:ch,selectionStart:1,selectionEnd:1});await p.waitForTimeout(90);
+  // Replacing search results must not restyle the entire unchanged transcript.
+  const recalc=[];
+  if(withWish){
+   cdp.on('Tracing.dataCollected',({value})=>{
+    for(const e of value)if(e.name==='UpdateLayoutTree'&&e.args.elementCount)recalc.push(e.args.elementCount);
+   });
+   await cdp.send('Tracing.start',{categories:'devtools.timeline'});
   }
-  await p.keyboard.insertText('숙');await p.getByText('매칭되는 단축어가 없어요').waitFor();await p.waitForTimeout(650);
+  const read=()=>rich?input.textContent():input.inputValue();
+  for(const syllable of withWish?['ㅇ여','ㅎ해행']:['ㅅ수숙']){
+   for(const ch of syllable){
+    await cdp.send('Input.imeSetComposition',{text:ch,selectionStart:1,selectionEnd:1});
+    await p.waitForTimeout(withWish?15:90);
+   }
+   await p.keyboard.insertText(syllable.slice(-1));
+  }
+  if(withWish)await p.getByText('여행0',{exact:true}).waitFor({state:'attached'});
+  else await p.getByText('매칭되는 단축어가 없어요').waitFor();
+  await p.waitForTimeout(650);
+  const command=withWish?'/여행':'/숙';
+  assert.equal(await read(),command);
+  if(withWish){
+   const done=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));
+   await cdp.send('Tracing.end');await done;
+  }
   const search=await p.evaluate(()=>({...counts}));
   await p.keyboard.insertText('아영');await entry.waitFor({state:'hidden'});
   await p.waitForTimeout(650);
-  assert.equal(await (rich?input.textContent():input.inputValue()),'/숙아영');
+  assert.equal(await read(),command+'아영');
   assert(await input.evaluate(e=>e===document.activeElement));
+  if(withWish){
+   const lines=await p.locator('.wrtn-markdown p').count();
+   console.log('Wish + shortcut IME',{lines,recalc});
+   assert.ok(recalc.length && lines>1000 && Math.max(...recalc)<lines,'typing restyled the chat history');
+   assert.deepEqual(p.errors,[]);
+   return;
+  }
   await p.evaluate(()=>counts={copies:0,chat:0,panels:0});
   await input.evaluate(el=>el.dispatchEvent(new InputEvent('input',{inputType:'insertReplacementText',data:null,bubbles:true})));
   await p.waitForTimeout(700);
@@ -103,4 +135,4 @@ async function exercise(b,rich){
   assert.deepEqual(p.errors,[]);
  }finally{await p.close();}
 }
-(async()=>{const b=await browser();try{await genericList(b);for(const rich of [false,true])await exercise(b,rich);}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{const b=await browser();try{await genericList(b);for(const rich of [false,true])await exercise(b,rich);await exercise(b,true,true);}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

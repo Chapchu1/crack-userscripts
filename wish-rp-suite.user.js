@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.164
+// @version      0.5.165
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.165 · 한글 단축어 검색 중 채팅 본문 전체의 스타일 재계산 방지 */
 /* 0.5.164 · 저장 기록의 원문 대조·교정과 공통 추출 규칙 자동 갱신 */
 /* 0.5.163 · 기록 갱신과 재구축에서 발언의 출처와 인물별 판단을 구분 */
 /* 0.5.162 · 인물별 인지·관계·호칭 편집과 수동 기록 정리 */
@@ -887,7 +888,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.164'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.165'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50745,7 +50746,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.164-suite';
+  const SCRIPT_VERSION = '0.5.165-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -88664,7 +88665,7 @@ html body #wish-rp-root #rpcm-overlay #rpcm-modal :is(.rpcm-workspace,.rpcm-work
 html body #wish-rp-root .m3-main :is(.m3-toolbar>.m3-lore-tools,.m3-toolbar>.m3-actions:has([data-act="presets"],[data-act="charPresets"]),[data-open="manual-special-tools"] .m3-card-actions){
   display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:100%;margin-inline:0;align-items:stretch
 }
-html body #wish-rp-root .m3-main :is(.m3-toolbar>.m3-lore-tools,.m3-toolbar>.m3-actions:has([data-act="presets"],[data-act="charPresets"]),[data-open="manual-special-tools"] .m3-card-actions)>*{
+html body #wish-rp-root .m3-main :is(.m3-toolbar>.m3-lore-tools,.m3-toolbar>.m3-actions:has([data-act="presets"],[data-act="charPresets"]),[data-open="manual-special-tools"] .m3-card-actions)>:where(.m3-btn,.m3-toggle,.m3-choice){
   display:inline-flex;align-items:center;justify-content:center;min-height:38px;width:100%;margin:0;padding-inline:5px;box-sizing:border-box;white-space:normal;word-break:keep-all
 }
 html body #wish-rp-root .m3-main .m3-unified-tabs:has(>button:nth-child(2):last-child){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
