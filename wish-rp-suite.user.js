@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.168
+// @version      0.5.169
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -29,6 +29,7 @@
 // @supportURL   https://github.com/Chapchu1/crack-userscripts/issues
 // ==/UserScript==
 
+/* 0.5.169 · 키보드 높이 변경 시 긴 대화의 글꼴 재배치 방지 */
 /* 0.5.168 · 정리 기준 변경 후 한 번 자동 재시도, 생성 중에는 대기 */
 /* 0.5.167 · 당시 선택과 현재 태도 구분, 감정 변화와 상대별 말투 보존 */
 /* 0.5.166 · 교정한 답변을 다시 확인한 뒤 정리 주기 전에도 이전 확인 보류 해제 */
@@ -891,7 +892,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.168'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.169'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50757,7 +50758,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.168-suite';
+  const SCRIPT_VERSION = '0.5.169-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -88766,9 +88767,12 @@ const wishCore153Style=document.createElement('style');wishCore153Style.textCont
 WUI=createWishUI(WUI_ADAPTER);
 {
   const style=document.createElement('style');
-  style.id='wish-pastel-ui';style.textContent=`@font-face{font-family:'GMarketSans';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansLight.woff') format('woff');font-weight:300;font-display:swap}
+  // A keyboard resize switches the UI media queries. Keep font registration stable.
+  const fonts=document.createElement('style');
+  fonts.textContent=`@font-face{font-family:'GMarketSans';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansLight.woff') format('woff');font-weight:300;font-display:swap}
 @font-face{font-family:'GMarketSans';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansMedium.woff') format('woff');font-weight:500;font-display:swap}
-@font-face{font-family:'GMarketSans';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansBold.woff') format('woff');font-weight:700;font-display:swap}
+@font-face{font-family:'GMarketSans';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansBold.woff') format('woff');font-weight:700;font-display:swap}`;
+  style.id='wish-pastel-ui';style.textContent=`
 html body :is(#wish-rp-root,#wish-rp-quick,#wish-rp-monitor,#wish-suite-editor,[id^="wish-rpcore-"],.wish-rpcore-refiner-ui,[id^="rpcm-"],.decentral-panel,.decentral-modal,.lore-inj-modal,.wish-suite-inline,.wish-common-connection,.wish-toast-wrap),
 html body :is(#wish-rp-root,#wish-rp-quick,#wish-rp-monitor,#wish-suite-editor,[id^="wish-rpcore-"],.wish-rpcore-refiner-ui,[id^="rpcm-"],.decentral-panel,.decentral-modal,.lore-inj-modal,.wish-suite-inline,.wish-common-connection,.wish-toast-wrap) :not(svg,path,code,pre,kbd){
  font-family:'GMarketSans','Apple SD Gothic Neo','Noto Sans KR',system-ui,sans-serif!important;font-synthesis:none;
@@ -89051,7 +89055,7 @@ html body :is(#wish-rpcore-refiner-modal,#wish-rpcore-refiner-confirm,#wish-rpco
 
 
 `;
-  (document.head||document.documentElement).appendChild(style);
+  (document.head||document.documentElement).append(fonts,style);
 }
   let managerStartup;
   function startApp() { setTimeout(()=>{managerStartup=Promise.resolve().then(init);},120); }

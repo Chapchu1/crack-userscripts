@@ -163,7 +163,13 @@ async function nativeMenu(b,mode,width=390){
     #actions button{text-align:left}
    `;document.head.append(style);
    const picker=document.createElement('div');
+   if(mode==='layout'||mode==='coexist')document.querySelector('.flex-col-reverse').innerHTML=Array.from({length:96},(_,i)=>
+    '<div data-message-group-id="'+String(i).padStart(24,'d')+'" data-role="assistant"><div class="wrtn-markdown">'+
+    '<p>앞선 대화 <span>오늘 하루는 어땠어?</span></p>'.repeat(24)+'</div></div>').join('');
    picker.id='picker';
+   if(mode==='wide')picker.style.minWidth='330px';
+   if(mode==='scale')picker.style.transform='scale(.5)';
+   if(['mount','search','replace','reveal','reopen'].includes(mode)){picker.style.top='12px';picker.style.bottom='auto'}
    picker.innerHTML='<div class="tabs"><button role="tab" aria-selected="true">전체</button><button role="tab">제작자 단축어</button><button role="tab">내 단축어</button><button role="tab">단축어 허브</button></div><div id="commands"></div>';
    const commands=picker.querySelector('#commands'),input=document.querySelector('#compose textarea');
    window.actionsDone=[];
@@ -175,7 +181,15 @@ async function nativeMenu(b,mode,width=390){
     else if(!picker.querySelector('.bottom'))picker.insertAdjacentHTML('beforeend','<div class="bottom"><button>+ 단축어 추가</button></div>');
    }
    draw(true);
-   input.addEventListener('input',()=>{if(input.value==='/')document.body.append(picker)});
+   if(mode==='replace'||mode==='reveal')window.nextPicker=picker.cloneNode(true);
+   input.addEventListener('input',()=>{
+    if(input.value!=='/')return;
+    if(mode==='wrapper'){
+     const host=document.createElement('div');
+     host.style.cssText='position:fixed;inset:0;transform:translateZ(0)';
+     document.body.append(host);host.append(picker);
+    }else document.body.append(picker);
+   });
    picker.addEventListener('click',e=>{
     if(e.target.matches('[role=tab]')){
      for(const tab of picker.querySelectorAll('[role=tab]'))tab.setAttribute('aria-selected',String(tab===e.target));
@@ -208,16 +222,80 @@ async function nativeMenu(b,mode,width=390){
     };
     menu.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
     menu.addEventListener('click',e=>{if(e.target.matches('button')){actionsDone.push([btn.id,e.target.textContent]);close()}});
-    menu.focus({preventScroll:true});
+    if(mode==='lateFocus'){
+     picker.remove();place();queueMicrotask(()=>menu.focus({preventScroll:true}));
+    }else if(mode==='prehidden'||mode==='preoff'){
+     if(mode==='prehidden')menu.style.visibility='hidden';
+     else pop.style.display='none';
+     queueMicrotask(()=>{
+      menu.style.visibility='';pop.style.display='';menu.focus({preventScroll:true});
+     });
+    }else menu.focus({preventScroll:true});
     window.unmount=()=>{picker.remove();place()};
     window.refreshPosition=place;
     if(mode==='instant')queueMicrotask(window.unmount);
    });
   },mode);
   await run(p,'m');
+  if(mode==='coexist'){
+   await run(p,'rp',undefined,js=>js.replace('WUI=createWishUI(WUI_ADAPTER);','$& window.closeWish=()=>WUI.close();'));
+   await p.evaluate(()=>closeWish());
+  }
   const input=p.locator('#compose textarea'),entry=p.locator('.cmu-sce-entry'),menu=p.locator('#shortcut-menu');
   await input.tap();await p.keyboard.insertText('/');await entry.waitFor();await p.waitForTimeout(280);
-  if(mode==='header'||mode==='footer'){
+  if(mode==='wide'||mode==='scale'){
+   const samples=await p.evaluate(async()=>{
+    const rows=[];
+    for(let i=0;i<3;i++){
+     window.dispatchEvent(new Event('resize'));
+     await new Promise(resolve=>requestAnimationFrame(resolve));
+     const r=document.querySelector('#picker').getBoundingClientRect();
+     rows.push([r.left,r.right,document.querySelector('#compose').getBoundingClientRect().top-r.bottom]);
+    }
+    return rows;
+   });
+   console.log('picker',mode,samples);
+   assert.ok(samples.every(([x,right,gap])=>x>=0&&right<=width&&Math.abs(gap-6)<1),'같은 위치에서 목록이 왕복하거나 화면을 벗어남');
+  }else if(['mount','search','replace','reveal','reopen'].includes(mode)){
+   // Hold one edge still, just like a portal whose native top is updated later.
+   const samples=await p.evaluate(async mode=>{
+    let picker=document.querySelector('#picker');
+    const input=document.querySelector('#compose textarea');
+    const rows=[];
+    const frame=change=>new Promise(resolve=>requestAnimationFrame(()=>{
+     const ro=new ResizeObserver(()=>{
+      ro.disconnect();
+      rows.push(document.querySelector('#compose').getBoundingClientRect().top-picker.getBoundingClientRect().bottom);
+      resolve();
+     });
+     ro.observe(document.documentElement);change();
+    }));
+    if(mode==='reopen'){
+     picker.style.setProperty('display','none','important');
+     await new Promise(resolve=>setTimeout(resolve,220));
+     await frame(()=>picker.style.removeProperty('display'));
+    }else if(mode==='replace'){
+     await frame(()=>{picker.replaceWith(nextPicker);picker=nextPicker});
+    }else if(mode==='reveal'){
+     nextPicker.style.display='none';
+     picker.replaceWith(nextPicker);
+     picker=nextPicker;
+     await new Promise(resolve=>setTimeout(resolve,220));
+     await frame(()=>picker.style.display='flex');
+    }else if(mode==='mount'){
+     picker.remove();
+     await new Promise(resolve=>setTimeout(resolve,220));
+     await frame(()=>input.dispatchEvent(new InputEvent('input',{bubbles:true,data:'/',inputType:'insertText'})));
+    }else{
+     for(const h of [184,312])await frame(()=>picker.style.height=h+'px');
+    }
+    await frame(()=>{});
+    return rows;
+   },mode);
+   console.log('paint',mode,samples);
+   assert.ok(samples.every(n=>Math.abs(n-6)<1),'목록 첫 화면 또는 검색 중 입력란과 이탈');
+   assert.ok(await input.evaluate(el=>el===document.activeElement));
+  }else if(mode==='header'||mode==='footer'){
    await p.evaluate(mode=>{
     const section=document.querySelector(mode==='header'?'#picker .tabs':'#picker .bottom');
     const btn=document.createElement('button');
@@ -229,7 +307,7 @@ async function nativeMenu(b,mode,width=390){
    assert.ok(await menu.isVisible(),'목록 밖 정렬 메뉴가 닫힘');
    assert.deepEqual(await p.evaluate(()=>actionsDone),[]);
    await p.keyboard.press('Escape');await menu.waitFor({state:'detached'});
-  }else if(mode==='instant'){
+  }else if(mode==='instant'||mode==='lateFocus'){
    await p.locator('#more3').tap();await p.waitForTimeout(260);
    assert.equal(await p.locator('#picker').count(),0);
    assert.ok(!await menu.isVisible(),'목록이 바로 닫혔는데 메뉴가 남음');
@@ -258,7 +336,84 @@ async function nativeMenu(b,mode,width=390){
     const r=document.querySelector('#more3').getBoundingClientRect(),m=document.querySelector('#shortcut-menu').getBoundingClientRect();
     return Math.round(Math.max(r.top-m.bottom,m.top-r.bottom,0));
    });
-   if(['move','async','lateId'].includes(mode)){
+   if(mode==='transition'){
+    const state=await p.evaluate(async()=>{
+     const host=document.getElementById('actions');
+     host.style.transition='all 180ms linear';
+     host.getBoundingClientRect();
+     let writes=0;
+     const guard=new MutationObserver(batch=>{
+      writes+=batch.length;
+      // Break feedback before it can hang the runner.
+      if(writes>60)host.remove();
+     });
+     guard.observe(host,{attributes:true,attributeFilter:['style']});
+     document.querySelector('#picker').style.transform='translateY(128px)';
+     refreshPosition();
+     await new Promise(done=>setTimeout(done,300));
+     guard.disconnect();
+     return {connected:host.isConnected,writes};
+    });
+    console.log('portal transition',state);
+    assert.ok(state.connected,'더보기 애니메이션 중 위치 보정이 반복됨');
+    assert.ok((await gap())<=7);
+    await p.keyboard.press('Escape');await menu.waitFor({state:'detached'});
+   }else if(mode==='layout'||mode==='coexist'){
+    const cdp=await p.context().newCDPSession(p);
+    const layouts=[];
+    cdp.on('Tracing.dataCollected',({value})=>{
+     for(const e of value)if(e.name==='Layout'&&e.args.beginData?.dirtyObjects)layouts.push(e.args.beginData.dirtyObjects);
+    });
+    await cdp.send('Tracing.start',{categories:'devtools.timeline'});
+    for(const height of [470,500,540,560,785,500]){
+     await p.setViewportSize({width,height});
+     await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    }
+    const done=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));
+    await cdp.send('Tracing.end');await done;
+    const lines=await p.locator('.wrtn-markdown p').count();
+    console.log('keyboard layout',{lines,largest:Math.max(...layouts)});
+    assert.ok(layouts.length&&Math.max(...layouts)<lines,'키보드를 닫거나 열 때 대화 전체 재배치');
+    await p.keyboard.press('Escape');await menu.waitFor({state:'detached'});
+   }else if(mode==='paint'||mode==='wrapper'||mode==='flip'||mode==='dismiss'){
+    const frames=await p.evaluate(async mode=>{
+     const box=id=>document.getElementById(id)?.getBoundingClientRect();
+     const picker=document.getElementById('picker'),holder=mode==='wrapper'?picker.parentElement:picker;
+     const rows=[];
+     // A fresh ResizeObserver samples after the page's rAF writes, before paint.
+     const frame=change=>new Promise(resolve=>requestAnimationFrame(()=>{
+      const ro=new ResizeObserver(()=>{
+       ro.disconnect();
+       const p=box('picker'),m=box('shortcut-menu'),r=box('more3');
+       rows.push([p&&box('compose').top-p.bottom,m&&r&&r.top-m.bottom,m&&m.top,document.getElementById('commands')?.scrollTop]);
+       resolve();
+      });
+      ro.observe(document.documentElement);change();
+     }));
+     await frame(()=>{});
+     if(mode==='dismiss')await frame(()=>unmount());
+     else if(mode==='flip'){
+      await frame(()=>{document.getElementById('actions').style.transform='translate(244px,'+(box('more3').bottom+6)+'px)'});
+      await frame(()=>refreshPosition());
+     }else{
+      // The native popup and portal can receive deferred offsets after the keyboard closes.
+      for(const y of [-135,-80,0])await frame(()=>{
+       holder.style.transform='translateY('+y+'px)';
+       refreshPosition();
+      });
+     }
+     await frame(()=>{});
+     return rows;
+    },mode);
+    console.log('paint',mode,frames);
+    if(mode==='dismiss'){
+     assert.ok(frames.slice(1).every(row=>row[2]==null),'목록 종료 후 더보기가 원점에 남음');
+    }else{
+     assert.ok(frames.every(([gap,offset,top,sc])=>Math.abs(gap-6)<1&&Math.abs(offset-6)<1&&top>=0&&sc===54),'표시 중 단축어 또는 메뉴가 이탈');
+     await menu.getByText('고정 해제').tap();
+     assert.deepEqual(await p.evaluate(()=>actionsDone),[['more3','고정 해제']]);
+    }
+   }else if(['move','async','lateId','prehidden','preoff'].includes(mode)){
     const start=await gap();
     await p.setViewportSize({width,height:785});await p.waitForTimeout(520);
     console.log('gap',start,await gap());
@@ -346,8 +501,9 @@ async function nativeMenu(b,mode,width=390){
   for(const rich of [false,true])await exercise(b,rich);
   await exercise(b,true,true);
   for(const mode of ['tabs','hidden','move','scroll','orphan','other','async','lateId',
-                     'clipped','recycle','closed','relink','overlay','edge','owner','close','header','footer','idchange','instant']){
-   const narrow=['async','lateId','overlay','clipped','edge'].includes(mode);
+                     'clipped','recycle','closed','relink','overlay','edge','owner','close','header','footer','idchange','instant',
+                     'mount','search','paint','wrapper','flip','dismiss','layout','coexist','transition','wide','scale','replace','reveal','prehidden','preoff','lateFocus','reopen']){
+   const narrow=['async','lateId','overlay','clipped','edge','wrapper','search','wide','scale'].includes(mode);
    await nativeMenu(b,mode,narrow?320:390);
    console.log('PASS shortcut',mode);
   }
