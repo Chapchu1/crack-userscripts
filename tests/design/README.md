@@ -11,6 +11,7 @@ node tests/design/behavior.cjs
 node tests/design/wish-notices.cjs
 node tests/design/wish-recovery.cjs
 node tests/design/wish-held-source.cjs
+node tests/design/wish-correction-retry.cjs
 node tests/design/wish-relationship-guides.cjs
 node tests/design/mobile-wish-layout.cjs
 node tests/design/mobile-shortcut.cjs
@@ -76,6 +77,8 @@ node --test tests/design/review.cjs
 Chromium을 이미 설치했다면 환경 변수 `AD_CHROME`에 실행 파일의 절대 경로를 지정해도 된다. 제공된 시험 결과는 Node.js 24와 Chromium 138 환경에서 얻었다.
 
 0.5.150의 추가 검사는 인물만 5턴 남은 방에서 AI 응답 이후의 원문 조회 시간 초과, 받은 결과 보관 및 재개, 중첩된 보류 2건, 1턴 한도, 이전 방의 잘못된 복구 기준, 대화 중간 삽입, 빈 목록 압축과 복원을 다룬다. `wish-review-send.cjs`에서 목록과 개별 답변이 뒤늦게 일치하는 경우와 확인 중 새 대화·입력 발생을 모의 전송으로 검사한다. `review.cjs`에서 시스템 메시지를 포함해 최근 50개 밖에 있는 교정본, 계정과 교정 대상 변경 시의 중단을 확인한다.
+
+0.5.166의 `wish-correction-retry.cjs`는 홈 ‘다시 정리’를 눌러 주기 전후의 미처리 수·실행 묶음과 IndexedDB 기록을 대조한다. 교정 저장 중·미확인·원문 누락·목록과 상세 불일치·방 전환·저장 중단·다른 보류를 확인하며 서버와 AI 응답은 모의로 제공한다. AI 응답 후에만 발생하는 교정 충돌은 자동 재개 타이머를 켜고 기존 임시본과 재개 단계도 확인한다.
 
 0.5.160은 `wish-held-source.cjs`에서 기억 10턴·인물 5턴 중 서사 고리 2번, 기억 범위 3번째 턴을 홈 버튼으로 재개한다. 여러 턴의 따옴표 차이, 첫 인용 불일치와 응답 형식 오류 후 중복, 올바른 재인용, 부정 변경, 다른 턴에만 일치, 답변 전환을 검사한다. `wish-recovery.cjs`에서 지정 턴의 문맥만 재전송되는지, 여러 턴의 중복 원인을 원문 없이 구별할 수 있는지 확인한다.
 

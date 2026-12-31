@@ -134,7 +134,7 @@ async function check(b,mode){
       `)
       .replace('if(staged.draftRecord)tx.objectStore(APP.runtimeStoreName).delete(staged.draftRecord.id);',
         '$& if(staged.heldSourceArchive&&window.holdTest.abort){tx.abort();return;}')
-      .replace('async function recheckCleanupSource(room,frame,list,p,mutationMark,full=false) {',`$&
+      .replace('async function recheckCleanupSource(room,frame,list,p,mutationMark,{full=false,cleanupCorrection=false}={}) {',`$&
         const fetchAllRoomMessages=async()=>{
           test.proofReads++;
           if(test.timeouts-->0)throw Object.assign(Error('API 요청 시간 초과'),{code:'CRACK_TIMEOUT'});
