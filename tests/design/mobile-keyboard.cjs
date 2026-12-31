@@ -77,6 +77,23 @@ async function enterLines(p, bottom) {
     await measure(0);
 }
 
+// Two animation frames can span the entire confirmation delay on a busy
+// phone. Check the first layout and the settled position independently.
+async function checkOpening(p, height, label) {
+    const first = await p.evaluate(async height => {
+        visualViewport.height = height;
+        visualViewport.dispatchEvent(new Event('resize'));
+        await new Promise(requestAnimationFrame);
+        return document.querySelector('#compose').getBoundingClientRect().bottom - visualViewport.offsetTop;
+    }, height);
+    assert.ok(first > 0 && first <= height, label + ': before confirmation ' + first);
+    await p.waitForTimeout(180);
+    const settled = await p.evaluate(() =>
+        document.querySelector('#compose').getBoundingClientRect().bottom - visualViewport.offsetTop);
+    console.log('opening', label, { first, settled });
+    assert.ok(Math.abs(settled - 474.86) < 1, label + ': confirmed ' + settled);
+}
+
 // Android can reopen a focused editor through a caret handle, an ancestor
 // or the IME itself. No pointerdown on the editor and no new focusin.
 async function reopenFocused(p, editor, resize) {
@@ -152,7 +169,7 @@ async function reopenFocused(p, editor, resize) {
     await resize(closed);
     await p.waitForTimeout(360);
     await p.evaluate(() => { navigator.virtualKeyboard.boundingRect = new DOMRect(0, 406, 411, 353); });
-    assert.ok(await resize(open) <= 406, 'a live-only rectangle is not a retained keyboard');
+    await checkOpening(p, open, 'live-only rectangle');
     await restored();
     // A page-selected policy takes precedence even after a matching close.
     await p.evaluate(() => { document.querySelector('meta[name=viewport]').content += ', interactive-widget=resizes-visual'; });
@@ -256,43 +273,48 @@ async function draftReopen(p, editor, resize) {
     await back();
 }
 
+async function coverPage(p) {
+    await p.evaluate(() => {
+        Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 10) Mobile EdgA/159.0' });
+        Object.defineProperties(screen, { height: { value: 960 }, width: { value: 412 } });
+        Object.defineProperties(visualViewport, {
+            width: { value: 411.42856 }, height: { value: 759.619, writable: true },
+            scale: { value: 1, writable: true }, offsetTop: { value: 0, writable: true }
+        });
+        Object.defineProperty(navigator, 'virtualKeyboard', { value: Object.assign(new EventTarget(), {
+            overlaysContent: false, boundingRect: new DOMRect(0, 406, 411, 353)
+        }) });
+        const host = document.createElement('div'), box = document.querySelector('#compose');
+        host.style.cssText = 'position:absolute;bottom:-0.6px;width:100%;padding:28px 0;overflow-y:scroll';
+        box.before(host);
+        host.append(box);
+        box.style.cssText = 'margin:0 auto!important;height:192.7px';
+        box.setAttribute('data-sgb-input-box', '1');
+        const input = document.createElement('div');
+        input.className = '__chat_input_textarea ProseMirror';
+        input.contentEditable = 'true';
+        input.style.height = '63px';
+        box.querySelector('textarea').replaceWith(input);
+        document.querySelector('#sc .wrtn-markdown').style.height = '1400px';
+    });
+    await run(p, 'm');
+    const resize = height => p.evaluate(async value => {
+        visualViewport.height = value;
+        visualViewport.dispatchEvent(new Event('resize'));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return document.querySelector('#compose').getBoundingClientRect().bottom;
+    }, height);
+    const editor = p.locator('.__chat_input_textarea');
+    return { resize, editor };
+}
+
 // Edge can retain the *same* rectangle before tapping, while open and after
 // Back. Only visualViewport changes. The themed composer sits inside a
 // scrollable host with 28 CSS px between their lower edges.
 async function retainedRect(b) {
     const p = await page(b, { width: 411, height: 759, dpr: 2.625 });
     try {
-        await p.evaluate(() => {
-            Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 10) Mobile EdgA/159.0' });
-            Object.defineProperties(screen, { height: { value: 960 }, width: { value: 412 } });
-            Object.defineProperties(visualViewport, {
-                width: { value: 411.42856 }, height: { value: 759.619, writable: true },
-                scale: { value: 1, writable: true }, offsetTop: { value: 0, writable: true }
-            });
-            Object.defineProperty(navigator, 'virtualKeyboard', { value: Object.assign(new EventTarget(), {
-                overlaysContent: false, boundingRect: new DOMRect(0, 406, 411, 353)
-            }) });
-            const host = document.createElement('div'), box = document.querySelector('#compose');
-            host.style.cssText = 'position:absolute;bottom:-0.6px;width:100%;padding:28px 0;overflow-y:scroll';
-            box.before(host);
-            host.append(box);
-            box.style.cssText = 'margin:0 auto!important;height:192.7px';
-            box.setAttribute('data-sgb-input-box', '1');
-            const input = document.createElement('div');
-            input.className = '__chat_input_textarea ProseMirror';
-            input.contentEditable = 'true';
-            input.style.height = '63px';
-            box.querySelector('textarea').replaceWith(input);
-            document.querySelector('#sc .wrtn-markdown').style.height = '1400px';
-        });
-        await run(p, 'm');
-        const resize = height => p.evaluate(async value => {
-            visualViewport.height = value;
-            visualViewport.dispatchEvent(new Event('resize'));
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-            return document.querySelector('#compose').getBoundingClientRect().bottom;
-        }, height);
-        const editor = p.locator('.__chat_input_textarea');
+        const { resize, editor } = await coverPage(p);
         for (let i = 0; i < 3; i++) {
             await editor.tap();
             assert.ok(Math.abs(await resize(759.619) - 731.6) < 1, 'stale rectangle alone must not lift the editor');
@@ -304,7 +326,7 @@ async function retainedRect(b) {
                     visualViewport.dispatchEvent(new Event('scroll'));
                     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 }, firstPan);
-                assert.ok(await resize(405.33334) - firstPan <= 405.34, 'a new opening needs its own unpanned measurement');
+                await checkOpening(p, 405.33334, 'caret pan before resize');
                 await p.evaluate(() => { visualViewport.offsetTop = 0; });
             }
             if (i === 2) {
@@ -386,6 +408,117 @@ async function retainedRect(b) {
     } finally { await p.close(); }
 }
 
+// Reopen an empty editor without a reload. The caret can pan the closed
+// page before the next pointerdown, including the very frame Android returns.
+async function coverReopen(b) {
+    const p = await page(b, { width: 411, height: 759, dpr: 2.625 });
+    try {
+        const { resize, editor } = await coverPage(p);
+        const css = physical => Math.fround(physical / 2.625);
+        const open = async (label, height = 1064, adjusted = true) => {
+            await editor.tap();
+            await p.evaluate(() => { visualViewport.offsetTop = 0; });
+            await resize(css(height));
+            await p.waitForTimeout(180);
+            const { bottom, ready } = await editor.evaluate(el => {
+                const send = el.closest('#compose').querySelector('[aria-label="전송"]');
+                const r = send.getBoundingClientRect();
+                return { bottom: Math.round(el.closest('#compose').getBoundingClientRect().bottom * devicePixelRatio),
+                    ready: document.activeElement === el && !el.textContent &&
+                        send.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
+            });
+            console.log('empty editor', label, bottom, ready);
+            assert.ok(ready, label + ': keep focus and Send');
+            assert.ok(adjusted ? Math.abs(bottom - 1247) <= 3 : bottom <= height, label + ': bottom ' + bottom);
+        };
+        const back = async (closed, pan = 0) => {
+            await p.evaluate(pan => { visualViewport.offsetTop = pan; }, pan);
+            await resize(css(closed));
+            await p.waitForTimeout(360);
+        };
+        await editor.evaluate(el => {
+            el.closest('#compose').style.height = '169.5px';
+            el.closest('#compose').querySelector('[aria-label="전송"]').parentElement.style.cssText =
+                'display:flex;justify-content:space-between';
+        });
+        await back(1992);
+        await p.evaluate(() => {
+            const hit = document.elementFromPoint.bind(document);
+            document.elementFromPoint = (x, y) => x > 350 && y >= visualViewport.height ? null : hit(x, y);
+        });
+        await open('clipped on the Send side', 1064, false);
+        await p.evaluate(() => { delete document.elementFromPoint; });
+        await back(1992);
+        await p.evaluate(h => { navigator.virtualKeyboard.boundingRect = new DOMRect(0, 759 - h, 411, h); }, css(930));
+        await open('rounded keyboard height');
+        await back(1992);
+        await p.evaluate(h => { navigator.virtualKeyboard.boundingRect = new DOMRect(0, 759 - h, 411, h); }, css(931));
+        await open('larger keyboard', 1064, false);
+        await back(1992);
+        await p.evaluate(() => { navigator.virtualKeyboard.boundingRect = new DOMRect(0, 406, 411, 353); });
+        await p.setViewportSize({ width: 411, height: 761 });
+        await back(1996);
+        await open('1996 to 1064 retained');
+        await back(1996);
+        await open('one pixel beyond the accepted loss', 1063, false);
+        await p.evaluate(() => { navigator.virtualKeyboard.boundingRect = new DOMRect(); });
+        await back(1996);
+        await open('1996 to 1064 with no keyboard rectangle');
+        await p.setViewportSize({ width: 411, height: 759 });
+        await back(1992);
+        await open('lower visual boundary', 1060);
+        await back(1992);
+        await open('upper visual boundary', 1072);
+        await back(1992);
+        await open('same screen before pan');
+        await back(1992);
+        await p.evaluate(pan => {
+            visualViewport.offsetTop = pan;
+            visualViewport.dispatchEvent(new Event('scroll'));
+        }, firstPan);
+        await open('pan before the next tap');
+        await back(1992);
+        await open('ordinary tap before Back');
+        await back(1992, firstPan);
+        await open('pan during Back');
+        for (const retained of [false, true]) {
+            await p.evaluate(pan => { visualViewport.offsetTop = pan; }, firstPan);
+            await resize(670); // Back can restore height in multiple steps.
+            if (retained) await p.evaluate(() => {
+                navigator.virtualKeyboard.boundingRect = new DOMRect(0, 406, 411, 353);
+            });
+            await back(1992, firstPan);
+            await open('pan during partial Back ' + (retained ? 'retained' : 'empty'));
+        }
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
+// A silently ignored first request must keep native resize for this touch
+// but allow a working overlay on the next tap in the same page.
+async function initialOverlay(b) {
+    const p = await setup(b);
+    try {
+        const editor = p.locator('textarea');
+        await p.evaluate(() => Object.defineProperty(navigator.virtualKeyboard, 'overlaysContent', {
+            configurable: true, get: () => false, set: () => {}
+        }));
+        await editor.tap();
+        await p.setViewportSize({ width: 360, height: 355 });
+        await p.waitForTimeout(180);
+        assert.ok(await editor.evaluate(el => el.closest('#compose').getBoundingClientRect().bottom <= innerHeight));
+        await p.setViewportSize({ width: 360, height: 665 });
+        await p.evaluate(() => Object.defineProperty(navigator.virtualKeyboard, 'overlaysContent', {
+            writable: true, configurable: true, value: false
+        }));
+        await p.waitForTimeout(360);
+        assert.ok(await editor.evaluate(el => el === document.activeElement && !navigator.virtualKeyboard.overlaysContent));
+        await clippedOverlay(p, 926);
+        alignedDirect(await signal(p, 926), 'first overlay request ignored, next tap');
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
 async function setup(b) {
     const p = await page(b, { width: 360, height: 665, dpr: 3 });
     await p.evaluate(() => {
@@ -419,6 +552,30 @@ async function signal(p, height, { tap = false, clip = false } = {}) {
     }, { height, tap, clip });
 }
 
+function alignedDirect(bottom, step) {
+    console.log(step, bottom);
+    // Page ends at 1278 physical px above the thin address bar.
+    assert.ok(bottom >= 1241 && bottom <= 1255, step + ': bottom = ' + bottom);
+}
+
+async function clippedOverlay(p, height) {
+    await p.evaluate(() => {
+        const send = document.querySelector('#compose [aria-label="전송"]');
+        send.parentElement.style.cssText = 'display:flex;justify-content:space-between';
+        const hit = document.elementFromPoint.bind(document);
+        document.elementFromPoint = (x, y) => x > 310 && y >= 356 ? null : hit(x, y);
+    });
+    const bottom = await signal(p, height, { tap: true });
+    const ready = await p.evaluate(() => {
+        const send = document.querySelector('#compose [aria-label="전송"]');
+        const r = send.getBoundingClientRect();
+        return send.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    });
+    console.log('overlay clipped on Send side', height, bottom, ready);
+    assert.ok(ready && bottom <= 1995 - height, 'Send must stay reachable at ' + height);
+    await p.evaluate(() => { delete document.elementFromPoint; });
+}
+
 async function directRect(b) {
     const p = await setup(b);
     const open = height => signal(p, height, { tap: true });
@@ -426,13 +583,8 @@ async function directRect(b) {
         assert.equal(await signal(p, 0), 1920, 'closed position');
         assert.ok(await p.evaluate(() => document.activeElement.matches('textarea')), 'focus must survive Back');
     };
-    const aligned = (bottom, step) => {
-        console.log(step, bottom);
-        // Page ends at 1278 physical px above the thin address bar.
-        assert.ok(bottom >= 1241 && bottom <= 1255, step + ': bottom = ' + bottom);
-    };
     try {
-        aligned(await open(926), 'direct open');
+        alignedDirect(await open(926), 'direct open');
         await close();
         await p.evaluate(() => { document.querySelector('#sc').scrollTop = 120; });
         await p.evaluate(() => {
@@ -448,24 +600,26 @@ async function directRect(b) {
             });
         });
         await p.waitForTimeout(300);
-        aligned(await open(926), 'retry after one ignored overlay request');
+        alignedDirect(await open(926), 'retry after one ignored overlay request');
         await close();
 
         const tall = await open(1010);
         assert.ok(tall <= 985, 'honor a taller keyboard');
-        aligned(await signal(p, 926), 'normal height after a transient taller frame');
+        alignedDirect(await signal(p, 926), 'normal height after a transient taller frame');
         await close();
-        aligned(await open(926), 'reopen');
+        alignedDirect(await open(926), 'reopen');
         assert.ok(await signal(p, 908) <= 1087, 'use the actual edge while height differs');
-        aligned(await signal(p, 926), 'original height after a toolbar change');
+        alignedDirect(await signal(p, 926), 'original height after a toolbar change');
         await close();
         await open(700);
         await p.waitForTimeout(500);
-        aligned(await signal(p, 926), 'late full-height signal');
+        alignedDirect(await signal(p, 926), 'late full-height signal');
         await close();
         assert.ok(await signal(p, 926, { tap: true, clip: true }) <= 1069, 'do not extend a clipped overlay');
         await p.evaluate(() => { delete visualViewport.height; });
-        aligned(await signal(p, 926), 'overlay surface restored');
+        alignedDirect(await signal(p, 926), 'overlay surface restored');
+        await close();
+        await clippedOverlay(p, 918);
         await close();
         assert.deepEqual(p.errors, []);
     } finally {
@@ -476,7 +630,9 @@ async function directRect(b) {
 (async () => {
     const b = await browser();
     try {
+        await coverReopen(b);
         await retainedRect(b);
+        await initialOverlay(b);
         await directRect(b);
     } finally { await b.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
