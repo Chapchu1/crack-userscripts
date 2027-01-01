@@ -1,7 +1,7 @@
 // The global Crack bar and the native room header fold independently. Search
 // must never become the room target while the latter is hidden.
 const assert = require('node:assert/strict');
-const { browser, page, run } = require('./fixture.cjs');
+const { browser, page, run, C, R } = require('./fixture.cjs');
 
 const shortcut = '#cmu-header-room-button';
 const edge = '#cmu-right-menu-handle';
@@ -19,9 +19,128 @@ async function checkLayout(p) {
         'icons on the same baseline');
 }
 
+async function checkFold(b, mode) {
+    const compact = mode === 'compact';
+    const p = await page(b, {
+        width: compact ? 320 : 411, height: 759, dpr: 2.625,
+        path: mode === 'late' ? '/stories/' + C + '/episodes/' + R : undefined
+    });
+    try {
+        p.setDefaultTimeout(4000);
+        await p.evaluate(mode => {
+            localStorage.cmu_settings_v010_beta = JSON.stringify({ radiosonde: false, autoHideHeader: true });
+            const site = document.querySelector('#wrtn-custom-global-header');
+            site.style.cssText = 'position:fixed;top:0;width:100%;height:56px;background:#161616;padding:0 12px';
+            let main = document.querySelector('main');
+            let row = main.querySelector('header');
+            row.id = 'roomTitle';
+            row.style.cssText = 'height:56px;padding:0 10px;border-bottom:1px solid #444;background:#161616';
+            row.firstElementChild.textContent = '연습 채팅방  〉';
+            row.lastElementChild.insertAdjacentHTML('afterbegin', '<span>▤　⌕　</span>');
+            row.querySelector('button').onclick = () => window.roomTap = true;
+            if (mode === 'role') {
+                const host = document.createElement('div');
+                host.setAttribute('role', 'main');
+                host.append(...main.children);
+                main.replaceWith(host);
+                main = host;
+            } else if (mode === 'plain') {
+                row.className = '';
+                row.insertAdjacentHTML('beforeend', '<div role="menu" hidden></div>');
+                row.insertAdjacentHTML('beforebegin', '<header id="news" style="position:absolute;top:0;width:100%">공지<button aria-label="더보기">···</button></header>');
+            } else if (mode === 'compact') {
+                const div = document.createElement('div');
+                div.append(...row.children);
+                row.replaceWith(div);
+                div.id = row.id;
+                div.style.cssText = row.style.cssText + ';display:flex;align-items:center;justify-content:space-between';
+                row = div;
+                row.className = 'h-12 justify-between border-b';
+                row.style.height = '48px';
+                row.querySelector('button').removeAttribute('aria-label');
+                row.querySelector('button').innerHTML =
+                    '<svg width="20" height="20"><path d="M11 11h2v2h-2 M1.99 12"/></svg>';
+            }
+            if (mode === 'late' || mode === 'compact') {
+                // While the real row loads, a different pair of buttons can match the fallback.
+                row.remove();
+                if (mode === 'late') row.lastElementChild.insertAdjacentHTML('afterbegin', '<button>검색</button>');
+                main.insertAdjacentHTML('afterbegin', '<div id="early"><button>공지</button><button>닫기</button></div>');
+                const early = main.querySelector('#early');
+                early.className = 'h-12 justify-between border-b';
+                early.style.height = '48px';
+                window.lateRow = row;
+            }
+            (mode === 'compact' ? document.body : main).style.paddingTop = '56px';
+            main.id = 'chat';
+            main.style.cssText += ';height:100dvh;display:flex;flex-direction:column';
+            document.querySelector('#sc').style.height = 'calc(100dvh - 330px)';
+            row.style.flexShrink = '0';
+            document.querySelector('#compose').style.marginTop = 'auto';
+            document.querySelector('.wrtn-markdown').style.paddingTop = '16px';
+        }, mode);
+        await run(p, 'm');
+        await p.locator(bar).waitFor({state: 'hidden'});
+        if (mode === 'late' || compact) {
+            if (compact) {
+                await p.evaluate(() => document.querySelector('#early').after(lateRow));
+            } else {
+                await p.evaluate(() => document.querySelector('#early').after(lateRow.cloneNode(false)));
+                await p.waitForTimeout(350); // A separate render after the scan cooldown.
+                await p.evaluate(() => document.querySelector('#roomTitle').append(...lateRow.children));
+            }
+        }
+        const title = p.locator('#roomTitle');
+        const top = async () => (await p.locator('#sc').boundingBox()).y;
+        if (mode === 'role' && process.env.AD_SHOT) {
+            await p.screenshot({ path: process.env.AD_SHOT + '-fold.png', scale: 'css' });
+        }
+        await title.waitFor({state:'hidden'});
+        if (mode === 'plain') {
+            assert.equal(await p.locator('#news').isVisible(), true, 'leave an unrelated more button alone');
+            await p.locator('#news').evaluate(el => el.remove());
+        }
+        if (mode === 'late' || compact) {
+            await p.locator('#early').waitFor({state:'visible'});
+            await p.locator('#early').evaluate(el => el.remove());
+        }
+        assert.equal(await top(), 0, mode + ' has no reserved header space');
+        if (compact) {
+            await p.evaluate(() => document.body.style.paddingTop = '19px');
+            await p.waitForFunction(() => document.querySelector('#sc').getBoundingClientRect().y === 19);
+            await p.evaluate(() => document.body.style.paddingTop = '56px');
+            await p.waitForFunction(() => document.querySelector('#sc').getBoundingClientRect().y === 0);
+        }
+        await p.locator('#cmu-top-reveal-handle').tap();
+        await p.locator('#hamb').tap({trial:true});
+        if (mode === 'role' && process.env.AD_SHOT) {
+            await p.screenshot({ path: process.env.AD_SHOT + '-site.png', scale: 'css' });
+        }
+        assert.equal(await title.isVisible(), false);
+        assert.equal(await top(), 0, 'site menu floats over chat');
+        assert.equal(await p.locator('.wrtn-markdown').first().evaluate(el => getComputedStyle(el).paddingTop), '16px');
+        await p.touchscreen.tap(145, 310);
+        await title.locator('button').last().tap({trial:true});
+        assert.equal((await title.boundingBox()).y, 56, 'both rows stack');
+        await title.locator('button').last().tap();
+        assert.equal(await p.evaluate(() => window.roomTap), true);
+        await p.locator(bar).waitFor({state:'hidden', timeout:4800});
+        await p.waitForFunction(() => document.querySelector('#roomTitle').getBoundingClientRect().y === 0);
+        assert.equal(await top(), 0, 'room menu alone floats over chat');
+        await p.touchscreen.tap(145, 310);
+        await title.waitFor({state:'hidden'});
+        assert.equal(await top(), 0, 'closing both menus leaves chat in place');
+        await p.evaluate(() => cmu.setSettingFromQ('autoHideHeader', false));
+        await title.waitFor({state:'visible'});
+        assert.equal(await top(), compact ? 104 : 112, 'native layout restored');
+        assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+}
+
 (async () => {
     const b = await browser();
     try {
+        for (const mode of ['role', 'compact', 'late', 'plain']) await checkFold(b, mode);
         const p = await page(b, { width: 411, height: 759, dpr: 2.625 });
         p.setDefaultTimeout(4000);
         await p.evaluate(selector => {

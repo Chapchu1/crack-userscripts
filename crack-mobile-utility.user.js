@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         📱 Crack Mobile Utility (모바일 유틸 합본)
 // @namespace    crack-mobile-utility
-// @version      4.18.52
+// @version      4.18.53
 // @description  모델 빠른 선택, 모드별 유저노트, 대화 이동, 알림과 모바일 입력 도구
 // @author       chu
 // @homepageURL  https://github.com/Chapchu1/crack-userscripts
@@ -51,8 +51,8 @@
     'use strict';
     if (window.top !== window.self) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.52' || page.__CMU_41852_BOOT_PENDING__) return;
-    page.__CMU_41852_BOOT_PENDING__ = true;
+    if (page.__CRACK_MOBILE_UTILITY_RUNTIME__?.version === '4.18.53' || page.__CMU_41853_BOOT_PENDING__) return;
+    page.__CMU_41853_BOOT_PENDING__ = true;
     function earlySorterEnabled() {
         for (const key of ['cmu_settings_v010_beta', 'cmu_settings_v010_beta_backup']) {
             try {
@@ -1076,7 +1076,7 @@ function createCmuShortcutSorter({ isEnabled = () => true, notify = () => {}, on
 
 function cmuMain() {
     'use strict';
-    const VERSION = '4.18.52';
+    const VERSION = '4.18.53';
     // Selective merge: custom 4.5.0.4.15 + upstream 4.5.5 + Dashboard 3.4.7 quick controls + Memory UI 2.2.1.
     // Author 4.5.7 update: theme persistence, sidebar SVGs, heading typography, fullscreen input.
     // Preserve custom model selection, CDN radiosonde and external-extension bridges.
@@ -1505,7 +1505,11 @@ function cmuMain() {
     let cmuProfileManagerController = null;
     let roomMenuHideTimer = 0;
     let roomMenuPress = null;
-    const cmuHeaders = { room: null, global: null, retry: 0, scanAt: -Infinity, path: '' };
+    const CMU_NAV_MAIN = 'main,[role="main"]';
+    const CMU_ROOM_TITLE = '[class~="group/header"],[data-chat-header],[data-crack-ui-room-top-bar="1"],[data-testid*="chat-header"],[data-testid*="room-header"],[data-testid*="chatHeader"],[data-testid*="roomHeader"]';
+    const CMU_COMPACT_ROOM = '.h-12.justify-between.border-b,.h-12.justify-between.bg-bg_screen';
+    const CMU_NAV_ROW = `${CMU_ROOM_TITLE},${CMU_COMPACT_ROOM},:is(${CMU_NAV_MAIN}) header`;
+    const cmuHeaders = { room: null, global: null, recheck: false, retry: 0, scanAt: -Infinity, path: '' };
     const CMU_HEADER_SHELL = {
         element: null,
         paddingTop: '',
@@ -10454,7 +10458,7 @@ function cmuMain() {
         const vw = window.innerWidth || document.documentElement.clientWidth || 0;
         return rect.width > 120 && rect.left < vw - 1 && rect.right > 0;
     }
-    function scoreCmuRoomMenuToggle(button, siteBar, strict) {
+    function scoreCmuRoomMenuToggle(button, siteBar, strict, { identifyingRow = false } = {}) {
         if (!(button instanceof HTMLElement) || !isChatRoomPath())
             return -1;
         if (isCmuEdgeOwnElement(button) || siteBar?.contains(button) || button.matches(':disabled,[aria-disabled="true"]'))
@@ -10466,14 +10470,14 @@ function cmuMain() {
         // The folded room row still owns the native click handler. It is hidden
         // independently of the site row, so do not reveal it just to take a tap.
         const folded = button.closest('[data-cmu-nav-kind="room"]');
-        const room = folded || button.closest('[class~="group/header"], main header, [data-testid*="room-header"], [data-testid*="chat-header"]');
+        const room = folded || button.closest(CMU_NAV_ROW);
         const rect = folded ? button.getBoundingClientRect() : cmuEdgeRect(button);
         if (!rect)
             return -1;
         const vw = window.innerWidth || document.documentElement.clientWidth || 0;
         const hasRoomMenuGlyph = cmuHasRoomMenuGlyph(button) || (room && button.querySelector('svg path[d^="M11 11h2v2h-2"]'));
         const roomAction = /(?:채팅)?방\s*(?:설정|메뉴)|(?:room|chat)\s*(?:settings|menu)/i.test(label) ||
-            (room && /^(?:설정|메뉴|더보기|[.·…⋯]+)$/.test(label || button.textContent.trim()));
+            (room && (!identifyingRow || room.matches(CMU_ROOM_TITLE)) && /^(?:설정|메뉴|더보기|[.·…⋯]+)$/.test(label || button.textContent.trim()));
         if (strict && !hasRoomMenuGlyph && !roomAction) return -1;
         if (rect.width < 20 || rect.width > 64 || rect.height < 20 || rect.height > 64)
             return -1;
@@ -10626,7 +10630,7 @@ function cmuMain() {
             cmuGestureListen(signal, document, 'click', event => {
                 const button = event.target.closest?.('button,[role="button"]');
                 if (button && (button === cachedCmuRoomMenuToggle ||
-                    button.closest('[data-cmu-nav-kind="room"],main header,[class~="group/header"]'))) {
+                    button.closest('[data-cmu-nav-kind="room"],' + CMU_NAV_ROW))) {
                     scheduleCmuEdgeMenuSyncFrame();
                     scheduleCmuRoomPanelStateSync();
                 } else settleIfOpen();
@@ -15739,15 +15743,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
           '.__chat_input_textarea', '#sgb-bg-settings-modal', '#sgb-bg-settings-row',
           '#cawf-panel', '#igx-live-popup', '.group\\/lnb-redesign', '[class~="bg-sidebar"]'
         ].join(',');
-        const CONTENT = '[data-stat-index],[aria-roledescription="carousel"],main,textarea,[contenteditable="true"],[data-message-group-id],.wrtn-markdown,.__chat_input_textarea,[role="dialog"],[role="menu"],[role="listbox"],#sgb-bg-settings-modal';
-        const EXPLICIT = '[class~="group/header"],header,[role="banner"],[data-testid*="chat-header"],[data-testid*="room-header"],[data-testid*="chatHeader"],[data-testid*="roomHeader"]';
+        const CONTENT = '[data-stat-index],[aria-roledescription="carousel"],main,[role="main"],textarea,[contenteditable="true"],[data-message-group-id],.wrtn-markdown,.__chat_input_textarea,[role="dialog"],[role="menu"]:not([hidden]),[role="listbox"],#sgb-bg-settings-modal';
+        const EXPLICIT = CMU_ROOM_TITLE + ',header,[role="banner"]';
 
         // CMU's theme can mark the whole main area as the input host. Only skip
         // an actual composer here, otherwise a second scan loses the header.
         function isExcluded(el) {
           if (el.closest(EXCLUDED)) return true;
           const box = el.closest('[data-sgb-input-box],[data-sgb-input-host]');
-          if (!box || box.matches('main,body,html') ||
+          if (!box || box.matches(CMU_NAV_MAIN + ',body,html') ||
               box.querySelector('main,[data-message-group-id],.wrtn-markdown')) return false;
           return box.matches('form') || box.getBoundingClientRect().height < 260;
         }
@@ -15760,13 +15764,14 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             && m.height >= 24 && m.height <= 144
             && m.top >= -180 && m.top <= 220 && m.bottom <= 300
             && m.textLength >= 2 && m.textLength <= 180
-            && (m.controls >= 2 || (m.semantic && m.controls >= 1 && m.icons >= 2));
+            && (m.controls >= 2 || m.roomMenu || (m.semantic && m.controls >= 1 && m.icons >= 2));
         }
 
+        const isRoomMenu = button => scoreCmuRoomMenuToggle(button, globalBar, true, { identifyingRow: true }) >= 6;
         function isHeaderRow(el) {
           if (!(el instanceof HTMLElement) || !el.isConnected) return false;
           if (globalBar?.contains(el) || el === document.body || el === document.documentElement) return false;
-          if (isExcluded(el) || /^(MAIN|BODY|HTML)$/.test(el.tagName) || el.querySelector(CONTENT)) return false;
+          if (isExcluded(el) || el.matches(CMU_NAV_MAIN) || el.querySelector(CONTENT)) return false;
           const r = el.getBoundingClientRect();
           if (r.height < 24 || r.height > 144 || r.top < -180 || r.top > 220 || r.bottom > 300) return false;
           // A shortcut picker can mount its tab row near the top of the
@@ -15780,6 +15785,9 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             viewportWidth:window.innerWidth || document.documentElement.clientWidth,
             textLength:String(el.textContent || '').replace(/\s+/g,' ').trim().length,
             controls:controls.length, icons:el.querySelectorAll('svg').length,
+            // The other actions can be plain icons. A lone search or model
+            // button is not enough to identify a room title.
+            roomMenu:controls.length === 1 && el.matches(CMU_NAV_ROW) && isRoomMenu(controls[0]),
             semantic:el.matches(EXPLICIT)
           });
         }
@@ -15794,21 +15802,22 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
               result = el;
               if (el.matches(EXPLICIT)) break;
             }
-            if (el.matches('main,aside,[role="dialog"],[role="menu"],[role="listbox"]')) break;
+            if (el.matches(CMU_NAV_MAIN + ',aside,[role="dialog"],[role="menu"],[role="listbox"]')) break;
           }
           return result;
         }
 
         function findHeader() {
-          for (const seed of document.querySelectorAll('main [class~="group/header"],main [data-testid*="room-header"],main [data-testid*="chat-header"],main header')) {
-            if (isExcluded(seed)) continue;
-            const row = outerHeader(seed);
-            if (row) return row;
-          }
-          for (const seed of document.querySelectorAll(EXPLICIT)) {
-            if (isExcluded(seed)) continue;
-            const row = outerHeader(seed);
-            if (row) return row;
+          // A notice can have the same height and border as the compact bar.
+          // Check native title markers before generic headers and layout classes.
+          for (const selector of [`:is(${CMU_NAV_MAIN}) :is(${CMU_ROOM_TITLE})`, EXPLICIT, CMU_COMPACT_ROOM]) {
+            for (const seed of document.querySelectorAll(selector)) {
+              if (isExcluded(seed)) continue;
+              if (selector === CMU_COMPACT_ROOM &&
+                  !Array.from(seed.querySelectorAll(CONTROL)).some(button => !isExcluded(button) && isRoomMenu(button))) continue;
+              const row = outerHeader(seed);
+              if (row) return row;
+            }
           }
           // Crack also uses ordinary divs for mobile navigation. Restrict the fallback
           // to top-edge controls, then inspect only their short ancestor chain.
@@ -15861,22 +15870,22 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     function cmuDirectGlobalHeader() {
         // The site logo may be an SVG with no text. Prefer the explicit site bar,
         // then look for a compact navigation row with a home/brand link.
-        const excluded = CMU_ROUTER_OWNED_SELECTOR + ',aside,[role="dialog"],[role="menu"],[data-message-group-id],.wrtn-markdown,[class~="group/header"],[data-testid*="room-header"],[data-testid*="chat-header"]';
+        const excluded = CMU_ROUTER_OWNED_SELECTOR + ',aside,[role="dialog"],[role="menu"],[data-message-group-id],.wrtn-markdown,' + CMU_ROOM_TITLE;
         const valid = el => el instanceof HTMLElement && !el.closest(excluded) &&
-            !el.querySelector('main,textarea,[contenteditable="true"],[data-message-group-id],[class~="group/header"]') &&
+            !el.querySelector(CMU_NAV_MAIN + ',textarea,[contenteditable="true"],[data-message-group-id],[class~="group/header"]') &&
             el.offsetHeight >= 24 && el.offsetHeight <= 82 && el.offsetWidth > 0;
         const direct = document.querySelector('#wrtn-custom-global-header,[data-crack-ui-header="1"],[data-testid="global-header"]');
         if (direct instanceof HTMLElement && direct.offsetHeight >= 24 && direct.offsetHeight <= 82 &&
-            !direct.querySelector('main,textarea,[data-message-group-id]')) return direct;
+            !direct.querySelector(CMU_NAV_MAIN + ',textarea,[data-message-group-id]')) return direct;
         if (cmuHeaders.global?.isConnected && valid(cmuHeaders.global)) return cmuHeaders.global;
         for (const el of document.querySelectorAll('div[height="56"][width="100%"],header,[role="banner"]')) {
-            if (!valid(el) || el.closest('main')) continue;
+            if (!valid(el) || el.closest(CMU_NAV_MAIN)) continue;
             if (el.matches('div[height="56"][width="100%"]') || el.querySelector('a[href="/"],img[alt="크랙"],[aria-label="크랙"]') ||
                 (!el.textContent.trim() && el.querySelectorAll('button,[role="button"]').length >= 2)) return el;
         }
         for (const seed of document.querySelectorAll('a[href="/"],img[alt="크랙"],[aria-label="크랙"],[aria-label="Crack"],[data-testid="logo"]')) {
             if (seed.closest(excluded)) continue;
-            for (let el = seed.parentElement, depth = 0; el && depth < 6 && !el.matches('main,body,html'); el = el.parentElement, depth++) {
+            for (let el = seed.parentElement, depth = 0; el && depth < 6 && !el.matches(CMU_NAV_MAIN + ',body,html'); el = el.parentElement, depth++) {
                 if (!valid(el)) continue;
                 const r = el.getBoundingClientRect();
                 if (r.top >= -160 && r.top <= 90 && r.width >= Math.min(260, innerWidth * .6) &&
@@ -15885,7 +15894,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         // Some mobile builds render the brand as a nameless SVG between
         // two controls, with no home link. Limit this fallback to the site shell.
-        const main = document.querySelector('main');
+        const main = document.querySelector(CMU_NAV_MAIN);
         for (let child = main, i = 0; child && child !== document.body && i < 6; child = child.parentElement, i++) {
             const prev = child.previousElementSibling;
             if (!prev || !prev.matches('div,nav,section,header') || prev.closest(excluded)) continue;
@@ -15988,7 +15997,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         if (g.bar !== bar) cmuStopRoomGap();
         g.bar = bar;
-        const main = bar.closest('main') || document.querySelector('main');
+        const main = bar.closest(CMU_NAV_MAIN) || document.querySelector(CMU_NAV_MAIN);
         const msg = g.anchor?.isConnected && main?.contains(g.anchor) ? g.anchor :
             main?.querySelector('[data-message-group-id],.wrtn-markdown');
         const anchor = msg || main?.querySelector('.stick-to-bottom, [class~="overflow-y-auto"], [class~="overflow-y-scroll"]');
@@ -16050,9 +16059,20 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         }
         const measured = bar.offsetHeight;
         const siteHeight = cmuHeaders.global?.offsetHeight || 0;
+        // On a character page the fixed site row can reserve its own height
+        // directly on body. Do not reset unrelated body insets or watch its subtree.
+        const body = document.body;
+        const siteParent = cmuHeaders.global?.parentElement;
+        if ((siteParent === body || siteParent?.parentElement === body) && siteHeight >= 40 && siteHeight <= 64 &&
+            !document.documentElement.classList.contains('cmu-auto-hide')) {
+            nodes.set(body, 'site');
+            if (body.hasAttribute('data-cmu-room-gap') || getComputedStyle(body).paddingTop === siteHeight + 'px')
+                mark(body, 'pad');
+        }
         const matches = v => /px$/.test(v || '') && [48, measured, siteHeight].some(h =>
             h >= 40 && h <= 64 && Math.abs(parseFloat(v) - h) <= 1);
         for (const [el, role] of nodes) {
+            if (role === 'site') continue;
             const css = getComputedStyle(el);
             const prior = g.nodes.get(el) === role ? el.getAttribute('data-cmu-room-gap') : '';
             if (prior) for (const token of prior.split(' ')) mark(el, token);
@@ -16116,11 +16136,15 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         g.nodes = nodes;
         // Apply changes before paint, including when a spacer is inserted or a
         // scroll animation changes the viewport height. Never cancel scroll events.
-        g.observer ||= new MutationObserver(() => {
+        g.observer ||= new MutationObserver(records => {
+            // Read the site's new inset before paint, without our previous zero override.
+            if (records.some(m => m.target === document.body)) document.body.removeAttribute('data-cmu-room-gap');
             if (g.bar?.isConnected && !document.hidden && cmuHeaderEnabled()) cmuWatchRoomGap(g.bar);
         });
         g.observer.disconnect();
-        for (const el of nodes.keys()) g.observer.observe(el, {
+        for (const el of nodes.keys()) g.observer.observe(el, el === body ? {
+            attributes: true, attributeFilter: ['class', 'style']
+        } : {
             attributes: true, attributeFilter: ['class', 'style', 'data-state', 'data-hidden', 'data-collapsed'],
             childList: el !== viewport || el === main
         });
@@ -16136,7 +16160,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         const globalBar = cmuDirectGlobalHeader();
         cmuSyncHeaderRoomButton(globalBar);
         const cached = cmuHeaders.room;
-        if (cached?.isConnected && cached.offsetHeight && cached.offsetWidth &&
+        if (!cmuHeaders.recheck && cached?.isConnected && cached.offsetHeight && cached.offsetWidth &&
             globalBar === cmuHeaders.global && cached.hasAttribute('data-cmu-global-header')) {
             syncGlobalHeaderShellLayout(globalBar || cached);
             cmuWatchRoomGap(cached);
@@ -16147,6 +16171,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             return;
         }
         cmuHeaders.scanAt = performance.now();
+        cmuHeaders.recheck = false;
         cmuClearHeaderMark(cached);
         if (cmuHeaders.global !== globalBar) {
             cmuClearHeaderMark(cmuHeaders.global);
@@ -16292,12 +16317,12 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
     }
     function cmuIsRoomBlank(e) {
         const el = e.target;
-        if (!(el instanceof HTMLElement) || !cmuHeaderEnabled() || !el.closest('main') ||
+        if (!(el instanceof HTMLElement) || !cmuHeaderEnabled() || !el.closest(CMU_NAV_MAIN) ||
             LOG_CAPTURE.active || LOG_CAPTURE.previewOpen || cmuUserNoteGuardActive() ||
             document.documentElement.matches('.cmu-panel-open,.cmu-mobile-room-panel-open,.cmu-mobile-chat-list-open') ||
             document.getSelection()?.isCollapsed === false) return false;
-        if (el.closest(CMU_ROUTER_OWNED_SELECTOR + ',[data-cmu-global-header],[data-cmu-room-gap~="host"],[id^="cmu-"],[id^="chud-"],[id^="cpb-"],aside,header,nav,footer,form,button,a,input,textarea,select,label,summary,details,pre,code,video,audio,img,canvas,iframe,[contenteditable="true"],[role="button"],[role="link"],[role="dialog"],[role="menu"],[role="listbox"],[aria-haspopup],[aria-modal="true"],[data-radix-popper-content-wrapper],[data-sgb-input-box]:not(main),[data-cmu-composer-expand-host]:not(main),[data-stat-index],[data-cmu-stat-bar],.wrtn-codeblock,[data-sgb-codeblock]')) return false;
-        const main = cmuHeaders.room?.closest('main') || cmuRoomGap.anchor?.closest('main') || document.querySelector('main');
+        if (el.closest(CMU_ROUTER_OWNED_SELECTOR + ',[data-cmu-global-header],[data-cmu-room-gap~="host"],[id^="cmu-"],[id^="chud-"],[id^="cpb-"],aside,header,nav,footer,form,button,a,input,textarea,select,label,summary,details,pre,code,video,audio,img,canvas,iframe,[contenteditable="true"],[role="button"],[role="link"],[role="dialog"],[role="menu"],[role="listbox"],[aria-haspopup],[aria-modal="true"],[data-radix-popper-content-wrapper],[data-sgb-input-box]:not(main):not([role="main"]),[data-cmu-composer-expand-host]:not(main):not([role="main"]),[data-stat-index],[data-cmu-stat-bar],.wrtn-codeblock,[data-sgb-codeblock]')) return false;
+        const main = cmuHeaders.room?.closest(CMU_NAV_MAIN) || cmuRoomGap.anchor?.closest(CMU_NAV_MAIN) || document.querySelector(CMU_NAV_MAIN);
         if (!main?.contains(el)) return false;
         return !cmuHitsRoomText(el, e.clientX, e.clientY);
     }
@@ -16313,7 +16338,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         cmuListen(document, 'pointerdown', e => {
             cancel();
             if (e.isPrimary === false || e.button !== 0 || !cmuHeaderEnabled() ||
-                !e.target?.closest?.('main') || e.target.closest('button,a,textarea,input,[contenteditable="true"],[data-cmu-global-header]')) return;
+                !e.target?.closest?.(CMU_NAV_MAIN) || e.target.closest('button,a,textarea,input,[contenteditable="true"],[data-cmu-global-header]')) return;
             roomMenuPress = { id: e.pointerId, x: e.clientX, y: e.clientY, time: performance.now(),
                 target: e.target, path: location.pathname, selection: document.getSelection()?.isCollapsed === false };
         }, options);
@@ -29850,7 +29875,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
         return false;
     }
     function cmuNodeTouchesHeader(node) {
-        const selector = 'header, #wrtn-custom-global-header, [data-crack-ui-header="1"], [data-testid="global-header"], [data-cmu-global-header="1"], [data-cmu-global-header-shell="1"], div[height="56"][width="100%"]';
+        const selector = CMU_ROOM_TITLE + ',' + CMU_COMPACT_ROOM + ',header, #wrtn-custom-global-header, [data-crack-ui-header="1"], [data-testid="global-header"], [data-cmu-global-header="1"], [data-cmu-global-header-shell="1"], div[height="56"][width="100%"]';
         return node instanceof Element && !!(node.matches?.(selector) || node.querySelector?.(selector));
     }
     function cmuNodeTouchesExternalThemeMarker(node) {
@@ -30218,10 +30243,17 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
             let dirty = false;
             const structureNodes = new Set();
             const changedCode = new Set();
+            const tentative = cmuHeaders.room && !cmuHeaders.room.matches(CMU_ROOM_TITLE);
             for (const mutation of mutations) {
                 if (cmuConsumeOwnedChange(mutation) || isSelfMutation(mutation))
                     continue;
                 const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+                // A title's text or controls can arrive after its empty shell.
+                if (tentative && mutation.type !== 'attributes' && !cmuHeaders.room.contains(target) &&
+                    target?.closest(CMU_NAV_ROW)) {
+                    cmuHeaders.recheck = true;
+                    cmuScheduleHeaderScan();
+                }
                 if (mutation.type === 'characterData') {
                     if (target?.closest('button')) continue;
                     const host = target?.closest('pre[data-cmu-code-closed],.wrtn-codeblock > :is(div,header):first-child')?.closest('[data-message-group-id]');
@@ -30354,6 +30386,7 @@ ${qSwitch('chatListBranch','분기할 때 바로 기록','추가 요청 없이 �
                         CMU_DOM_ROUTER.nativeModelDirty = true;
                 }
                 if (cmuNodeTouchesHeader(node)) {
+                    if (tentative && node.isConnected) cmuHeaders.recheck = true;
                     CMU_DOM_ROUTER.headerDirty = true;
                     dirty = true;
                 }
@@ -44252,7 +44285,7 @@ html body :is(#cmu-settings-panel,.cmu-output-dialog) h2.cmu-output-title{font-w
 }
 
     function startCmuOnce() {
-        delete page.__CMU_41852_BOOT_PENDING__;
+        delete page.__CMU_41853_BOOT_PENDING__;
         try { cmuMain(); }
         catch (error) { CMU_EARLY_SORTER.destroy(); console.error('[CMU] 초기화 실패', error); }
     }
