@@ -2,8 +2,173 @@
 const assert = require('node:assert/strict');
 const {browser,page,run,C,R} = require('./fixture.cjs');
 
+async function ruleDrafts(b,story) {
+    const key='WISH_RP_default_extra_preset_v1';
+    const p=await page(b,{width:story?390:320,height:740,path:story?'/stories/'+C+'/episodes/'+R:undefined});
+    try {
+        await p.context().setOffline(true);
+        await p.emulateMedia({reducedMotion:story?'no-preference':'reduce',colorScheme:'light'});
+        p.setDefaultTimeout(12000);
+        const preset=JSON.stringify({items:Array.from({length:8},(_,i)=>({
+            id:'preset-1234567'+i,title:i===7?'지침3':'진행 '+i,enabled:i<2||i===7,content:'원래 내용 '+i
+        }))});
+        await p.evaluate(([key,preset])=>{
+            localStorage[key]=preset;
+            document.body.dataset.theme='light';document.documentElement.classList.remove('dark');
+        },[key,preset]);
+        await run(p,'rp',undefined,src=>src.replace('WUI=createWishUI(WUI_ADAPTER);',
+            '$& window.ruleTest={APP,saveRoom};'));
+        await p.waitForFunction(()=>rp.state.routeReady&&rp.state.modal);
+        await p.evaluate(async()=>{
+            const r=rp.state.currentRoom;
+            const slots=r.slots.filter(x=>x.group==='extra');
+            slots[1].enabled=false;slots[2].enabled=true;
+            Object.assign(slots[7],{title:'지침4',content:'새 원문'+'나'.repeat(11006)});
+            await ruleTest.saveRoom(r);
+        });
+        const snapshot=()=>p.evaluate(async key=>{
+            const r=rp.state.currentRoom;
+            const stored=await new Promise((ok,err)=>{
+                const q=rp.state.db.transaction(ruleTest.APP.storeName).objectStore(ruleTest.APP.storeName).get(r.chatId);
+                q.onsuccess=()=>ok(q.result);q.onerror=()=>err(q.error);
+            });
+            const view=x=>x.slots.filter(s=>s.group==='extra');
+            return {room:view(r),stored:view(stored),raw:localStorage[key]};
+        },key);
+        const tap=act=>p.locator('[data-act="'+act+'"]').last().tap();
+        const dlg=p.locator('.m3-dialog:not(.m3-leaving)').last();
+        const none=()=>p.locator('.m3-dialog').first().waitFor({state:'hidden'});
+        const title=dlg.locator('input[data-bind$=".title"]').first();
+        const body=dlg.locator('[data-rule-editor-content]');
+        const shot=async label=>{
+            if(!process.env.AD_SCREENSHOTS)return;
+            await p.waitForTimeout(360);
+            await p.screenshot({path:process.env.AD_SCREENSHOTS+'/rules-'+(story?'story':'character')+'-'+label+'.png',scale:'css'});
+        };
+        await p.locator('.m3-bottomnav [data-arg=memory]').tap();
+        await p.locator('[data-act=memoryGroup][data-arg=rules]').tap();
+        let before=await snapshot();
+        // Replay an activation queued after commit, while the closing sheet is still mounted.
+        const saveOnce=async act=>{
+            const button=dlg.locator('[data-act="'+act+'"]:enabled');
+            await button.evaluate((b,{key,story})=>{
+                const set=Storage.prototype.setItem;
+                ruleTest.writes=0;ruleTest.replayed=false;
+                Storage.prototype.setItem=function(k,v){
+                    if(k===key)ruleTest.writes++;
+                    return set.call(this,k,v);
+                };
+                ruleTest.restore=()=>{Storage.prototype.setItem=set;};
+                if(!story){b.click();b.click();return;}
+                const dialog=b.closest('.m3-dialog');
+                const observer=new MutationObserver(()=>{
+                    if(dialog.classList.contains('m3-leaving')){
+                        observer.disconnect();ruleTest.replayed=true;b.click();
+                    }
+                });
+                observer.observe(dialog,{attributes:true,attributeFilter:['class']});
+                b.click();
+            },{key,story});
+            await none();
+            const result=await p.evaluate(()=>{ruleTest.restore();return [ruleTest.replayed,ruleTest.writes];});
+            // A room may save its delivery state too. Check the added slot below.
+            assert.deepEqual(result,[story,act==='psSave'?1:0],act+' shared preset writes');
+        };
+        // Two eight-item lists. The last rule kept its ID but its title and text changed.
+        await tap('presets');await dlg.locator('[data-act=psOpenGroup]').waitFor();
+        const comparison=dlg.locator('.m3-rule-compare');
+        await shot('list');
+        assert.match(await dlg.locator('.m3-rule-line').first().innerText(),/이 방.*지침4/);
+        assert.match(await dlg.locator('.m3-preset-choice .m3-rule-line').innerText(),/프리셋.*지침3/);
+        await tap('psOpenGroup');await title.waitFor();
+        await shot('edit');
+        assert.match(await comparison.innerText(),/이 방.*지침4/);
+        assert.match(await comparison.innerText(),/프리셋.*지침3/);
+        assert.equal(await dlg.locator('[data-act=psSave]').innerText(),'프리셋 저장');
+        await tap('psLoad');await tap('cfOk');
+        await dlg.locator('.m3-preset input[aria-label="지침 8 제목"]').waitFor();
+        assert.equal(await dlg.locator('.m3-preset textarea').last().inputValue(),before.room[7].content);
+        assert.match(await comparison.innerText(),/프리셋.*지침4/);
+        assert.deepEqual(await snapshot(),before);
+        await p.keyboard.press('Escape');await none();
+        assert.deepEqual(await snapshot(),before,'import is only a draft');
+        await tap('presets');await tap('psOpenGroup');await tap('psLoad');await tap('cfOk');
+        await saveOnce('psSave');
+        const imported=await snapshot();
+        assert.deepEqual(imported.stored,before.stored);
+        assert.deepEqual(JSON.parse(imported.raw).items.map(x=>x.enabled),before.room.map(x=>x.enabled));
+        assert.equal(JSON.parse(imported.raw).items[7].content,before.room[7].content);
+        await tap('presets');await tap('psOpenGroup');await title.waitFor();
+        assert.equal(await dlg.locator('.m3-preset textarea').last().inputValue(),before.room[7].content);
+        await dlg.locator('.m3-preset input[type=text]').last().fill('긴제목'.repeat(32));
+        await dlg.locator('.m3-preset .m3-toggle').nth(3).tap();
+        await p.waitForFunction(()=>document.querySelector('.m3-rule-compare')?.textContent.includes('진행 3'));
+        assert(await dlg.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&[...el.querySelectorAll('.m3-rule-compare,.m3-dialog-body,footer')].every(x=>x.scrollWidth<=x.clientWidth+1)));
+        await p.keyboard.press('Escape');await none();
+        assert.deepEqual(await snapshot(),imported);
+        before=imported;
+        await tap('xNew');await body.waitFor();
+        await shot('empty');
+        assert.deepEqual(await snapshot(),before,'opening a new rule must not write a slot');
+        await title.fill('취소할 지침');await body.fill('미저장');
+        await p.keyboard.press('Escape');await none();
+        assert.deepEqual(await snapshot(),before);
+        await tap('xNew');await body.waitFor();
+        const enabled=dlg.locator('.m3-toggle input[data-bind$=".enabled"]');
+        assert.equal(await body.inputValue(),'');
+        assert(await enabled.isChecked());
+        assert(await dlg.locator('[data-act=eSave]').isDisabled());
+        await title.fill('직접 끈 지침');await body.fill('이번 방의 별도 지침');
+        await dlg.locator('.m3-toggle').tap();
+        await shot('new');
+        assert(!await enabled.isChecked());
+        assert.match(await dlg.locator('.m3-toggle').innerText(),/주입하지 않/);
+        // Abort the room write itself and retry the same draft.
+        await p.evaluate(()=>{
+            const put=IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put=function(v,...args){
+                if(this.name===ruleTest.APP.storeName&&v.slots?.some(x=>x.title==='직접 끈 지침')){
+                    IDBObjectStore.prototype.put=put;
+                    this.transaction.abort();ruleTest.aborted=true;return;
+                }
+                return put.call(this,v,...args);
+            };
+        });
+        await tap('eSave');await p.waitForFunction(()=>ruleTest.aborted);
+        await p.locator('.m3-toast').first().waitFor();
+        assert.deepEqual(await snapshot(),before);
+        assert.equal(await body.inputValue(),'이번 방의 별도 지침');
+        assert(!await enabled.isChecked());
+        await saveOnce('eSave');
+        const saved=await snapshot();
+        assert.deepEqual(saved.room,saved.stored);
+        assert.deepEqual(saved.room.slice(0,-1),before.room);
+        assert.equal(saved.room.at(-1).title,'직접 끈 지침');
+        assert.equal(saved.room.at(-1).enabled,false);
+        assert.equal(saved.raw,imported.raw);
+        await tap('xEdit');await body.fill('직접 수정');await tap('eSave');await none();
+        assert.equal((await snapshot()).stored.at(-1).enabled,false);
+        await tap('xNew');await body.fill('방 이동 후 저장 금지');
+        await dlg.locator('[data-act=eSave]:enabled').waitFor();
+        await p.evaluate(()=>{
+            const url=location.href,save=rp.WUI_ADAPTER.save;
+            rp.WUI_ADAPTER.save=async function(...args){
+                try{return await save.apply(this,args);}finally{history.replaceState({},'',url);}
+            };
+            history.pushState({},'',location.pathname+'?branchId=other');
+            document.querySelector('.m3-sheet [data-act=eSave]').click();
+        });
+        await p.locator('.m3-toast').filter({hasText:/방 또는 복원/}).first().waitFor();
+        assert.equal((await snapshot()).stored.length,9);
+        assert.equal(await body.inputValue(),'방 이동 후 저장 금지');
+        assert.deepEqual(p.errors,[]);
+        console.log(story?'story':'character','new rule draft, cancellation, transaction rollback, retry, double save and branch guard OK');
+    } finally {await p.close();}
+}
+
 async function test(b,story) {
     const kind=story?'extra':'character', item=story?'지침':'캐릭터';
+    const save=story?'프리셋 저장':'저장',saveApply=story?'저장 후 적용':'저장';
     const key='WISH_RP_default_'+kind+'_preset_v1';
     const p=await page(b,{width:story?390:320,height:720,path:story?'/stories/'+C+'/episodes/'+R:undefined});
     try {
@@ -39,7 +204,7 @@ async function test(b,story) {
         };
         const name=sheet.locator('input[data-bind$=".name"]');
         const content=sheet.locator('.m3-preset textarea').first();
-        const apply=sheet.locator('.m3-toggle').filter({hasText:'이 방에도 적용'});
+        const apply=sheet.locator('.m3-toggle').filter({hasText:story?'이 방에 적용':'이 방에도 적용'});
         const noWrites=async()=>{assert.equal(await raw(),stored);assert.deepEqual(await room(),orig);};
         const aligned=async loc=>assert(await loc.evaluate(e=>{
             const buttons=[...e.querySelectorAll('button')];
@@ -56,7 +221,7 @@ async function test(b,story) {
         await tap('편집');
         await name.waitFor();
         await shot('edit');
-        assert.deepEqual(await sheet.locator('footer button').allTextContents(),['취소','저장']);
+        assert.deepEqual(await sheet.locator('footer button').allTextContents(),['취소',save]);
         await aligned(sheet.locator('footer'));
         await aligned(sheet.locator('.m3-preset-tools'));
         assert(!(await name.evaluate(e=>e===document.activeElement)),'opening the preset should not open the keyboard');
@@ -83,24 +248,28 @@ async function test(b,story) {
         // A save alone updates only the shared group, including its default projection.
         await open();await tap('편집');
         await content.fill('공용 변경');
-        await tap('저장');await none();
+        await tap(save);await none();
         const only=await raw();
         assert.equal(JSON.parse(only).items[0].content,'공용 변경');
         assert.deepEqual(await room(),orig);
         // A named copy starts empty. Import, then explicitly replace this room only after confirmation.
         await open();await tap('새로 만들기');
-        assert(await button(sheet,'저장').isDisabled());
+        assert(await button(sheet,save).isDisabled());
         await name.fill('이 방 복사본');
         await tap('이 방에서 가져오기');
         assert.equal(await content.inputValue(),'현재 방의 내용');
         await content.fill('이 방에도 변경');
         await apply.tap();
-        await tap('저장');await button(sheet,'적용').waitFor();
+        await tap(saveApply);await button(sheet,'적용').waitFor();
         await shot('confirm');
-        await p.keyboard.press('Escape');await content.waitFor();
+        await p.keyboard.press('Escape');
+        // A queued activation of the exiting confirmation must not undo cancellation.
+        await p.locator('.m3-leaving [data-act=cfOk]').evaluate(el=>el.click());
+        await p.locator('[data-act=cfOk]').waitFor({state:'detached'});
+        await content.waitFor();
         assert.equal(await content.inputValue(),'이 방에도 변경');
         assert.equal(await raw(),only);assert.deepEqual(await room(),orig);
-        await tap('저장');await tap('적용');await none();
+        await tap(saveApply);await tap('적용');await none();
         const both=await raw(), result=JSON.parse(both);
         assert.equal(result.groups.length,2);
         assert.equal(result.items[0].content,'공용 변경');
@@ -114,7 +283,7 @@ async function test(b,story) {
         assert.equal(await name.inputValue(),'이 방 복사본');
         assert.equal(await apply.locator('input').isChecked(),false);
         await content.fill('전환 후 쓰면 안 됨');
-        await apply.tap();await tap('저장');await button(sheet,'적용').waitFor();
+        await apply.tap();await tap(saveApply);await button(sheet,'적용').waitFor();
         if(story){
             // Simulate an immediate click before the manager's route poll sees the new URL.
             await p.evaluate(()=>{
@@ -140,7 +309,7 @@ async function test(b,story) {
             assert.equal(await apply.locator('input').isChecked(),false);
             assert.equal(await raw(),both);
             await content.fill('원래 방에서 다시 저장');
-            await tap('저장');await none();
+            await tap(save);await none();
             assert.equal(JSON.parse(await raw()).groups[1].items[0].content,'원래 방에서 다시 저장');
             assert.equal((await room())[0].content,'이 방에도 변경');
         }
@@ -154,4 +323,4 @@ async function test(b,story) {
         console.log(item,'preset legacy, import, cancel, save, apply and route change OK');
     }finally{await p.close();}
 }
-(async()=>{const b=await browser();try{for(const story of [true,false])await test(b,story);}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{const b=await browser();try{for(const story of [true,false]){await ruleDrafts(b,story);await test(b,story);}}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
