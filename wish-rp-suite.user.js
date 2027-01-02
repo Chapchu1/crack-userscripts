@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽위시 RP Suite · 통합 매니저
 // @namespace    local.wish.rp.suite.personal
-// @version      0.5.170
+// @version      0.5.171
 // @description  기억·로어·요약·주입과 응답 교정 관리. 홈 자동 검수와 실패·주의 기록, 스토리·캐릭터 채팅 지원
 // @author       Original authors + personal integration
 // @license      All Rights Reserved
@@ -892,7 +892,7 @@ Firebase 설정은 공식 SDK로 사용하며 코드를 실행하지 않습니�
     if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true});
     return;
   }
-  suiteWindow.__WishRPSuiteInstalled={version:'0.5.170'};
+  suiteWindow.__WishRPSuiteInstalled={version:'0.5.171'};
 /* Crack Firebase App Check support, 2026-10-01.
  * Opt-in: an absent setting is OFF, with no App Check imports or requests.
  * Production: official ReCaptchaEnterpriseProvider. Baseline/session tokens only.
@@ -50758,7 +50758,7 @@ finally{clearTimeout(timer);channel?.removeEventListener(cancelName,cancel);}`;
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '0.5.170-suite';
+  const SCRIPT_VERSION = '0.5.171-suite';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
 const assertGmStorage = () => { if (typeof GM_setValue !== 'function' || typeof GM_getValue !== 'function') throw WLOG.tag(new Error('이 확장 앱(iOS Userscripts·Greasemonkey 등)은 설정 저장 기능을 지원하지 않아 API 키·연결 정보를 저장할 수 없습니다. Tampermonkey(아이폰은 Safari용 Tampermonkey 또는 Stay)로 설치해 주세요.'),'GM_STORAGE_MISSING'); };
@@ -51814,7 +51814,11 @@ function hasDefaultPreset(group) {
     try { return localStorage.getItem(defaultPresetKey(group)) !== null; } catch (_) { return false; }
   }
 
-function normalizeExtraPresetItems(list, presetKind = 'extra') {
+function presetItemTitle(item,index,presetKind) {
+    return String(item.title || '').trim() || `${presetKind === 'character' ? '캐릭터' : '기타'} ${index + 1}`;
+  }
+
+  function normalizeExtraPresetItems(list, presetKind = 'extra') {
     const used = new Set();
     return (Array.isArray(list) ? list : []).map((raw, index) => {
       const item = raw && typeof raw === 'object' ? raw : {};
@@ -51822,7 +51826,7 @@ function normalizeExtraPresetItems(list, presetKind = 'extra') {
       if (!/^preset-[A-Za-z0-9_-]{8,100}$/.test(id) || used.has(id)) id = makeDefaultExtraPresetId();
       used.add(id);
       return {
-        id, title:String(item.title || '').trim() || `${presetKind === 'character' ? '캐릭터' : '기타'} ${index + 1}`,
+        id, title:presetItemTitle(item,index,presetKind),
         content:String(item.content || ''), enabled:item.enabled !== false,
         retentionTurns:normalizeRetentionTurns(item.retentionTurns),
         ...(presetKind === 'character' ? {aliases:(Array.isArray(item.aliases) ? item.aliases : String(item.aliases || '').split(',')).map(x => String(x).trim()).filter(Boolean)} : {}),
@@ -51831,7 +51835,7 @@ function normalizeExtraPresetItems(list, presetKind = 'extra') {
   }
 
   // Keep the v1 key and its default-items projection for existing backups/readers.
-  // A group is a complete snapshot; saving or applying never concatenates items.
+  // A full preset edit replaces its snapshot. A single-rule save appends only to the default group.
   function normalizeDefaultExtraPreset(value = {}, presetKind = 'extra') {
     const src = Array.isArray(value) ? {items:value} : value && typeof value === 'object' ? value : {};
     const used = new Set();
@@ -51866,9 +51870,12 @@ function normalizeExtraPresetItems(list, presetKind = 'extra') {
   }
 
   function saveDefaultExtraPreset(value, options = {}, presetKind = 'extra') {
+    return writePresetStore(normalizeDefaultExtraPreset(value, presetKind),options,presetKind);
+  }
+
+  function writePresetStore(next, options, presetKind) {
     if (Object.hasOwn(options, 'expectedRaw') && localStorage.getItem(defaultPresetKey(presetKind)) !== options.expectedRaw)
       throw Error('다른 창에서 프리셋이 바뀌었습니다. 프리셋 목록을 다시 열어 주세요.');
-    const next = normalizeDefaultExtraPreset(value, presetKind);
     next.updatedAt = options.preserveUpdatedAt && next.updatedAt ? next.updatedAt : nowIso();
     localStorage.setItem(defaultPresetKey(presetKind), JSON.stringify(next));
     return next;
@@ -83875,7 +83882,7 @@ function mRelationships() {
   }
   function mExtra() {
     return `${`<div class="m3-toolbar"><span class="m3-muted m3-grow">OOC·문체·진행 규칙 ${V.extras.rows.length}개</span><div class="m3-actions">${btn('첫 턴 설정 제거','freshRemove',{cls:'quiet mini'})}${btn('지침 프리셋', 'presets', { cls: 'mini', feat: 'presets' })}${btn('지침 추가', 'xNew', { cls: 'mini', icon: 'plus' })}${chip('주입','pol.extra',V.pol.extra)}</div></div>`}
-    ${V.extras.rows.map(x => card('x-' + x.id, esc(x.title), `${fmt(x.size)}자${''}`, `<p>${esc(x.content)}</p>`, btn('삭제', 'xDel', { arg: x.id, cls: 'danger mini' }), `<span class="m3-extra-head-actions">${chip('주입', 'extra.enabled:' + x.id, x.enabled)}${btn('편집', 'xEdit', { arg: x.id, cls: 'mini', icon: 'edit' })}</span>`, COL.extra)).join('') || empty('이 방에 등록한 지침이 없습니다.')}`;
+    ${V.extras.rows.map(x => card('x-' + x.id, esc(x.title), `${fmt(x.size)}자${''}`, `${x.content.trim()?btn('프리셋에 추가','xArchive',{arg:x.id,cls:'mini',icon:'plus'}):''}<p>${esc(x.content)}</p>`, btn('삭제', 'xDel', { arg: x.id, cls: 'danger mini' }), `<span class="m3-extra-head-actions">${chip('주입', 'extra.enabled:' + x.id, x.enabled)}${btn('편집', 'xEdit', { arg: x.id, cls: 'mini', icon: 'edit' })}</span>`, COL.extra)).join('') || empty('이 방에 등록한 지침이 없습니다.')}`;
   }
   function memoryMenu(group){
     const groups=[['records','기록','doc'],...(has('lore')?[['reference','자료집','aLore']]:[]),['rules','진행 규칙','list']];
@@ -85500,7 +85507,7 @@ eSlot(d) {
       const ruleSwitch = d.newRule ? tog('이 지침 주입', D(d,'enabled'), x.enabled,
         !x.enabled ? '저장해도 이 지침은 주입하지 않아요.' : !V.pol.extra ? '진행 규칙의 전체 주입이 꺼져 있어요.' : !V.inj.armed ? '아래에서 주입을 시작하면 적용돼요.' : '저장하면 이 방에서 사용해요.') : '';
       const tools = rules ? `<div class="m3-rule-editor-tools" role="group" aria-label="진행규칙 내용 편집">${btn('전체복사', 'ruleEditorCopy', {arg:d.id, cls:'mini', icon:'copy', dis:!!d.busy || empty})}${btn('전체선택', 'ruleEditorSelect', {arg:d.id, cls:'mini', dis:!!d.busy || empty})}${btn('전체삭제', 'ruleEditorClear', {arg:d.id, cls:'danger mini', icon:'trash', dis:!!d.busy || empty})}</div>` : '';
-      return sheet(d, { title, desc: raw ? '원문을 통째로 고칩니다 · 저장하면 섹션·블록을 다시 나눕니다' : '', wide: raw, body: `${timed ? field('이름', inp(D(d, 'title'), x.title || '')) : ''}${d.kind === 'char' ? field('별칭 · 쉼표로 구분', inp(D(d, 'aliases'), x.aliases || ''), '대화에 이 이름이 나오면 자동으로 켭니다.') : ''}${ruleSwitch}${tools}${field('내용', ta(D(d, 'content'), x.content || '', '', raw ? '380' : '200', rules ? ' data-rule-editor-content aria-label="진행규칙 내용"' : ''), raw ? esc(d.hint || '') : rules ? '전체삭제는 내용만 비웁니다. 저장을 눌러야 반영됩니다.' : '')}`, foot: `${timed && !d.isNew ? delBtn(d) : ''}${SP}${closeBtn(d, '취소')}${saveBtn(d, !d.wishSpeechParent && (rules || d.kind === 'char') ? '이 방에 저장' : '저장', 'eSave', d.newRule && !x.content.trim())}` });
+      return sheet(d, { title, desc: d.newRule ? '기본 프리셋에는 꺼진 상태로 추가해요.' : raw ? '원문을 통째로 고칩니다 · 저장하면 섹션·블록을 다시 나눕니다' : '', wide: raw, body: `${timed ? field('이름', inp(D(d, 'title'), x.title || '')) : ''}${d.kind === 'char' ? field('별칭 · 쉼표로 구분', inp(D(d, 'aliases'), x.aliases || ''), '대화에 이 이름이 나오면 자동으로 켭니다.') : ''}${ruleSwitch}${tools}${field('내용', ta(D(d, 'content'), x.content || '', '', raw ? '380' : '200', rules ? ' data-rule-editor-content aria-label="진행규칙 내용"' : ''), raw ? esc(d.hint || '') : rules ? '전체삭제는 내용만 비웁니다. 저장을 눌러야 반영됩니다.' : '')}`, foot: `${timed && !d.isNew ? delBtn(d) : ''}${SP}${closeBtn(d, '취소')}${saveBtn(d, !d.newRule && !d.wishSpeechParent && (rules || d.kind === 'char') ? '이 방에 저장' : '저장', 'eSave', d.newRule && !x.content.trim())}` });
     },
 eState(d) { const x = d.draft; return sheet(d, { title: '현재상태 섹션 편집', desc: '이 섹션만 고칩니다', body: `${field('제목', inp(D(d, 'title'), x.title || ''))}${field('본문', ta(D(d, 'body'), x.body || '', '', '200'))}`, foot: `${d.canDelete === false ? '' : delBtn(d)}${SP}${closeBtn(d, '취소')}${saveBtn(d)}` }); },
 eLog(d) { const x = d.draft; return sheet(d, { title: '날짜로그 블록 편집', desc: '날짜와 사건 제목이 같으면 같은 블록으로 봅니다', body: `<div class="m3-grid2">${field('날짜', inp(D(d, 'date'), x.date || ''))}${field('사건 제목', inp(D(d, 'title'), x.title || ''))}</div>${field('본문', ta(D(d, 'body'), x.body || '', '', '180'))}${x.pin !== undefined ? `<div class="m3-stack">${tog('항상 호출', D(d, 'pin'), x.pin, '관련도와 상관없이 매번 넣음')}${tog('자동 호출에서 제외', D(d, 'ex'), x.ex, '직접 고를 때만 들어감')}</div>` : ''}`, foot: `${delBtn(d)}${SP}${closeBtn(d, '취소')}${saveBtn(d)}` }); },
@@ -86855,9 +86862,84 @@ function WUIAddRule(){
    draft:{title:'지침 '+(count+1),content:'',enabled:true}});
 }
 
+function WUISameRule(a,b){
+ const text=s=>s.content.replace(/\r\n?/g,'\n').trim();
+ return text(a)===text(b);
+}
+
+// The room is already committed. Never retry that write if the shared copy fails.
+async function WUIArchiveRule(room,slot,automatic=false){
+ const prefix=automatic?'이 방에 저장됨 · ':'';
+ const failure=message=>notify(prefix+'프리셋 저장 실패 · '+message,'warn',3000,{brief:true,operation:'지침 프리셋 저장'});
+ if(!slot?.content.trim())return failure('지침 내용을 먼저 입력해 주세요.');
+ const title=slot.title.trim()||'기타',content=slot.content;
+ if(title.length>100||content.length>APP.absoluteUiMax)return failure('이름은 100자, 내용은 '+APP.absoluteUiMax.toLocaleString()+'자까지 가능해요.');
+ const scope={wishRoom:room,routeEpoch:state.routeEpoch,restoreEpoch:localRestoreEpoch};
+ try{
+   const raw=localStorage.getItem(DEFAULT_EXTRA_PRESET_KEY);
+   const source=raw===null?[]:JSON.parse(raw);
+   const groups=source?.groups;
+   const legacy=source?.items??source;
+   const valid=items=>Array.isArray(items)&&items.every(x=>typeof x?.content==='string'&&
+     (x.enabled===undefined||typeof x.enabled==='boolean'));
+   if(source?.version!=null&&![1,2].includes(source.version))return failure('지원하지 않는 프리셋 버전이에요.');
+   if(groups!==undefined ? !Array.isArray(groups)||groups.some(g=>!valid(g?.items)) : !valid(legacy))
+     return failure('기존 목록을 읽을 수 없어 그대로 뒀어요.');
+   // Preserve unrelated groups and their original fields when archiving just one item.
+   const store=groups ? source : normalizeDefaultExtraPreset(source);
+   if(!groups&&legacy.length){
+     if(store.items.length!==legacy.length)return failure('기존 프리셋에 빈 항목이 있어요. 먼저 내용을 확인해 주세요.');
+     store.groups[0].items=legacy.map((item,i)=>({...item,id:store.items[i].id}));
+   }
+   if(!store.groups.length){
+     if(source?.items?.length)return failure('기존 목록을 확인해 주세요.');
+     store.defaultGroupId='group-'+crypto.randomUUID();
+     store.groups.push({id:store.defaultGroupId,name:'기본 프리셋',items:[]});
+   }
+   const defaults=store.groups.filter(g=>g.id&&g.id===store.defaultGroupId);
+   if(defaults.length!==1)return failure('지침 프리셋에서 ‘새 방 기본’을 지정해 주세요.');
+   const group=defaults[0];
+   if(!/^group-[A-Za-z0-9_-]{1,100}$/.test(group.id)||
+      (groups&&source.items!==undefined&&JSON.stringify(source.items)!==JSON.stringify(group.items)))
+     return failure('기본 목록이 일치하지 않아 기존 값을 유지했어요.');
+   if(group.items.some(item=>WUISameRule(item,slot)))return notify(prefix+'기본 프리셋에 같은 내용이 있어요.','info');
+   const matches=group.items.filter((item,i)=>speechNameKey(presetItemTitle(item,i,'extra'))===speechNameKey(title));
+   if(matches.length>1)return failure('같은 이름이 여러 개예요. 이름을 바꾼 뒤 다시 추가해 주세요.');
+   const old=matches[0];
+   if(!old&&group.items.length>=50)return failure('프리셋 하나에 지침은 최대 50개예요.');
+   const save=async()=>{
+     // A manual copy or a delayed overwrite may come from a stale room in another tab.
+     if(!automatic||old)await assertRoomRevision(room);
+     WUIPresetAssertRoom(scope);
+     if(!WUIRoomReady()||localRestoreInProgress()||!room.slots.includes(slot)||slot.content!==content||(slot.title.trim()||'기타')!==title)
+       throw Error('방이나 지침이 바뀌었어요. 다시 확인해 주세요.');
+     if(old)old.content=content;
+     else group.items.push({id:makeDefaultExtraPresetId(),title,content,enabled:false,retentionTurns:slot.retentionTurns});
+     group.updatedAt=nowIso();
+     store.items=group.items;
+     writePresetStore(store,{expectedRaw:raw},'extra');
+     WUICache.presets=normalizeDefaultExtraPreset(store);
+     notify(prefix+'‘'+group.name+'’'+(old?'의 지침을 바꿨어요.':'에 꺼짐으로 보관했어요.'),'success',2600);
+   };
+   if(old){
+     WUI.confirm('같은 이름의 지침이 있어요',prefix+'‘'+group.name+'’의 ‘'+presetItemTitle(old,group.items.indexOf(old),'extra')+'’ 내용을 덮어쓸까요? 기존 '+(old.enabled!==false?'켜짐':'꺼짐')+' 상태는 유지해요. 취소하면 프리셋은 그대로예요.','덮어쓰기',()=>save().catch(e=>failure(e.message)));
+   }else await save();
+ }catch(e){failure(e instanceof SyntaxError?'기존 목록을 읽을 수 없어 그대로 뒀어요.':e.message);}
+}
+
 async function WUISaveNewRule(d){
  const room=state.currentRoom,{title,content,enabled}=d.draft;
  if(!content.trim())throw Error('지침 내용을 입력해 주세요.');
+ const existing=room.slots.find(s=>s.group==='extra'&&WUISameRule(s,d.draft));
+ if(existing){
+   await assertRoomRevision(room);
+   assertEditorScope(d);
+   if(room!==state.currentRoom||!WUIRoomReady()||localRestoreInProgress()||!room.slots.includes(existing)||!WUISameRule(existing,d.draft))
+     throw Error('방이나 지침이 바뀌었어요. 다시 확인해 주세요.');
+   notify(existing.enabled?'이 방에 이미 켜진 지침이에요.':'이 방에 이미 있어요. 사용하려면 지침의 주입을 켜세요.','info');
+   await WUIArchiveRule(room,existing);
+   return true;
+ }
  const slot={...makeDynamicSlot('extra',title.trim()||'기타'),content,enabled};
  await saveRoom(room,next=>{
    assertEditorScope(d);
@@ -86865,8 +86947,10 @@ async function WUISaveNewRule(d){
    next.slots.push(slot);
  });
  room.slots.push(slot);
- if(room===state.currentRoom&&WUIRoomReady())await WUISyncMemoryEdit(room);
- notify('이 방에 지침을 저장했습니다.','success',2200);
+ if(room===state.currentRoom&&WUIRoomReady()){
+   await WUIArchiveRule(room,slot,true);
+   await WUISyncMemoryEdit(room);
+ }else notify('이전 방에 저장됨 · 방이 바뀌어 프리셋에 추가하지 않았어요.','warn',3000,{brief:true});
  return true;
 }
 
@@ -87380,6 +87464,7 @@ relReviewApply:id=>R31.applyRelationshipReview(id),
  acNew:()=>WUIEditor('actor'),acEdit:id=>WUIEditor('actor',id),ftNew:()=>WUIEditor('fact'),ftEdit:id=>WUIEditor('fact',id),rvOpen:async id=>{if(!await WUIInvoke('review-open',id))return;const e=state.v2Editor;if(e?.type==='cog-fact')WUIEditor('fact',e.factId,e);else if(e?.type==='cog-actor')WUIEditor('actor',e.actorId,e);},
  logPick:()=>openLogRecallManagerDialog(state.currentRoom),lrApply:applyLogRecallSelection,
  logNorm:()=>WUIInvoke('log-normalize'),dnApply:id=>WUIDateApply(WUI.ui.dlg(id)),logDedupe:()=>WUIInvoke('log-dedupe'),ddApply:id=>WUIDedupeApply(WUI.ui.dlg(id)),
+ xArchive:id=>WUIArchiveRule(state.currentRoom,state.currentRoom?.slots.find(s=>s.group==='extra'&&s.id===id)),
  presets:()=>openDefaultExtraPresetDialog(state.currentRoom),
  psNewGroup:id=>WUIPresetOpenGroup(id,true),psOpenGroup:id=>WUIPresetOpenGroup(id),
  psLoad:WUIPresetLoadRoom,psDeleteGroup:WUIPresetDeleteGroup,

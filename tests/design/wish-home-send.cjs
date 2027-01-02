@@ -54,7 +54,7 @@ test('Passively send one residence table from character and manual sources',asyn
   });
 });
 
-test('Save a new room rule and send with the existing rule',{concurrency:2},async t=>{
+test('Archive a new rule disabled in the default preset and send it according to room policy',{concurrency:2},async t=>{
   const b=await browser();
   t.after(()=>b.close());
   const key='WISH_RP_default_extra_preset_v1',old='현재 시제로 서술한다.',added='서린의 시점만 사용한다.';
@@ -97,7 +97,10 @@ test('Save a new room rule and send with the existing rule',{concurrency:2},asyn
       assert.deepEqual(result.unexpected,[]);
       assert.equal(before.sent,0);
       assert.deepEqual(result.sent.map(s=>s.frame),[frame]);
-      assert.equal(before.preset,preset);
+      const archived=JSON.parse(before.preset);
+      assert.deepEqual(archived.items.map(i=>[i.title,i.content,i.enabled]),[['시제',old,true],['시점',added,false]]);
+      assert.deepEqual(archived.items[0],JSON.parse(preset).items[0]);
+      assert.deepEqual(archived.groups.find(g=>g.id===archived.defaultGroupId).items,archived.items);
       assert.equal(before.policy,Number(enabled));
       for(const text of [old,added]){
         assert.equal(result.sent[0].carrier.split(text).length-1,Number(enabled),'dispatch · '+text);
